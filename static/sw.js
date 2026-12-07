@@ -1,11 +1,11 @@
 // Saksi service worker: caches the app shell so it opens without internet.
 // API calls always go to the network; offline check-ins are queued by app.js.
-const CACHE = "saksi-v1";
+const CACHE = "saksi-v2";
 const SHELL = [
   "/", "/static/css/app.css", "/static/js/api.js", "/static/js/app.js",
   "/static/i18n/en.json", "/static/icons/icon.svg", "/manifest.webmanifest",
   "/static/mock/worker.json", "/static/mock/shifts.json", "/static/mock/checkin.json",
-  "/static/mock/checkout.json", "/static/mock/payslip.json", "/static/mock/case.json", "/static/mock/summary.json",
+  "/static/mock/checkout.json", "/static/mock/payslip.json", "/static/mock/case.json", "/static/mock/summary.json", "/static/mock/voice.json",
 ];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

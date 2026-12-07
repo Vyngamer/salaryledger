@@ -13,7 +13,6 @@
   "retake": "Take photo again",
   "now": "now",
   "error_generic": "Something went wrong. Please try again.",
-
   "hello": "Hello, {name}",
   "on_shift": "On shift",
   "since": "Since",
@@ -32,12 +31,10 @@
   "queue_title": "{n} check-in waiting to send",
   "queue_body": "It was saved with the time you took it. It will send when you are back online.",
   "queue_sent": "{n} saved check-in sent",
-
   "checkout_confirm": "Check out at {time}?",
   "checkout_confirm_body": "You checked in at {start}. Your end time is sealed when you tap the button.",
   "check_out_now": "Check out now",
   "checked_out": "Checked out at {time}",
-
   "take_selfie": "Take a selfie",
   "take_selfie_sub": "Show your face clearly",
   "step_selfie": "Selfie",
@@ -64,7 +61,6 @@
   "res_unclear_body": "We could not see your face. Find better light and take the selfie again.",
   "add_voice": "Add a voice note",
   "voice_soon": "Voice notes are coming next",
-
   "my_record": "My record",
   "prev_month": "Previous month",
   "next_month": "Next month",
@@ -84,7 +80,6 @@
   "reply": "Reply",
   "reply_soon": "Replying to the manager is coming soon",
   "no_response_help": "Your manager did not confirm within 48 hours. Your record still counts.",
-
   "payslip": "Payslip",
   "payslip_title": "Check your pay",
   "payslip_intro": "Take a photo of your payslip. Saksi reads the numbers and compares them with the hours you logged.",
@@ -92,7 +87,7 @@
   "photo_payslip": "Take photo of payslip",
   "no_payslip": "I did not get a payslip",
   "reading": "Reading your payslip…",
-  "reading_sub": "This takes a few seconds",
+  "reading_sub": "This can take up to 30 seconds",
   "check_numbers": "Check these numbers",
   "check_numbers_sub": "{month}. Fix any number that is wrong.",
   "unread_n": "{n} number could not be read. Type it in if you can see it.",
@@ -135,7 +130,6 @@
   "not_now": "Not now",
   "correct_title": "Paid correctly",
   "correct_body": "Your {month} payslip matches your logged hours.",
-
   "share_case": "Get help",
   "your_case": "Your case, {months}",
   "case_breakdown": "{h} h unpaid overtime ({ot}) and {d} unpaid rest days ({rd})",
@@ -161,5 +155,11 @@
   "sent_on": "Sent",
   "case_new": "New",
   "case_reviewing": "Reviewing",
-  "sent_note": "Keep checking in and out. New shifts are added to your case."
+  "sent_note": "Keep checking in and out. New shifts are added to your case.",
+  "reading_2": "Finding the numbers…",
+  "reading_3": "Almost done. Checking against your hours…",
+  "slow_title": "This is taking too long",
+  "slow_body": "The connection may be slow. Your photo was not lost. Please try again.",
+  "read_by_ai": "Read by Saksi AI. Check each number.",
+  "read_by_ai_check": "Payslip read by Saksi AI; amounts worked out from Employment Act rules."
 }

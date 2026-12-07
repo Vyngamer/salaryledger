@@ -48,6 +48,8 @@ Simple check-out is on Home. The forgot-check-out flow, voice notes, dispute rep
 language switch and Bengali text come in Day 2 and Day 3. Screen text is already in `static/i18n/en.json`,
 so Bengali is a new `bn.json` file.
 
+Slow AI replies (v2 brief): voice and payslip calls wait up to 60 s. The payslip screen shows a spinner, a seconds counter and changing messages, and a "try again" screen if it times out. `API.voice()` and `static/mock/voice.json` (with `facts`) are ready for the Day 2 voice screen; `facts.end` can pre-fill the forgot-check-out time.
+
 Offline: check-ins made without internet are kept in `localStorage` (with a small selfie) and sent when the
 phone is back online. The service worker caches the app so it opens offline.
 
@@ -59,7 +61,7 @@ These are marked `GUESS` in the code or `_note` in the mock files.
 - Check-in response also has `on_site` and `distance_m`; check-in form sends `taken_at` so offline check-ins keep their real time.
 - Check-out body: `{ "end": "...", "set_by_worker": true|false }`; sealed Shift adds `end_set_by` and `hash`.
 - Disputed shifts carry `manager_end` and `manager_report`; rest days carry `rest_day: true`.
-- Payslip response: `{ payslip_id, month, figures: [{ key, label, value|null, confidence, unit }], check }`.
+- Payslip response: `{ payslip_id, month, figures: [{ key, label, value|null, confidence, unit }], missing: [keys], check }` (v2 adds `missing`; its top-level place is a guess).
 - Re-check after the worker edits figures: `POST /api/payslips/{id}/check` with `{ figures }` (not in the API list).
 - `GET /api/workers/{id}` and `GET /api/workers/{id}/case-summary` (not in the API list).
 - `POST /api/cases` body: `{ worker_id, ngo, shared: [...] }`.

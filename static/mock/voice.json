@@ -1,0 +1,11 @@
+{
+  "_note": "POST /api/shifts/{id}/voice (audio file, language) returns text, english and (v2) facts. Any fact can be null. Issue values other than stayed_late are a guess.",
+  "text": "আমাকে রাত ৮টা পর্যন্ত থাকতে বলা হয়েছিল",
+  "english": "I was told to stay until 8pm",
+  "facts": {
+    "start": null,
+    "end": "20:00",
+    "break_min": null,
+    "issue": "stayed_late"
+  }
+}

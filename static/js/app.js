@@ -365,17 +365,37 @@
       const photo = await prepPhoto(f, 1600);
       main.innerHTML = `
         <img src="${photo.dataUrl}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:16px">
-        <div class="card row"><div class="spinner dark"></div><div><b>${t("reading")}</b><div class="tiny">${t("reading_sub")}</div></div></div>`;
+        <div class="card row"><div class="spinner dark"></div><div><b id="procMsg">${t("reading")}</b><div class="tiny">${t("reading_sub")} · <span id="procSec">0</span> s</div></div></div>`;
+      const stop = processing(["reading", "reading_2", "reading_3"]);
       try {
         const p = await API.payslip(photo.blob, month);
-        figures(p, photo);
+        stop(); figures(p, photo);
       } catch (err) {
+        stop();
+        if (err.code === "timeout") {
+          main.innerHTML = `<div class="status-banner bad"><div class="icon">⏱</div><div><h2>${t("slow_title")}</h2><p>${t("slow_body")}</p></div></div>
+            <button class="btn primary" data-go="#payslip">${t("try_again")}</button>`;
+          return;
+        }
         if (err.code === "photo_unreadable" || photo.unclear) return unreadable();
         main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2></div></div>
           <button class="btn primary" data-go="#payslip">${t("try_again")}</button>`;
       }
     });
   };
+  // Keeps a slow AI step visibly alive: counts seconds and changes the message as time passes.
+  function processing(keys) {
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      const sec = Math.round((Date.now() - t0) / 1000);
+      const el = $("#procSec"), msg = $("#procMsg");
+      if (!el) return clearInterval(iv);
+      el.textContent = sec;
+      msg.textContent = t(keys[Math.min(keys.length - 1, Math.floor(sec / 8))]);
+    }, 1000);
+    return () => clearInterval(iv);
+  }
+
   function unreadable() {
     main.innerHTML = `
       <div class="status-banner bad"><div class="icon">📄</div><div><h2>${t("unreadable_title")}</h2><p>${t("unreadable_body")}</p></div></div>
@@ -391,12 +411,14 @@
       <button class="btn link" data-go="#payslip">${t("back")}</button>`;
   }
   function figures(p, photo) {
-    const confText = (f) => f.value == null ? t("conf_missing") : f.confidence < 0.8 ? t("conf_low", { p: Math.round(f.confidence * 100) }) : t("conf_ok", { p: Math.round(f.confidence * 100) });
-    const cls = (f) => f.value == null ? "missing" : f.confidence < 0.8 ? "low" : "";
-    const unread = p.figures.filter((f) => f.value == null).length;
+    const confText = (f) => (f.value == null || (p.missing || []).includes(f.key)) ? t("conf_missing") : f.confidence < 0.8 ? t("conf_low", { p: Math.round(f.confidence * 100) }) : t("conf_ok", { p: Math.round(f.confidence * 100) });
+    const missing = new Set([...(p.missing || []), ...p.figures.filter((f) => f.value == null).map((f) => f.key)]);
+    const cls = (f) => missing.has(f.key) ? "missing" : f.confidence < 0.8 ? "low" : "";
+    const unread = missing.size;
     main.innerHTML = `
       <div class="row"><img src="${photo.dataUrl}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:12px"><div><h2>${t("check_numbers")}</h2><p class="small muted">${t("check_numbers_sub", { month: esc(monthLabel(p.month)) })}</p></div></div>
       ${unread ? `<div class="status-banner warn" style="padding:12px 14px"><div class="icon" style="font-size:20px">✎</div><p class="small">${t("unread_n", { n: unread })}</p></div>` : ""}
+      <p class="tiny">✨ ${t("read_by_ai")}</p>
       <form class="card" id="figs">
         ${p.figures.map((f) => `
           <div class="fig ${cls(f)}" data-key="${esc(f.key)}">
@@ -432,7 +454,7 @@
         <div class="owed-item"><b>${t("total")}</b><div class="money" style="color:var(--red)">${money(c.owed)}</div></div>
       </div>
       ${c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(flagText(f))}</div>`).join("")}</div>` : ""}
-      <p class="tiny">${t("owed_disclaimer")}</p>
+      <p class="tiny">✨ ${t("read_by_ai_check")} ${t("owed_disclaimer")}</p>
       <button class="btn primary" data-go="#share">${t("share_with_ngo")}</button>
       <button class="btn link" data-go="#home">${t("not_now")}</button>`
     : `

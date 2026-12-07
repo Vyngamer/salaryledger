@@ -19,11 +19,17 @@
   function demo() {
     try { return JSON.parse(localStorage.getItem("saksi.demo")) || {}; } catch { return {}; }
   }
-  async function http(method, path, body) {
-    const opts = { method };
+  // AI routes (voice, payslip) can take ~30 s, so they get a longer timeout than the rest.
+  async function http(method, path, body, timeoutMs = 20000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const opts = { method, signal: ctrl.signal };
     if (body instanceof FormData) opts.body = body;
     else if (body) { opts.body = JSON.stringify(body); opts.headers = { "Content-Type": "application/json" }; }
-    const r = await fetch(BASE + path, opts);
+    let r;
+    try { r = await fetch(BASE + path, opts); }
+    catch (e) { if (e.name === "AbortError") throw apiError("timeout"); throw e; }
+    finally { clearTimeout(timer); }
     const data = await r.json().catch(() => ({}));
     if (!r.ok) { const e = new Error(data.error || `HTTP ${r.status}`); e.code = data.error; e.data = data; throw e; }
     return data;
@@ -100,7 +106,17 @@
       const f = new FormData();
       f.append("photo", photo, "payslip.jpg");
       f.append("month", month);
-      return http("POST", "/api/payslips", f);
+      return http("POST", "/api/payslips", f, 60000);
+    },
+
+    // POST /api/shifts/{id}/voice  (audio, language) -> { text, english, facts: { start, end, break_min, issue } }
+    // Not wired to a screen yet (Day 2). facts.end can pre-fill the forgot-check-out end time.
+    async voice(shiftId, audio, language) {
+      if (MOCK) { await sleep(2500); return mock("voice"); }
+      const f = new FormData();
+      f.append("audio", audio, "voice.webm");
+      f.append("language", language);
+      return http("POST", `/api/shifts/${shiftId}/voice`, f, 60000);
     },
 
     // GUESS: re-run the check after the worker edits figures. Not in B's list yet.

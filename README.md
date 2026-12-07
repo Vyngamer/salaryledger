@@ -27,7 +27,7 @@ Phone browsers only allow location (and installing the app) over HTTPS. Two opti
 
 All API calls go through `static/js/api.js`. By default it reads `static/mock/*.json`.
 
-- `?mock=0` on the URL switches to Person B's real API (same origin) and is remembered; `?mock=1` switches back.
+- `?mock=0` on the URL switches to Yisan's (Person B) real API (same origin) and is remembered; `?mock=1` switches back.
 - To point at B's API on another host: `localStorage.setItem("saksi.apiBase", "https://...")` in the console.
   B's API then needs CORS for this origin.
 - In mock mode, tap the **Mock data** pill (top right) to pick each outcome for the demo:
@@ -50,10 +50,14 @@ so Bengali is a new `bn.json` file.
 
 Slow AI replies (v2 brief): voice and payslip calls wait up to 60 s. The payslip screen shows a spinner, a seconds counter and changing messages, and a "try again" screen if it times out. `API.voice()` and `static/mock/voice.json` (with `facts`) are ready for the Day 2 voice screen; `facts.end` can pre-fill the forgot-check-out time.
 
+Fonts (Inter, Space Grotesk, Noto Sans Bengali) are served from `static/fonts/`, not Google, so the app looks right on the demo laptop with Wi-Fi off. Tamil, Myanmar and Chinese fonts are not added yet.
+
+AI wording follows handover v2: Saksi Reader (our model) reads payslips and voice notes, and plain code works out every dollar. The app only shows "Read by Saksi AI"; it never talks to Ollama or Gemini directly.
+
 Offline: check-ins made without internet are kept in `localStorage` (with a small selfie) and sent when the
 phone is back online. The service worker caches the app so it opens offline.
 
-## Guesses to confirm with Person B
+## Guesses to confirm with Yisan (Person B, back end)
 
 These are marked `GUESS` in the code or `_note` in the mock files.
 

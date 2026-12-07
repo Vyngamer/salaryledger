@@ -1,9 +1,11 @@
 // Saksi service worker: caches the app shell so it opens without internet.
 // API calls always go to the network; offline check-ins are queued by app.js.
-const CACHE = "saksi-v2";
+const CACHE = "saksi-v3";
 const SHELL = [
   "/", "/static/css/app.css", "/static/js/api.js", "/static/js/app.js",
-  "/static/i18n/en.json", "/static/icons/icon.svg", "/manifest.webmanifest",
+  "/static/i18n/en.json", "/static/fonts/fonts.css",
+  "/static/fonts/Inter-latin-6ab57b.woff2", "/static/fonts/SpaceGrotesk-latin-4ecc7e.woff2",
+  "/static/fonts/NotoSansBengali-bengali-e68c87.woff2", "/static/fonts/NotoSansBengali-latin-9b7424.woff2", "/static/icons/icon.svg", "/manifest.webmanifest",
   "/static/mock/worker.json", "/static/mock/shifts.json", "/static/mock/checkin.json",
   "/static/mock/checkout.json", "/static/mock/payslip.json", "/static/mock/case.json", "/static/mock/summary.json", "/static/mock/voice.json",
 ];
@@ -19,7 +21,7 @@ self.addEventListener("fetch", (e) => {
   // Network first so edits show up during the hackathon; cache as fallback.
   e.respondWith(
     fetch(e.request).then((r) => {
-      if (r.ok && (url.origin === location.origin || url.host.includes("fonts."))) {
+      if (r.ok && url.origin === location.origin) {
         const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy));
       }
       return r;

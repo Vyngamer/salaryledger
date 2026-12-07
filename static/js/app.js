@@ -38,6 +38,8 @@
   };
 
   // ---------- ui helpers ----------
+  // In live mode show the real error so problems with the API are easy to spot.
+  const errText = (e) => (API.SOURCE !== "mock" && e?.message ? `${t("error_generic")} (${e.message})` : t("error_generic"));
   function toast(msg, ms = 2600) {
     const el = document.createElement("div");
     el.className = "toast"; el.textContent = msg;
@@ -58,7 +60,7 @@
       ${back ? `<button class="back" aria-label="${t("back")}" data-go="${back}">←</button>` : ""}
       ${title ? `<h2>${esc(title)}</h2>` : `<div class="brand">Saks<b>i</b></div>`}
       <div class="spacer"></div>
-      ${API.MOCK ? `<button class="pill-mock" id="demoBtn">${t("mock_data")}</button>` : ""}`;
+      <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>`;
     $("#demoBtn")?.addEventListener("click", demoPanel);
   }
   function setTab(name) {
@@ -205,7 +207,7 @@
           state.addLocal({ ...s, break_min: s.break_min ?? 60 });
           state.openShift = null;
           close(); toast(t("checked_out", { time: time(s.end) })); route();
-        } catch (e) { close(); toast(t("error_generic")); }
+        } catch (e) { close(); toast(errText(e)); }
       };
     });
   }
@@ -268,13 +270,13 @@
         result(s.on_site === false ? "away" : "done", s);
       } catch (e) {
         if (e.code === "photo_unclear") return result("unclear");
-        if (e.code === "offline" || e instanceof TypeError) {
+        if (["offline", "unreachable", "timeout"].includes(e.code)) {
           // Save for later; the time is sealed now, not when it sends.
           state.queue = [...state.queue, { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt, selfieDataUrl: photo.dataUrl }];
           state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: worker.site.name, start: takenAt, end: null, status: "open", queued: true };
           return result("offline", state.openShift);
         }
-        step(3, "fail"); btn.disabled = false; btn.textContent = t("try_again"); toast(t("error_generic"));
+        step(3, "fail"); btn.disabled = false; btn.textContent = t("try_again"); toast(errText(e));
       }
     });
 
@@ -313,7 +315,7 @@
     $("#prev").onclick = () => { recordMonth = months[i - 1]; screens.record(); };
     $("#next").onclick = () => { recordMonth = months[i + 1]; screens.record(); };
     let list = [];
-    try { list = await API.shifts(WORKER_ID, recordMonth); } catch { toast(t("error_generic")); }
+    try { list = await API.shifts(WORKER_ID, recordMonth); } catch (e) { toast(errText(e)); }
     const all = mergeLocal(list, recordMonth).reverse();
     const total = all.reduce((a, s) => a + hours(s), 0);
     const att = all.filter((s) => s.status === "no_response" || s.status === "disputed").length;
@@ -377,8 +379,8 @@
             <button class="btn primary" data-go="#payslip">${t("try_again")}</button>`;
           return;
         }
-        if (err.code === "photo_unreadable" || photo.unclear) return unreadable();
-        main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2></div></div>
+        if (err.code === "photo_unreadable" || (err.code === "photo_unclear")) return unreadable();
+        main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2>${API.SOURCE !== "mock" ? `<p class="small">${esc(err.message)}</p>` : ""}</div></div>
           <button class="btn primary" data-go="#payslip">${t("try_again")}</button>`;
       }
     });
@@ -439,7 +441,7 @@
       try {
         const check = edited ? await API.recheck(p, figs) : p.check;
         payResult(check);
-      } catch { toast(t("error_generic")); $("#run").textContent = t("check_my_pay"); }
+      } catch (e) { toast(errText(e)); $("#run").textContent = t("check_my_pay"); }
     };
   }
   function payResult(c) {
@@ -502,7 +504,7 @@
         $("#yes", el).onclick = async () => {
           $("#yes", el).innerHTML = `<div class="spinner"></div>`;
           try { const c = await API.shareCase(WORKER_ID, ngo, shared); store.set("case", c); close(); caseSent(c); }
-          catch { close(); toast(t("error_generic")); }
+          catch (e) { close(); toast(errText(e)); }
         };
       });
     };
@@ -519,21 +521,33 @@
       <button class="btn primary" data-go="#home">${t("done")}</button>`;
   }
 
-  // ---------- demo panel (mock mode only) ----------
+  // ---------- settings: data source, API address, demo outcomes ----------
   function demoPanel() {
     const dm = API.demo();
     const opt = (k, v, label) => `<option value="${v}" ${(dm[k] || "") === v ? "selected" : ""}>${label}</option>`;
+    const src = (v, label, sub) => `<label class="check-row"><input type="radio" name="src" value="${v}" ${API.SOURCE === v ? "checked" : ""}><span><b>${label}</b><br><span class="tiny">${sub}</span></span></label>`;
+    const fb = [...API.fallbacks];
     sheet(`
-      <h2>Demo controls</h2>
-      <p class="small muted">Mock data is on. These pick which outcome the next action shows.</p>
+      <h2>Settings</h2>
+      <div>${src("mock", "Mock data", "Only the files in static/mock/")}${src("mixed", "Live + mock", "Yisan's API; routes not built yet use mock")}${src("live", "Live", "Only Yisan's API")}</div>
+      <label class="small"><b>API address</b> <span class="tiny">(blank = this server)</span>
+        <input id="dBase" value="${esc(API.BASE)}" placeholder="https://..." style="display:block;width:100%;margin-top:6px;padding:10px;border-radius:10px;border:1.5px solid var(--line)"></label>
+      ${API.SOURCE === "mixed" ? `<p class="small">${fb.length ? `<b>Still on mock:</b> ${fb.map(esc).join(", ")}` : "All routes used so far came from the live API."}</p>` : ""}
+      ${API.SOURCE === "mock" ? `
       <label class="small"><b>Check-in result</b>
         <select id="dCheckin">${opt("checkin", "", "Use real location vs site")}${opt("checkin", "onsite", "Verified on site")}${opt("checkin", "away", "Away from site")}${opt("checkin", "offline", "No internet (saved for later)")}${opt("checkin", "unclear", "Photo unclear")}</select></label>
       <label class="small"><b>Payslip result</b>
-        <select id="dPay">${opt("payslip", "", "Money owed")}${opt("payslip", "correct", "Paid correctly")}${opt("payslip", "unreadable", "Photo unreadable")}</select></label>
+        <select id="dPay">${opt("payslip", "", "Money owed")}${opt("payslip", "correct", "Paid correctly")}${opt("payslip", "unreadable", "Photo unreadable")}</select></label>` : ""}
       <button class="btn primary" id="dSave">Save</button>
       <button class="btn ghost" id="dReset">Reset phone data (shifts, case, queue)</button>`, (el, close) => {
       $("#dSave", el).onclick = () => {
-        store.set("demo", { checkin: $("#dCheckin", el).value, payslip: $("#dPay", el).value });
+        if ($("#dCheckin", el)) store.set("demo", { checkin: $("#dCheckin", el).value, payslip: $("#dPay", el).value });
+        const newSrc = $("input[name=src]:checked", el).value, newBase = $("#dBase", el).value.trim().replace(/\/$/, "");
+        if (newSrc !== API.SOURCE || newBase !== API.BASE) {
+          localStorage.setItem("saksi.source", newSrc);
+          localStorage.setItem("saksi.apiBase", newBase);
+          location.reload(); return;
+        }
         close(); toast("Saved");
       };
       $("#dReset", el).onclick = () => {
@@ -559,7 +573,11 @@
       STR = { ...en, ...STR };
     }
     document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t(el.dataset.t)));
-    worker = await API.worker(WORKER_ID);
+    try { worker = await API.worker(WORKER_ID); }
+    catch (e) { // keep the app usable if the worker route is down
+      worker = await fetch("/static/mock/worker.json").then((r) => r.json());
+      toast(errText(e), 5000);
+    }
     renderOffline();
     route();
     flushQueue();

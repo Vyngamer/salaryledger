@@ -25,14 +25,17 @@ Phone browsers only allow location (and installing the app) over HTTPS. Two opti
 
 ## Mock data and the real API
 
-All API calls go through `static/js/api.js`. By default it reads `static/mock/*.json`.
+All API calls go through `static/js/api.js`. Tap the pill in the top-right corner to choose the data source:
 
-- `?mock=0` on the URL switches to Yisan's (Person B) real API (same origin) and is remembered; `?mock=1` switches back.
-- To point at B's API on another host: `localStorage.setItem("saksi.apiBase", "https://...")` in the console.
-  B's API then needs CORS for this origin.
-- In mock mode, tap the **Mock data** pill (top right) to pick each outcome for the demo:
-  check-in verified / away from site / no internet / photo unclear, and payslip owed / paid correctly / unreadable.
-  It also resets the phone's saved data.
+- **Mock data** (default): only `static/mock/*.json`. The same sheet picks each demo outcome (check-in verified /
+  away / no internet / photo unclear; payslip owed / paid correctly / unreadable).
+- **Live + mock**: Yisan's API; a route that is not built yet (404) falls back to mock and is listed in the sheet.
+- **Live**: only Yisan's API, with the real error shown when something fails.
+
+URL shortcuts: `?source=mock|mixed|live`, and `?api=https://...` when the API is on another address.
+`python app.py --fake-api` answers the real `/api/...` routes from the mock files, to test live mode now.
+
+What the app needs from the back end, route by route: [docs/worker-app-api.md](docs/worker-app-api.md).
 
 ## Screens
 
@@ -57,17 +60,6 @@ AI wording follows handover v2: Saksi Reader (our model) reads payslips and voic
 Offline: check-ins made without internet are kept in `localStorage` (with a small selfie) and sent when the
 phone is back online. The service worker caches the app so it opens offline.
 
-## Guesses to confirm with Yisan (Person B, back end)
+## Guesses to confirm with Yisan
 
-These are marked `GUESS` in the code or `_note` in the mock files.
-
-- Shift `status` values: `pending`, `confirmed`, `no_response`, `disputed` (plus `open` while on shift).
-- Check-in response also has `on_site` and `distance_m`; check-in form sends `taken_at` so offline check-ins keep their real time.
-- Check-out body: `{ "end": "...", "set_by_worker": true|false }`; sealed Shift adds `end_set_by` and `hash`.
-- Disputed shifts carry `manager_end` and `manager_report`; rest days carry `rest_day: true`.
-- Payslip response: `{ payslip_id, month, figures: [{ key, label, value|null, confidence, unit }], missing: [keys], check }` (v2 adds `missing`; its top-level place is a guess).
-- Re-check after the worker edits figures: `POST /api/payslips/{id}/check` with `{ figures }` (not in the API list).
-- `GET /api/workers/{id}` and `GET /api/workers/{id}/case-summary` (not in the API list).
-- `POST /api/cases` body: `{ worker_id, ngo, shared: [...] }`.
-- Worker id is fixed at 3 (Rahim) until there is sign-in. Site coordinates for Tuas Block C are approximate.
-- "Photo unclear" uses a simple brightness check on the phone; the real check should come from the API.
+Listed in bold in [docs/worker-app-api.md](docs/worker-app-api.md), and marked `GUESS` in `static/js/api.js`.

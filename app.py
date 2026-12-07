@@ -1,17 +1,22 @@
 """Saksi worker app: serves the PWA from static/.
 
-Person B's real API will live in this same Flask app (or another one).
-Until then the front end reads the mock JSON in static/mock/.
+Yisan's back end owns this file from now on. When it is replaced, keep the
+three routes below ("/", "/sw.js", "/manifest.webmanifest") so the phone app
+keeps working, and serve static/ as it is.
 
 Run:
-    python app.py            # http://localhost:5000  (geolocation works on localhost)
-    python app.py --https    # https://<your-LAN-IP>:5000 with a self-signed cert,
-                             # so a phone on the same Wi-Fi can use camera + location
+    python app.py              # http://localhost:5000  (geolocation works on localhost)
+    python app.py --https      # https://<your-LAN-IP>:5000 with a self-signed cert
+    python app.py --fake-api   # also answer the real /api/... routes from static/mock/,
+                               # to test the app's live mode before the real API is up
 """
+import json
+import math
 import os
 import sys
+from datetime import datetime
 
-from flask import Flask, send_from_directory
+from flask import Flask, abort, jsonify, request, send_from_directory
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 
@@ -36,11 +41,103 @@ def manifest():
     )
 
 
+def add_fake_api(app):
+    """The worker app's API contract, answered from static/mock/. Not the real back end."""
+    mock_dir = os.path.join(app.static_folder, "mock")
+
+    def mock(name):
+        with open(os.path.join(mock_dir, name + ".json"), encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            data.pop("_note", None)
+        return data
+
+    def now():
+        return datetime.now().strftime("%Y-%m-%dT%H:%M")
+
+    def need(*fields, files=()):
+        missing = [f for f in fields if not request.form.get(f) and not (request.is_json and request.json.get(f))]
+        missing += [f for f in files if f not in request.files]
+        if missing:
+            abort(400, description="missing: " + ", ".join(missing))
+
+    @app.errorhandler(400)
+    def bad_request(e):
+        return jsonify(error="bad_request", message=e.description), 400
+
+    @app.get("/api/workers/<int:wid>")
+    def worker(wid):
+        return mock("worker")
+
+    @app.get("/api/workers/<int:wid>/shifts")
+    def shifts(wid):
+        month = request.args.get("month") or abort(400, description="missing: month")
+        return jsonify(mock("shifts").get(month, []))
+
+    @app.post("/api/shifts/checkin")
+    def checkin():
+        need("worker_id", files=("selfie",))
+        s = mock("checkin")
+        s["start"] = request.form.get("taken_at") or now()
+        lat, lng = request.form.get("lat"), request.form.get("lng")
+        if lat and lng:
+            site = mock("worker")["site"]
+            dlat, dlng = math.radians(float(lat) - site["lat"]), math.radians(float(lng) - site["lng"])
+            h = math.sin(dlat / 2) ** 2 + math.cos(math.radians(site["lat"])) * math.cos(math.radians(float(lat))) * math.sin(dlng / 2) ** 2
+            s["distance_m"] = round(2 * 6371000 * math.asin(math.sqrt(h)))
+            s["on_site"] = s["distance_m"] <= site["radius_m"]
+        else:
+            s["distance_m"], s["on_site"] = None, None
+        return s
+
+    @app.post("/api/shifts/<int:sid>/checkout")
+    def checkout(sid):
+        need("end")
+        s = mock("checkout")
+        s.update(id=sid, end=request.json["end"], end_set_by="worker" if request.json.get("set_by_worker") else "device")
+        return s
+
+    @app.post("/api/shifts/<int:sid>/voice")
+    def voice(sid):
+        need("language", files=("audio",))
+        return mock("voice")
+
+    @app.post("/api/payslips")
+    def payslip():
+        need("month", files=("photo",))
+        p = mock("payslip")["owed"]
+        p["month"] = p["check"]["month"] = request.form["month"]
+        return p
+
+    @app.post("/api/payslips/<int:pid>/check")
+    def recheck(pid):
+        need("figures")
+        return mock("payslip")["owed"]["check"]
+
+    @app.get("/api/workers/<int:wid>/case-summary")
+    def case_summary(wid):
+        return mock("summary")
+
+    @app.post("/api/cases")
+    def cases():
+        need("worker_id", "ngo")
+        c = mock("case")
+        c.update(ngo=request.json["ngo"], shared=request.json.get("shared", []), created=now())
+        return c
+
+    @app.post("/api/shifts/<int:sid>/coworker")
+    @app.post("/api/disputes/<int:did>/reply")
+    def ok(**_):
+        return {"ok": True}
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
+    if "--fake-api" in sys.argv:
+        add_fake_api(app)
+        print(" * Fake API on: /api/... answers from static/mock/")
     if "--https" in sys.argv:
-        # Needs: pip install cryptography. The phone will warn about the
-        # certificate once; accept it to continue.
+        # Needs: pip install cryptography. The phone will warn about the certificate once.
         app.run(host="0.0.0.0", port=port, ssl_context="adhoc", debug=True)
     else:
         app.run(host="0.0.0.0", port=port, debug=True)

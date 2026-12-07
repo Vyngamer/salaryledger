@@ -1,0 +1,12 @@
+{
+  "_note": "Case totals shown on Share case, from the handover sample case. Not in the API list yet; a guess at what B could return.",
+  "months": "Jul to Nov 2026",
+  "ot_unpaid_hours": 160,
+  "ot_unpaid_amount": 1258.74,
+  "rest_days_unpaid": 6,
+  "rest_days_amount": 461.52,
+  "total_owed": 1720.26,
+  "shifts_logged": 128,
+  "payslips": 5,
+  "voice_notes": 31
+}

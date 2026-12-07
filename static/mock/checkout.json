@@ -1,0 +1,14 @@
+{
+  "_note": "POST /api/shifts/{id}/checkout (end time) returns a sealed Shift. 'end_set_by' and 'hash' are guesses.",
+  "id": 13,
+  "worker_id": 3,
+  "site": "Tuas Block C",
+  "start": "2026-12-07T08:02",
+  "end": "2026-12-07T20:15",
+  "break_min": 60,
+  "status": "pending",
+  "coworker_confirms": 0,
+  "note_text": null,
+  "end_set_by": "device",
+  "hash": "9f2c4e1a7b3d5f60c8e2a4b6d8f0a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5"
+}

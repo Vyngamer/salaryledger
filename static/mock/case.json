@@ -1,0 +1,8 @@
+{
+  "_note": "POST /api/cases (ngo: TWC2 or MWC) returns a case id and status. 'shared' and 'created' are guesses.",
+  "case_id": "SK-2026-0412",
+  "ngo": "TWC2",
+  "status": "new",
+  "created": "2026-12-07T21:30",
+  "shared": ["shifts", "voice_notes", "payslips", "pay_check"]
+}

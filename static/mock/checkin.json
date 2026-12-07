@@ -1,0 +1,14 @@
+{
+  "_note": "POST /api/shifts/checkin (worker_id, selfie, lat, lng) returns a Shift. The front end fills start with the current time in mock mode. 'on_site' and 'distance_m' are guesses at what B's API will add.",
+  "id": 13,
+  "worker_id": 3,
+  "site": "Tuas Block C",
+  "start": "2026-12-07T08:02",
+  "end": null,
+  "break_min": 0,
+  "status": "open",
+  "coworker_confirms": 0,
+  "note_text": null,
+  "on_site": true,
+  "distance_m": 42
+}

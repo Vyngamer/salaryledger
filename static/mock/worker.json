@@ -1,0 +1,15 @@
+{
+  "id": 3,
+  "name": "Rahim Uddin",
+  "trade": "Rebar worker",
+  "employer": "Sample Builders Pte Ltd",
+  "site": {
+    "name": "Tuas Block C",
+    "lat": 1.3204,
+    "lng": 103.6366,
+    "radius_m": 300
+  },
+  "basic_monthly": 1000.0,
+  "language": "en",
+  "_note": "Sample data. Site coordinates are a guess near Tuas."
+}

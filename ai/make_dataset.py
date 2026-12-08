@@ -220,8 +220,9 @@ def make_note():
 FIRST = ["Rahim", "Karim", "Sujon", "Arif", "Murugan", "Selvam", "Kyaw", "Aung", "Wei", "Jun", "Rafiq", "Hasan"]
 LAST = ["Uddin", "Hossain", "Mia", "Rahman", "Kumar", "Raj", "Min", "Htet", "Zhang", "Li", "Ahmed", "Islam"]
 TRADES = ["rebar worker", "formwork carpenter", "scaffolder", "welder", "general worker", "plumber"]
+# The item types rules.check_pay() produces (app.summary_input() passes them through as "type").
 ITEM_TEXT = {"ot_underpaid": "unpaid overtime", "rest_day_unpaid": "unpaid rest-day work",
-             "deduction_unlawful": "deductions that may not be allowed"}
+             "basic_underpaid": "basic salary paid short"}
 
 
 def make_case():

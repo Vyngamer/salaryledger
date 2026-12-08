@@ -281,5 +281,15 @@
   "ob_err_basic_neg": "Pay can't be a minus amount. Type it without the minus sign.",
   "ob_err_basic_nan": "Type numbers only, for example 1000.",
   "ob_err_basic_zero": "Pay must be more than $0.",
-  "ob_err_basic_high": "That looks too high for one month. Check the amount."
+  "ob_err_basic_high": "That looks too high for one month. Check the amount.",
+  "st_decided": "Decided by director",
+  "conf_read": "Read by AI. Please check",
+  "already_on_shift": "You are already checked in",
+  "loc_nosite": "Location saved. Your work site is not set yet.",
+  "loc_saved": "Saved",
+  "flag_paid_in_cash": "Paid in cash",
+  "flag_no_payslip": "No payslip given",
+  "case_shared": "New",
+  "case_filed": "Claim filed",
+  "case_closed": "Closed"
 }

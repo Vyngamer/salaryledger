@@ -1,14 +1,25 @@
 # salaryledger (Saksi)
 
-Saksi worker app: an installable phone web app (PWA) in plain HTML, CSS and JavaScript, served by Flask.
-Day 1 build: Home, Check-in, My record, Payslip and Share case screens, running on mock data.
+Saksi: the worker app (Alif), an installable phone web app (PWA) in plain HTML, CSS and JavaScript in `static/`,
+served by the Flask back end (Yisan: `app.py`, `auth.py`, `db.py`, SQLite), which calls Saksi Reader
+(Haaris: `ai/ai.py`) and the rules engine and case builder (Fahim: `rules.py`, `case_builder.py`, still placeholders).
 
 ## Run it
 
-```bash
+```bat
+:: Windows; on macOS/Linux use  source env/bin/activate  and  cp
+python -m venv env
+env\Scripts\activate
 pip install -r requirements.txt
-python app.py            # http://localhost:5000
+copy .env.example .env      :: then fill GEMINI_API_KEY; DEMO_MODE=true runs without any AI
+python seed.py              :: demo data; run again before every rehearsal
+python app.py               :: http://localhost:5000
+python -m pytest -q tests   :: 34 back-end tests
 ```
+
+First launch runs sign-up. To be the demo worker **Rahim Uddin**, sign up with phone **8000 0003**; the SMS
+code is **123456** (no SMS provider is connected: `SMS_DEMO_CODE` in `.env`, and every code is also printed in
+the server console). Any other number creates a new worker. Back-end details: [docs/backend.md](docs/backend.md).
 
 Open http://localhost:5000 in Chrome and turn on the phone view in DevTools (Ctrl+Shift+M).
 Camera and location work on `localhost`.
@@ -27,13 +38,16 @@ Phone browsers only allow location (and installing the app) over HTTPS. Two opti
 
 All API calls go through `static/js/api.js`. Tap the pill in the top-right corner to choose the data source:
 
-- **Mock data** (default): only `static/mock/*.json`. The same sheet picks each demo outcome (check-in verified /
+- **Live** (default): only Yisan's API, with the real error shown when something fails. `api.js` turns the
+  API's replies into the shapes the screens use (e.g. `no_reply` → `no_response`, Saksi Reader's payslip
+  object → the labelled figure list).
+- **Mock data**: only `static/mock/*.json`. The same sheet picks each demo outcome (check-in verified /
   away / no internet / photo unclear; payslip owed / paid correctly / unreadable).
-- **Live + mock**: Yisan's API; a route that is not built yet (404) falls back to mock and is listed in the sheet.
-- **Live**: only Yisan's API, with the real error shown when something fails.
+- **Live + mock**: Yisan's API; a route that returns 404 falls back to mock and is listed in the sheet.
 
 URL shortcuts: `?source=mock|mixed|live`, and `?api=https://...` when the API is on another address.
-`python app.py --fake-api` answers the real `/api/...` routes from the mock files, to test live mode now.
+After `python seed.py`, the phone notices on its next load (the server's `seed_id` changed) and forgets its
+open shift, offline queue and shared case; a worker who no longer exists is sent back to sign-up.
 
 What the app needs from the back end, route by route: [docs/worker-app-api.md](docs/worker-app-api.md).
 
@@ -78,6 +92,7 @@ AI wording follows handover v2: Saksi Reader (our model) reads payslips and voic
 Offline: check-ins made without internet are kept in `localStorage` (with a small selfie) and sent when the
 phone is back online. The service worker caches the app so it opens offline.
 
-## Guesses to confirm with Yisan
+## Worker app ↔ back end
 
-Listed in bold in [docs/worker-app-api.md](docs/worker-app-api.md), and marked `GUESS` in `static/js/api.js`.
+Every route in [docs/worker-app-api.md](docs/worker-app-api.md) is built; the answers to its bold guesses are
+at the top of that file. Full API reference: [docs/backend.md](docs/backend.md).

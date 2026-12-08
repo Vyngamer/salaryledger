@@ -1,0 +1,397 @@
+"""SQLite tables, sealing (hash chain), the 48-hour rule and shared queries.
+
+Sealing
+-------
+At check-out a shift is sealed: hash = sha256(prev_hash + shift as sorted JSON).
+prev_hash is the hash of the same worker's previously sealed shift (GENESIS for
+the first), so each worker has one chain. The JSON covers every recorded fact
+of the shift (SEALED_FIELDS), including note_facts. It does NOT cover `status`,
+which is meant to change afterwards (pending -> confirmed / no_reply /
+disputed / decided); those changes are recorded in the append-only
+confirmations and disputes tables instead.
+
+After sealing, the facts of a shift never change. Any direct edit to a sealed
+row is caught by verify_chain().
+"""
+import hashlib
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import config
+
+GENESIS = "0" * 64
+STATUSES = ("pending", "confirmed", "no_reply", "disputed", "decided")
+ISSUES = ("none", "stayed_late", "unpaid_ot", "rest_day_work", "no_break", "injury")
+
+# Everything that describes what happened on the shift. Order does not matter:
+# the JSON is serialised with sorted keys.
+SEALED_FIELDS = (
+    "id", "worker_id", "start", "end", "end_source", "break_min",
+    "lat", "lng", "end_lat", "end_lng", "selfie_path",
+    "note_text", "note_facts", "seal_seq", "sealed_at",
+)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS workers (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL,
+    language      TEXT NOT NULL DEFAULT 'en',
+    basic_salary  REAL NOT NULL,
+    employer      TEXT,
+    site          TEXT,
+    site_lat      REAL,
+    site_lng      REAL
+    -- sign-up columns (trade, phone, ...) are added by migrate() so older databases get them too
+);
+
+CREATE TABLE IF NOT EXISTS staff (
+    id    INTEGER PRIMARY KEY,
+    name  TEXT NOT NULL,
+    role  TEXT NOT NULL CHECK (role IN ('manager','director','caseworker')),
+    org   TEXT
+);
+
+CREATE TABLE IF NOT EXISTS shifts (
+    id           INTEGER PRIMARY KEY,
+    worker_id    INTEGER NOT NULL REFERENCES workers(id),
+    start        TEXT NOT NULL,
+    end          TEXT,
+    end_source   TEXT,            -- 'live' | 'set_by_worker' | 'manager'
+    break_min    INTEGER NOT NULL DEFAULT 0,
+    lat          REAL,
+    lng          REAL,
+    end_lat      REAL,
+    end_lng      REAL,
+    selfie_path  TEXT,
+    note_text    TEXT,
+    note_facts   TEXT,            -- JSON text from ai.transcribe()['facts']
+    status       TEXT NOT NULL DEFAULT 'pending',
+    seal_seq     INTEGER,         -- position in the worker's chain
+    sealed_at    TEXT,
+    hash         TEXT,
+    prev_hash    TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_shifts_worker ON shifts(worker_id, start);
+
+-- Append-only. Co-worker rows deliberately store NO identity of the confirmer.
+CREATE TABLE IF NOT EXISTS confirmations (
+    id          INTEGER PRIMARY KEY,
+    shift_id    INTEGER NOT NULL REFERENCES shifts(id),
+    kind        TEXT NOT NULL CHECK (kind IN ('manager','coworker')),
+    decision    TEXT NOT NULL,     -- confirmed | report | confirmed_end | denied
+    note        TEXT,
+    created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS disputes (
+    id             INTEGER PRIMARY KEY,
+    shift_id       INTEGER NOT NULL REFERENCES shifts(id),
+    report         TEXT NOT NULL,
+    manager_end    TEXT,           -- end time the manager says is right
+    worker_reply   TEXT,
+    decision       TEXT,           -- worker | manager
+    decision_note  TEXT,
+    status         TEXT NOT NULL DEFAULT 'open',   -- open | decided
+    created_at     TEXT NOT NULL,
+    decided_at     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS payslips (
+    id            INTEGER PRIMARY KEY,
+    worker_id     INTEGER NOT NULL REFERENCES workers(id),
+    month         TEXT NOT NULL,   -- YYYY-MM
+    photo_path    TEXT,
+    figures_json  TEXT,
+    check_json    TEXT,
+    created_at    TEXT
+);
+
+-- Sign-up. No SMS provider is connected: codes are printed in the server console (see SMS_DEMO_CODE).
+CREATE TABLE IF NOT EXISTS sms_codes (
+    phone       TEXT PRIMARY KEY,   -- +65XXXXXXXX
+    code_hash   TEXT NOT NULL,
+    tries_left  INTEGER NOT NULL,
+    sent_at     TEXT NOT NULL,
+    expires_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS verify_tokens (
+    token_hash  TEXT PRIMARY KEY,
+    phone       TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    used        INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    token_hash  TEXT PRIMARY KEY,
+    worker_id   INTEGER NOT NULL REFERENCES workers(id),
+    created_at  TEXT NOT NULL
+);
+
+-- Small key/value store. seed.py writes seed_id so phones can tell the demo was reset.
+CREATE TABLE IF NOT EXISTS meta (
+    key    TEXT PRIMARY KEY,
+    value  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS cases (
+    id          INTEGER PRIMARY KEY,
+    worker_id   INTEGER NOT NULL REFERENCES workers(id),
+    ngo         TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'shared',
+    summary     TEXT,              -- JSON of case_builder.build()
+    created_at  TEXT NOT NULL
+);
+"""
+
+
+# --- basics ------------------------------------------------------------------
+
+def _tz():
+    # Windows Python has no time zone database unless the tzdata package is installed
+    # (it is in requirements.txt); Singapore has no daylight saving, so UTC+8 is exact there.
+    try:
+        return ZoneInfo(config.TIMEZONE)
+    except ZoneInfoNotFoundError:
+        return timezone(timedelta(hours=8))
+
+
+def now() -> datetime:
+    """Local time (Singapore by default), naive, to the second."""
+    return datetime.now(_tz()).replace(tzinfo=None, microsecond=0)
+
+
+def iso(dt: datetime) -> str:
+    return dt.isoformat(timespec="minutes") if dt.second == 0 else dt.isoformat(timespec="seconds")
+
+
+def parse_time(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def connect(path=None) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(path or config.DATABASE_PATH), timeout=30,
+                           isolation_level=None)  # autocommit; explicit BEGIN where needed
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA journal_mode = WAL")
+    return conn
+
+
+# Columns added after the first version of the workers table (sign-up, case summaries).
+WORKER_COLUMNS = {
+    "trade": "TEXT",
+    "phone": "TEXT",            # +65XXXXXXXX, unique when set
+    "hours_per_day": "REAL",
+    "pay_day": "INTEGER",
+    "days_per_week": "REAL",
+    "company_code": "TEXT",
+    "consent_at": "TEXT",
+    "pin_hash": "TEXT",          # never returned by the API
+}
+
+
+def init_db(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    migrate(conn)
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(workers)")}
+    for col, kind in WORKER_COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE workers ADD COLUMN {col} {kind}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_workers_phone ON workers(phone)")
+
+
+def drop_all(conn: sqlite3.Connection) -> None:
+    for t in ("auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
+        conn.execute(f"DROP TABLE IF EXISTS {t}")
+
+
+def row_dict(row):
+    return dict(row) if row is not None else None
+
+
+def _loads(text):
+    if text in (None, ""):
+        return None
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return text
+
+
+def get_meta(conn, key, default=None):
+    row = conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_meta(conn, key, value):
+    conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+
+# --- sealing -----------------------------------------------------------------
+
+def sealed_json(shift: dict) -> str:
+    payload = {k: shift.get(k) for k in SEALED_FIELDS}
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def compute_hash(prev_hash: str, shift: dict) -> str:
+    return hashlib.sha256((prev_hash + sealed_json(shift)).encode("utf-8")).hexdigest()
+
+
+def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
+               end_lat=None, end_lng=None, break_min=None, sealed_at=None) -> dict:
+    """Set the end time and seal the shift into the worker's chain, atomically."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        shift = row_dict(conn.execute("SELECT * FROM shifts WHERE id=?", (shift_id,)).fetchone())
+        if shift is None:
+            raise LookupError("shift not found")
+        if shift["hash"]:
+            raise ValueError("shift is already sealed")
+        if parse_time(end) < parse_time(shift["start"]):
+            raise ValueError("end must not be before start")
+
+        last = conn.execute(
+            "SELECT hash, seal_seq FROM shifts WHERE worker_id=? AND hash IS NOT NULL "
+            "ORDER BY seal_seq DESC LIMIT 1", (shift["worker_id"],)).fetchone()
+        prev_hash = last["hash"] if last else GENESIS
+        seq = (last["seal_seq"] + 1) if last else 1
+
+        shift.update(end=end, end_source=end_source, end_lat=end_lat, end_lng=end_lng,
+                     seal_seq=seq, sealed_at=sealed_at or iso(now()))
+        if break_min is not None:
+            shift["break_min"] = int(break_min)
+        h = compute_hash(prev_hash, shift)
+
+        conn.execute(
+            "UPDATE shifts SET end=?, end_source=?, end_lat=?, end_lng=?, break_min=?, "
+            "seal_seq=?, sealed_at=?, prev_hash=?, hash=? WHERE id=?",
+            (shift["end"], end_source, end_lat, end_lng, shift["break_min"],
+             seq, shift["sealed_at"], prev_hash, h, shift_id))
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    shift.update(prev_hash=prev_hash, hash=h)
+    return shift
+
+
+def verify_chain(conn, worker_id: int) -> dict:
+    """Re-compute the worker's chain and report every broken row."""
+    rows = [row_dict(r) for r in conn.execute(
+        "SELECT * FROM shifts WHERE worker_id=? AND (hash IS NOT NULL OR seal_seq IS NOT NULL) "
+        "ORDER BY seal_seq, id", (worker_id,))]
+    broken = []
+    expected_prev = GENESIS
+    for i, row in enumerate(rows, start=1):
+        problems = []
+        if row["seal_seq"] != i:
+            problems.append(f"chain position is {row['seal_seq']}, expected {i} (row removed or reordered)")
+        if row["prev_hash"] != expected_prev:
+            problems.append("prev_hash does not match the previous sealed shift (row removed, inserted or reordered)")
+        if not row["hash"] or compute_hash(row["prev_hash"] or "", row) != row["hash"]:
+            problems.append("contents do not match the hash (row edited after sealing)")
+        if problems:
+            broken.append({"shift_id": row["id"], "seal_seq": row["seal_seq"],
+                           "start": row["start"], "problems": problems})
+        expected_prev = row["hash"] or ""
+    return {"worker_id": worker_id, "checked": len(rows), "ok": not broken,
+            "broken": broken, "head": rows[-1]["hash"] if rows else None,
+            "checked_at": iso(now())}
+
+
+# --- 48-hour rule ------------------------------------------------------------
+
+def apply_confirm_rule(conn, worker_id=None) -> int:
+    """Pending, sealed shifts older than CONFIRM_HOURS since check-out -> no_reply."""
+    cutoff = iso(now() - timedelta(hours=config.CONFIRM_HOURS))
+    sql = ("UPDATE shifts SET status='no_reply' WHERE status='pending' "
+           "AND hash IS NOT NULL AND end IS NOT NULL AND end < ?")
+    args = [cutoff]
+    if worker_id is not None:
+        sql += " AND worker_id=?"
+        args.append(worker_id)
+    return conn.execute(sql, args).rowcount
+
+
+# --- shaping rows for the API ------------------------------------------------
+
+def public_worker(w) -> dict:
+    """A worker row as the API returns it: never the PIN hash."""
+    w = row_dict(w)
+    if w is not None:
+        w.pop("pin_hash", None)
+    return w
+
+
+def shift_out(conn, row) -> dict:
+    s = row_dict(row)
+    w = conn.execute("SELECT site FROM workers WHERE id=?", (s["worker_id"],)).fetchone()
+    co = conn.execute(
+        "SELECT COUNT(*) FROM confirmations WHERE shift_id=? AND kind='coworker' "
+        "AND decision IN ('confirmed','confirmed_end')", (s["id"],)).fetchone()[0]
+    mgr = conn.execute(
+        "SELECT decision, created_at FROM confirmations WHERE shift_id=? AND kind='manager' "
+        "ORDER BY id DESC LIMIT 1", (s["id"],)).fetchone()
+    dispute = conn.execute(
+        "SELECT id, status, report, manager_end, worker_reply, decision, decision_note "
+        "FROM disputes WHERE shift_id=? ORDER BY id DESC LIMIT 1",
+        (s["id"],)).fetchone()
+    hours = None
+    if s["end"]:
+        mins = (parse_time(s["end"]) - parse_time(s["start"])).total_seconds() / 60 - (s["break_min"] or 0)
+        hours = round(mins / 60, 2)
+    return {
+        "id": s["id"], "worker_id": s["worker_id"], "site": w["site"] if w else None,
+        "start": s["start"], "end": s["end"], "end_source": s["end_source"],
+        "break_min": s["break_min"], "hours": hours,
+        "lat": s["lat"], "lng": s["lng"], "end_lat": s["end_lat"], "end_lng": s["end_lng"],
+        "selfie_path": s["selfie_path"],
+        "status": s["status"], "sealed": bool(s["hash"]),
+        "end_set_by": {"set_by_worker": "worker", "manager": "manager"}.get(s["end_source"], "device"),
+        "rest_day": parse_time(s["start"]).weekday() == 6,  # Sunday
+        "manager_end": dispute["manager_end"] if dispute else None,
+        "manager_report": dispute["report"] if dispute else None,
+        "coworker_confirms": co,
+        "manager": row_dict(mgr),
+        "dispute": row_dict(dispute),
+        "note_text": s["note_text"], "note_facts": _loads(s["note_facts"]),
+        "hash": s["hash"], "prev_hash": s["prev_hash"],
+    }
+
+
+def worker_shifts(conn, worker_id: int, month: str = None) -> list:
+    apply_confirm_rule(conn, worker_id)
+    sql, args = "SELECT * FROM shifts WHERE worker_id=?", [worker_id]
+    if month:
+        sql += " AND substr(start,1,7)=?"
+        args.append(month)
+    sql += " ORDER BY start"
+    return [shift_out(conn, r) for r in conn.execute(sql, args)]
+
+
+def payslip_out(row) -> dict:
+    p = row_dict(row)
+    p["figures"] = _loads(p.pop("figures_json"))
+    p["check"] = _loads(p.pop("check_json"))
+    return p
+
+
+def case_out(row, full=True) -> dict:
+    c = row_dict(row)
+    summary = _loads(c.pop("summary"))
+    if full:
+        c["case"] = summary
+    else:
+        s = summary or {}
+        c["total_owed"] = s.get("total_owed")
+        c["evidence_strength"] = s.get("evidence_strength")
+        c["months"] = s.get("period")
+    return c

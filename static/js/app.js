@@ -129,17 +129,28 @@
   }
 
   // ---------- offline queue ----------
+  let flushing = false; // "online" can fire more than once: never send the queue twice at the same time
   async function flushQueue() {
     const q = state.queue;
-    if (!q.length || !navigator.onLine) return;
+    if (flushing || !q.length || !navigator.onLine) return;
+    flushing = true;
     const left = [];
-    for (const item of q) {
-      try {
-        const s = await API.checkin({ ...item, selfie: await dataUrlToBlob(item.selfieDataUrl) });
-        if (state.openShift?.queued && state.openShift.start === item.takenAt) state.openShift = s;
-      } catch (e) { left.push(item); }
-    }
-    state.queue = left;
+    try {
+      for (const item of q) {
+        try {
+          let s;
+          try { s = await API.checkin({ ...item, selfie: await dataUrlToBlob(item.selfieDataUrl) }); }
+          catch (e) {
+            // Already on the server (an earlier send got through): that counts as sent.
+            if (e.code !== "already_checked_in" || !e.data?.open_shift_id) throw e;
+            s = await API.shift(e.data.open_shift_id);
+            if (s.start !== item.takenAt) throw e;
+          }
+          if (state.openShift?.queued && state.openShift.start === item.takenAt) state.openShift = s;
+        } catch (e) { left.push(item); }
+      }
+      state.queue = left;
+    } finally { flushing = false; }
     if (left.length < q.length) { toast(t("queue_sent", { n: q.length - left.length })); route(); }
   }
   window.addEventListener("online", () => { renderOffline(); flushQueue(); });
@@ -148,6 +159,10 @@
 
   // ---------- screens ----------
   const screens = {};
+  // Screens load data before drawing. If the worker has moved to another screen by the time a reply
+  // comes back, the reply must not draw over it: still() is false once route() has run again.
+  let view = 0;
+  const here = () => { const v = view; return () => v === view; };
 
   // ---------- Today (dashboard, Figma "7 · Dashboard") ----------
   // Off shift: selfie (step 1), optional voice note (step 2) and location (step 3) on one card, then
@@ -171,9 +186,11 @@
     $("#topbar").hidden = true; setTab("home");
     const open = state.openShift;
     main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    const still = here();
     const month = thisMonth();
     let list = [];
     try { list = await API.shifts(WORKER_ID, month); } catch { /* offline: show local only */ }
+    if (!still()) return;
     const all = mergeLocal(list, month);
     const q = state.queue.length;
     const showToggle = LANG !== "en" && LANG_NATIVE[LANG];
@@ -250,13 +267,14 @@
   function renderLoc() {
     const el = $("#loc"); if (!el) return;
     const site = worker.site;
-    const km = ci.loc ? (API.distanceM(site, ci.loc) / 1000).toFixed(1) : "?";
+    const km = ci.loc && site.lat != null ? (API.distanceM(site, ci.loc) / 1000).toFixed(1) : "?";
     const v = {
       idle: ["", t("loc_title"), t("loc_once"), `<span class="badge pending">${t("loc_wait")}</span>`],
       busy: ["", t("loc_title"), t("loc_finding"), `<div class="spinner dark" style="width:18px;height:18px"></div>`],
       onsite: ["ok", t("loc_onsite", { site: esc(site.name) }), t("loc_once"), `<span class="badge ok">${t("loc_verified")}</span>`],
       away: ["warn", t("loc_away", { km }), t("loc_once"), `<span class="badge no_response">${t("loc_away_badge")}</span>`],
       err: ["bad", t("loc_fail_title"), t("loc_err_" + (ci.locErr || "unavailable")), `<button class="link-btn" id="locRetry">${t("try_again")}</button>`],
+      nosite: ["", t("loc_title"), t("loc_nosite"), `<span class="badge pending">${t("loc_saved")}</span>`],
     }[ci.locState];
     el.className = "loc-row " + v[0];
     el.innerHTML = `<span class="loc-ic">${ICON.pin}</span><div style="flex:1"><b>${v[1]}</b><div class="tiny">${v[2]}</div></div>${v[3]}`;
@@ -264,11 +282,13 @@
   }
 
   async function fetchLoc() {
+    const site = worker.site;
     ci.locState = "busy"; renderLoc();
     try {
       ci.loc = await getLocation();
+      if (site.lat == null || site.lng == null) { ci.locState = "nosite"; return renderLoc(); }
       const dm = API.MOCK ? API.demo().checkin : "";
-      const near = API.distanceM(worker.site, ci.loc) <= worker.site.radius_m;
+      const near = API.distanceM(site, ci.loc) <= site.radius_m;
       ci.locState = dm === "away" ? "away" : dm === "onsite" ? "onsite" : near ? "onsite" : "away";
     } catch (err) { ci.locState = "err"; ci.locErr = err.code; ci.loc = null; }
     renderLoc();
@@ -376,16 +396,25 @@
     const loc = ci.loc;
     const payload = { workerId: WORKER_ID, selfie: photo.blob, lat: loc?.lat ?? null, lng: loc?.lng ?? null, takenAt };
     const voice = ci.voice.state === "ready" ? { blob: ci.voice.blob, secs: ci.voice.secs } : null;
+    const still = here();
     try {
       const s = await API.checkin(payload);
       state.openShift = s;
+      if (!still()) { resetCi(); return; } // checked in; the worker is already on another screen
       checkinResult(s.on_site === false ? "away" : "done", s, photo, voice);
     } catch (e) {
+      if (!still() && !["offline", "unreachable", "timeout"].includes(e.code)) return;
       if (e.code === "photo_unclear") return checkinResult("unclear", null, photo);
+      if (e.code === "already_checked_in" && e.data?.open_shift_id) {
+        // Checked in already (e.g. from another phone): pick up that shift.
+        try { state.openShift = await API.shift(e.data.open_shift_id); } catch { /* keep going */ }
+        resetCi(); toast(t("already_on_shift")); return screens.home();
+      }
       if (["offline", "unreachable", "timeout"].includes(e.code)) {
         // Save for later; the time is sealed now, not when it sends.
         state.queue = [...state.queue, { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt, selfieDataUrl: photo.dataUrl }];
         state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: worker.site.name, start: takenAt, end: null, status: "open", queued: true };
+        if (!still()) { resetCi(); return; }
         return checkinResult("offline", state.openShift, photo, null);
       }
       btn.disabled = false; btn.textContent = t("try_again"); toast(errText(e));
@@ -490,7 +519,7 @@
   let recordMonth = null;
   screens.record = async () => {
     setTop({ title: t("my_record") }); setTab("record");
-    const months = ["2026-11", "2026-12"]; // GUESS: months that have mock data; real API could return the list
+    const months = API.MOCK ? ["2026-11", "2026-12"] : lastMonths(6); // mock data only has Nov and Dec
     if (!months.includes(thisMonth())) months.push(thisMonth());
     recordMonth ??= months.includes(thisMonth()) ? thisMonth() : months.at(-1);
     const i = months.indexOf(recordMonth);
@@ -504,7 +533,9 @@
     $("#prev").onclick = () => { recordMonth = months[i - 1]; screens.record(); };
     $("#next").onclick = () => { recordMonth = months[i + 1]; screens.record(); };
     let list = [];
-    try { list = await API.shifts(WORKER_ID, recordMonth); } catch (e) { toast(errText(e)); }
+    const still = here();
+    try { list = await API.shifts(WORKER_ID, recordMonth); } catch (e) { if (still()) toast(errText(e)); }
+    if (!still()) return;
     const all = mergeLocal(list, recordMonth).reverse();
     const total = all.reduce((a, s) => a + hours(s), 0);
     const att = all.filter((s) => s.status === "no_response" || s.status === "disputed").length;
@@ -519,6 +550,14 @@
       </div>`;
     document.querySelectorAll("[data-reply]").forEach((b) => b.addEventListener("click", () => toast(t("reply_soon"))));
   };
+  // The last n months up to this one, oldest first: ["2026-07", ..., "2026-12"].
+  function lastMonths(n) {
+    const [y, m] = thisMonth().split("-").map(Number);
+    return Array.from({ length: n }, (_, i) => {
+      const dt = new Date(y, m - 1 - (n - 1 - i), 1);
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+    });
+  }
   function shiftItem(s) {
     const dt = d(s.start);
     return `<div class="shift-item">
@@ -558,11 +597,13 @@
         <img src="${photo.dataUrl}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:16px">
         <div class="card row"><div class="spinner dark"></div><div><b id="procMsg">${t("reading")}</b><div class="tiny">${t("reading_sub")} · <span id="procSec">0</span> s</div></div></div>`;
       const stop = processing(["reading", "reading_2", "reading_3"]);
+      const still = here();
       try {
-        const p = await API.payslip(photo.blob, month);
-        stop(); figures(p, photo);
+        const p = await API.payslip(photo.blob, month, WORKER_ID);
+        stop(); if (still()) figures(p, photo);
       } catch (err) {
         stop();
+        if (!still()) return;
         if (err.code === "timeout") {
           main.innerHTML = `<div class="status-banner bad"><div class="icon">⏱</div><div><h2>${t("slow_title")}</h2><p>${t("slow_body")}</p></div></div>
             <button class="btn primary" data-go="#payslip">${t("try_again")}</button>`;
@@ -602,9 +643,9 @@
       <button class="btn link" data-go="#payslip">${t("back")}</button>`;
   }
   function figures(p, photo) {
-    const confText = (f) => (f.value == null || (p.missing || []).includes(f.key)) ? t("conf_missing") : f.confidence < 0.8 ? t("conf_low", { p: Math.round(f.confidence * 100) }) : t("conf_ok", { p: Math.round(f.confidence * 100) });
+    const confText = (f) => (f.value == null || (p.missing || []).includes(f.key)) ? t("conf_missing") : f.confidence == null ? t("conf_read") : f.confidence < 0.8 ? t("conf_low", { p: Math.round(f.confidence * 100) }) : t("conf_ok", { p: Math.round(f.confidence * 100) });
     const missing = new Set([...(p.missing || []), ...p.figures.filter((f) => f.value == null).map((f) => f.key)]);
-    const cls = (f) => missing.has(f.key) ? "missing" : f.confidence < 0.8 ? "low" : "";
+    const cls = (f) => missing.has(f.key) ? "missing" : f.confidence != null && f.confidence < 0.8 ? "low" : "";
     const unread = missing.size;
     main.innerHTML = `
       <div class="row"><img src="${photo.dataUrl}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:12px"><div><h2>${t("check_numbers")}</h2><p class="small muted">${t("check_numbers_sub", { month: esc(monthLabel(p.month)) })}</p></div></div>
@@ -627,10 +668,11 @@
     $("#run").onclick = async () => {
       $("#run").innerHTML = `<div class="spinner"></div>`;
       const figs = p.figures.map((f) => { const v = $("#f_" + f.key).value.trim(); return { ...f, value: v === "" ? null : Number(v.replace(/[$,]/g, "")) }; });
+      const still = here();
       try {
         const check = edited ? await API.recheck(p, figs) : p.check;
-        payResult(check);
-      } catch (e) { toast(errText(e)); $("#run").textContent = t("check_my_pay"); }
+        if (still()) payResult(check);
+      } catch (e) { if (still()) { toast(errText(e)); $("#run").textContent = t("check_my_pay"); } }
     };
   }
   function payResult(c) {
@@ -656,9 +698,21 @@
   screens.share = async () => {
     setTop({ title: t("share_case") }); setTab("share");
     const existing = store.get("case", null);
-    if (existing) return caseSent(existing);
+    const still = here();
+    if (existing) {
+      try { const fresh = await API.caseStatus(existing); store.set("case", fresh); return still() && caseSent(fresh); }
+      catch (e) { if (e.status !== 404) return still() && caseSent(existing); localStorage.removeItem("saksi.case"); }
+    }
     main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
-    const sum = await API.caseSummary(WORKER_ID);
+    let sum;
+    try { sum = await API.caseSummary(WORKER_ID); }
+    catch (e) {
+      if (!still()) return;
+      main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2><p class="small">${esc(errText(e))}</p></div></div>
+        <button class="btn primary" data-go="#home">${t("back")}</button>`;
+      return;
+    }
+    if (!still()) return;
     let ngo = null;
     main.innerHTML = `
       <div class="card stack">
@@ -765,11 +819,12 @@
   window.Saksi = {
     t, l2, esc, money, store, toast, sheet, setTab, setLang, route, main, $, errText,
     get lang() { return LANG; },
-    async signedUp(profile) { WORKER_ID = profile.worker_id; await loadWorker(); location.hash = "#home"; route(); },
+    async signedUp(profile) { WORKER_ID = profile.worker_id; await loadWorker(); await syncOpenShift(); location.hash = "#home"; route(); },
   };
 
   // ---------- router ----------
   function route() {
+    view++; // any screen still loading must not draw over what comes next
     // Sign-up first, then the PIN lock, then the screens.
     if (!store.get("profile", null)) { Onboarding.start(); return; }
     if (store.get("profile").pin_hash && !sessionStorage.getItem("saksi.unlocked")) { Onboarding.lock(); return; }
@@ -780,11 +835,45 @@
   }
   window.addEventListener("hashchange", route);
 
+  // After `python seed.py` the server is back at the demo start: forget what this phone remembers about
+  // shifts and cases, and the sign-up too if this worker no longer exists on the server.
+  async function syncReset() {
+    if (API.SOURCE === "mock") return;
+    try {
+      const h = await API.health();
+      if (!h.seed_id || store.get("seedId", null) === h.seed_id) return;
+      ["openShift", "localShifts", "queue", "case"].forEach((k) => localStorage.removeItem("saksi." + k));
+      store.set("seedId", h.seed_id);
+      if (store.get("profile", null)) {
+        try { await API.worker(WORKER_ID); }
+        catch (e) {
+          if (e.status === 404) {
+            ["profile", "token"].forEach((k) => localStorage.removeItem("saksi." + k));
+            sessionStorage.removeItem("saksi.unlocked");
+            WORKER_ID = 3;
+          }
+        }
+      }
+    } catch { /* offline: keep phone data */ }
+  }
+  // The server's open shift wins over the one this phone remembers (unless it is still waiting to be sent).
+  async function syncOpenShift() {
+    if (API.SOURCE === "mock" || !worker || worker.open_shift_id === undefined) return;
+    const open = state.openShift;
+    if (open?.queued) return;
+    if (worker.open_shift_id == null) { if (open) state.openShift = null; }
+    else if (!open || open.id !== worker.open_shift_id) {
+      try { state.openShift = await API.shift(worker.open_shift_id); } catch { /* keep local */ }
+    }
+  }
+
   async function boot() {
     STR = await fetch("/static/i18n/en.json").then((r) => r.json()).catch(() => ({}));
     await setLang(store.get("lang", "en"));
     document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t(el.dataset.t)));
+    await syncReset();
     await loadWorker();
+    await syncOpenShift();
     renderOffline();
     route();
     flushQueue();

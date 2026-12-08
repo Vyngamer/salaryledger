@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claim preparation summary · {{ case.worker.name if case.worker else '' }}</title>
+<!-- PLACEHOLDER for Fahim's (Person E) claim summary template. Same variables: c, case, generated. -->
+<style>
+  body { font-family: Inter, system-ui, sans-serif; color: #0F1A17; background: #F3F4F3; margin: 0; }
+  main { max-width: 820px; margin: 24px auto; background: #fff; padding: 32px 40px; border-radius: 8px; }
+  h1, h2 { font-family: "Space Grotesk", Inter, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  .banner { background: #FFF4E5; border-left: 4px solid #FF6A2B; padding: 10px 14px; margin: 16px 0; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 20px; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #E3E6E4; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .total { font-size: 20px; font-weight: 700; color: #0B6B50; }
+  .muted { color: #5D6B66; font-size: 13px; }
+  code { font-size: 11px; word-break: break-all; }
+  @media print { body { background: #fff; } main { margin: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Claim preparation summary</h1>
+  <div class="muted">Case #{{ c.id }} · shared with {{ c.ngo }} on {{ c.created_at }} · generated {{ generated }}</div>
+  <div class="banner">{{ case.disclaimer or "Claim preparation summary. Not an official TADM form." }}</div>
+
+  <h2>Worker</h2>
+  <table>
+    <tr><th>Name</th><td>{{ case.worker.name }}</td></tr>
+    <tr><th>Employer</th><td>{{ case.worker.employer }}</td></tr>
+    <tr><th>Site</th><td>{{ case.worker.site }}</td></tr>
+    <tr><th>Basic salary</th><td>${{ "%.2f"|format(case.worker.basic_salary or 0) }}</td></tr>
+    <tr><th>Period</th><td>{{ case.period }}</td></tr>
+  </table>
+
+  <h2>Amount owed, month by month</h2>
+  <table>
+    <tr><th>Month</th><th>Items</th><th class="n">Owed</th></tr>
+    {% for m in case.months %}
+    <tr>
+      <td>{{ m.month }}</td>
+      <td>{% for i in m["items"] %}{{ i.kind|replace('_', ' ') }}: {% if i.hours %}{{ i.hours }} h{% else %}{{ i.days }} day(s){% endif %} = ${{ "%.2f"|format(i.amount) }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+      <td class="n">${{ "%.2f"|format(m.owed) }}</td>
+    </tr>
+    {% endfor %}
+    <tr><th colspan="2">Total</th><td class="n total">${{ "{:,.2f}".format(case.total_owed or 0) }}</td></tr>
+  </table>
+
+  <h2>Statement</h2>
+  <p>{{ case.statement }}</p>
+
+  <h2>Evidence index</h2>
+  <p>Evidence strength: <strong>{{ case.evidence_strength }}%</strong> of logged shifts confirmed by a manager, a co-worker or a director's decision.</p>
+  <table>
+    {% for k, v in (case.evidence_index or {}).items() %}
+    <tr><th>{{ k|replace('_', ' ') }}</th><td>{{ v }}</td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>Shift timeline</h2>
+  <table>
+    <tr><th>Date</th><th>Start</th><th>End</th><th class="n">Hours</th><th>Status</th><th>Seal</th></tr>
+    {% for t in case.timeline %}
+    <tr>
+      <td>{{ t.date }}</td><td>{{ t.start[11:16] }}</td><td>{{ t.end[11:16] if t.end else '' }}</td>
+      <td class="n">{{ t.hours }}</td><td>{{ t.status|replace('_', ' ') }}{% if t.coworker_confirms %} · {{ t.coworker_confirms }} co-worker{% endif %}</td>
+      <td><code>{{ (t.hash or '')[:12] }}</code></td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="muted">Each shift is sealed at check-out with a SHA-256 hash chained to the previous shift, so later edits are detectable. Co-workers who confirmed shifts are not identified in this record.</p>
+</main>
+</body>
+</html>

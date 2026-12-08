@@ -1,0 +1,78 @@
+"""Loads every setting from .env (no third-party package needed).
+
+Values already set in the real environment win over .env, so you can do
+`AI_BACKEND=gemini python app.py` for a one-off switch.
+"""
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+def _load_env_file(path: Path) -> None:
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        os.environ.setdefault(key, value)
+
+
+_load_env_file(BASE_DIR / ".env")
+
+
+def _get(key, default=""):
+    return os.environ.get(key, default)
+
+
+def _bool(key, default="false"):
+    return _get(key, default).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _path(key, default):
+    p = Path(_get(key, default))
+    return p if p.is_absolute() else BASE_DIR / p
+
+
+# AI: Gemini (eyes and ears) -------------------------------------------------
+GEMINI_API_KEY = _get("GEMINI_API_KEY")
+GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-2.5-flash")
+
+# AI: Saksi Reader (trained on Adaption, served by Ollama) -- new in v2 -----
+AI_BACKEND = _get("AI_BACKEND", "saksi").strip().lower()  # saksi | gemini
+SAKSI_URL = _get("SAKSI_URL", "http://localhost:11434/v1/chat/completions")
+SAKSI_MODEL = _get("SAKSI_MODEL", "saksi-reader")
+
+# Storage ---------------------------------------------------------------------
+DATABASE_PATH = _path("DATABASE_PATH", "saksi.db")
+UPLOAD_DIR = _path("UPLOAD_DIR", "uploads")
+
+# Record rules ----------------------------------------------------------------
+CONFIRM_HOURS = float(_get("CONFIRM_HOURS", "48"))
+OT_MONTHLY_CAP = float(_get("OT_MONTHLY_CAP", "72"))
+MAX_DAY_HOURS = float(_get("MAX_DAY_HOURS", "12"))
+SITE_RADIUS_M = float(_get("SITE_RADIUS_M", "300"))
+TIMEZONE = _get("TIMEZONE", "Asia/Singapore")
+
+# Sign-up -----------------------------------------------------------------------
+# No SMS provider is connected; codes are printed in the server console. A 6-digit
+# SMS_DEMO_CODE is used for every phone instead (hackathon demo only).
+SMS_DEMO_CODE = _get("SMS_DEMO_CODE").strip()
+if SMS_DEMO_CODE and not (len(SMS_DEMO_CODE) == 6 and SMS_DEMO_CODE.isdigit()):
+    SMS_DEMO_CODE = ""
+
+# Demo / server ---------------------------------------------------------------
+DEMO_MODE = _bool("DEMO_MODE")
+
+# ai/ai.py reads the environment itself and only accepts exactly "true" and "saksi"/"gemini":
+# pass it the values as read here, so DEMO_MODE=1 or AI_BACKEND=Gemini mean the same to both.
+os.environ["DEMO_MODE"] = "true" if DEMO_MODE else "false"
+os.environ["AI_BACKEND"] = AI_BACKEND
+HOST = _get("HOST", "0.0.0.0")
+PORT = int(_get("PORT", "5000"))
+CORS_ORIGINS = _get("CORS_ORIGINS", "*")

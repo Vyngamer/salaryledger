@@ -82,7 +82,7 @@ main { flex: 1; padding: 6px 18px calc(96px + var(--safe-b)); display: flex; fle
 }
 .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .badge.confirmed, .badge.ok { background: var(--green-bg); color: var(--green); }
-.badge.pending, .badge.open { background: #ECEEED; color: var(--ink-2); }
+.badge.pending, .badge.open, .badge.decided { background: #ECEEED; color: var(--ink-2); }
 .badge.no_response { background: var(--amber-bg); color: var(--amber); }
 .badge.disputed, .badge.bad { background: var(--red-bg); color: var(--red); }
 

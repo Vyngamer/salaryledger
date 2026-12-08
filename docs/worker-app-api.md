@@ -1,9 +1,28 @@
 # Worker app ↔ back end: what Alif needs from Yisan
 
 The phone app (static/) calls these routes. Every shape below is also a file in `static/mock/`,
-which is the contract the app is built against. Run `python app.py --fake-api` to see each route
-answered from those files. **Bold** items are not in the worker brief yet, so please confirm or
+which is the contract the app is built against. **Bold** items are not in the worker brief yet, so please confirm or
 tell Alif the name you used.
+
+## Answers (Yisan, 8 Dec): every route below is built
+
+- **Accepted as written:** `taken_at`, `set_by_worker`, `language` (voice), `shared`, `POST /api/payslips/{id}/check`,
+  `GET /api/workers/{id}`, `GET /api/workers/{id}/case-summary`, and all five sign-up routes, with the error codes listed
+  (`wrong_code` + `tries_left`, `too_many_tries`, `code_expired`). Limits as guessed: 3 tries, 60 s, codes last 10 min.
+- **Returned as written:** `on_site`, `distance_m`, `end_set_by`, `hash`, `manager_end`, `manager_report`, `rest_day`,
+  `text`/`english`/`facts`, errors as `{"error", "message"}`; check-in with a shift already open is `409 already_checked_in`
+  with `open_shift_id`; an unreadable payslip is `422 photo_unreadable`.
+- **Different names, converted in `static/js/api.js`:** shift status is `no_reply` (handover name) → `no_response`, and a shift
+  with no end → `open`; the worker's site is flat (`site`, `site_lat`, `site_lng`, `site_radius_m`) → `site: {...}`;
+  payslip figures are Saksi Reader's object (`basic`, `net`, one `confidence`, `missing`) → the labelled list; the pay check
+  is the rules engine's (`owed_total`, `items[].kind`, `flags[].kind`) → `owed`, `items[].type`, `flags`; a case is `{id,
+  created_at}` → `case_id` "SK-2026-0004", `created`. Statuses `decided` (shift) and `shared`/`filed`/`closed` (case) are new.
+- **Payslip:** send `worker_id` too (the app does); without it the sign-in token is used.
+- **Seed:** worker 3 = Rahim Uddin, phone 8000 0003; 3 Dec has no manager reply. No SMS provider: the code is `SMS_DEMO_CODE`
+  (123456 in `.env.example`) and is printed in the server console. Signing up with a phone that already has a worker signs in
+  to that worker (record kept, new PIN). The server stores a salted PBKDF2 hash of the PIN, never the PIN.
+- **Not checked yet:** the `Authorization` token is issued and used to find the worker for payslips, but routes do not
+  require it yet.
 
 Target: app switches to the real API by **Tue 8 Dec midday SGT**.
 

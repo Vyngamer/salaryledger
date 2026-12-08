@@ -1,143 +1,761 @@
-"""Saksi worker app: serves the PWA from static/.
+"""Saksi back end (Person B) and the worker app's server. Every API route is under /api.
 
-Yisan's back end owns this file from now on. When it is replaced, keep the
-three routes below ("/", "/sw.js", "/manifest.webmanifest") so the phone app
-keeps working, and serve static/ as it is.
-
-Run:
-    python app.py              # http://localhost:5000  (geolocation works on localhost)
-    python app.py --https      # https://<your-LAN-IP>:5000 with a self-signed cert
-    python app.py --fake-api   # also answer the real /api/... routes from static/mock/,
-                               # to test the app's live mode before the real API is up
+Run:  python app.py            http://localhost:5000 (reads .env; see README.md)
+      python app.py --https    https://<laptop IP>:5000 with a self-signed certificate
 """
 import json
 import math
-import os
-import sys
-from datetime import datetime
+import uuid
+from pathlib import Path
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, g, jsonify, render_template, request, send_from_directory
+from werkzeug.exceptions import HTTPException
 
-app = Flask(__name__, static_folder="static", static_url_path="/static")
+import config  # first: loads .env into the environment that ai/ai.py reads
+import case_builder
+import db
+import rules
+from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
+from auth import auth_bp, token_worker_id
+from common import ERROR_CODES, ApiError, body, fail, get_db, truthy
+
+ALLOWED_UPLOADS = {
+    "selfies": {".jpg", ".jpeg", ".png", ".webp", ".heic"},
+    "voice": {".webm", ".ogg", ".m4a", ".mp3", ".wav", ".aac", ".mp4"},
+    "payslips": {".jpg", ".jpeg", ".png", ".webp", ".heic", ".pdf"},
+}
+
+# The worker app (Alif's PWA) lives in ./static and is served from the same origin as the API.
+app = Flask(__name__, static_folder=str(config.BASE_DIR / "static"), static_url_path="/static")
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB per request
+app.json.ensure_ascii = False  # Bengali/Tamil/Burmese text stays readable
+app.register_blueprint(auth_bp)
 
 
-@app.route("/")
+# --- plumbing ----------------------------------------------------------------
+
+@app.teardown_appcontext
+def close_db(_exc):
+    conn = g.pop("db", None)
+    if conn is not None:
+        conn.close()
+
+
+@app.after_request
+def cors(resp):
+    origin = request.headers.get("Origin")
+    allowed = [o.strip() for o in config.CORS_ORIGINS.split(",") if o.strip()]
+    if origin and ("*" in allowed or origin in allowed):
+        resp.headers["Access-Control-Allow-Origin"] = origin
+        resp.headers["Vary"] = "Origin"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
+
+
+@app.before_request
+def preflight():
+    if request.method == "OPTIONS":
+        return app.make_default_options_response()
+
+
+@app.errorhandler(ApiError)
+def api_error(e):
+    return jsonify(error=e.error, message=e.message, status=e.status, **e.extra), e.status
+
+
+@app.errorhandler(HTTPException)
+def http_error(e):
+    return jsonify(error=ERROR_CODES.get(e.code, "error"), message=e.description, status=e.code), e.code
+
+
+def num(value, name, required=False, cast=float):
+    if value in (None, ""):
+        if required:
+            fail(400, f"{name} is required")
+        return None
+    try:
+        return cast(value)
+    except (TypeError, ValueError):
+        fail(400, f"{name} must be a number")
+
+
+def time_value(value, name):
+    if value in (None, ""):
+        return None
+    try:
+        return db.iso(db.parse_time(value))
+    except ValueError:
+        fail(400, f"{name} must be an ISO time like 2026-12-07T21:40")
+
+
+def save_upload(field, kind, required=False):
+    f = request.files.get(field)
+    if f is None or not f.filename:
+        if required:
+            fail(400, f"{field} file is required")
+        return None
+    ext = Path(f.filename).suffix.lower() or ".bin"
+    if ext not in ALLOWED_UPLOADS[kind]:
+        fail(400, f"{field}: file type {ext} not accepted")
+    folder = config.UPLOAD_DIR / kind
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}{ext}"
+    f.save(folder / name)
+    return f"{kind}/{name}"
+
+
+def upload_abspath(rel):
+    return str(config.UPLOAD_DIR / rel)
+
+
+def get_worker(conn, worker_id):
+    w = db.row_dict(conn.execute("SELECT * FROM workers WHERE id=?", (worker_id,)).fetchone())
+    if w is None:
+        fail(404, "worker not found")
+    return w
+
+
+def get_shift_row(conn, shift_id):
+    row = conn.execute("SELECT * FROM shifts WHERE id=?", (shift_id,)).fetchone()
+    if row is None:
+        fail(404, "shift not found")
+    return row
+
+
+def shift_json(conn, shift_id):
+    db.apply_confirm_rule(conn)
+    return db.shift_out(conn, get_shift_row(conn, shift_id))
+
+
+def distance_m(lat1, lng1, lat2, lng2):
+    r = 6371000
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def with_location(shift, check):
+    """Adds the location check, also as top-level on_site (true/false/null) and distance_m."""
+    shift["location_check"] = check
+    shift["on_site"] = {"on_site": True, "not_at_usual_site": False}.get(check["result"])
+    shift["distance_m"] = check.get("distance_m")
+    return shift
+
+
+def location_check(worker, lat, lng):
+    if lat is None or lng is None:
+        return {"result": "no_location"}
+    if worker.get("site_lat") is None:
+        return {"result": "unknown_site"}
+    d = distance_m(lat, lng, worker["site_lat"], worker["site_lng"])
+    return {"result": "on_site" if d <= config.SITE_RADIUS_M else "not_at_usual_site",
+            "distance_m": round(d), "site": worker["site"]}
+
+
+# --- health and reference data ----------------------------------------------
+
+@app.get("/api/health")
+def health():
+    return jsonify(ok=True, ai_backend=config.AI_BACKEND, demo_mode=config.DEMO_MODE,
+                   saksi_model=config.SAKSI_MODEL, time=db.iso(db.now()),
+                   seed_id=db.get_meta(get_db(), "seed_id"))
+
+
+@app.get("/api/workers")
+def list_workers():
+    rows = get_db().execute("SELECT * FROM workers ORDER BY id")
+    return jsonify([db.public_worker(r) for r in rows])
+
+
+@app.get("/api/workers/<int:worker_id>")
+def worker_detail(worker_id):
+    conn = get_db()
+    w = get_worker(conn, worker_id)
+    open_shift = conn.execute("SELECT id FROM shifts WHERE worker_id=? AND end IS NULL "
+                              "ORDER BY start DESC LIMIT 1", (worker_id,)).fetchone()
+    w["open_shift_id"] = open_shift["id"] if open_shift else None
+    w["site_radius_m"] = config.SITE_RADIUS_M
+    return jsonify(db.public_worker(w))
+
+
+@app.get("/api/staff")
+def list_staff():
+    rows = get_db().execute("SELECT * FROM staff ORDER BY id")
+    return jsonify([dict(r) for r in rows])
+
+
+# --- worker: check in / out / voice -------------------------------------------
+
+@app.post("/api/shifts/checkin")
+def checkin():
+    conn = get_db()
+    b = body()
+    worker = get_worker(conn, num(b.get("worker_id"), "worker_id", True, int))
+    lat, lng = num(b.get("lat"), "lat"), num(b.get("lng"), "lng")
+    # Offline check-ins keep the time they were taken on the phone ("taken_at" is the app's name for it).
+    start = time_value(b.get("start") or b.get("taken_at"), "taken_at") or db.iso(db.now())
+
+    # Check and insert in one write transaction, so two requests at once cannot open two shifts.
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        open_shift = conn.execute("SELECT id FROM shifts WHERE worker_id=? AND end IS NULL",
+                                  (worker["id"],)).fetchone()
+        if open_shift:
+            conn.execute("ROLLBACK")
+            fail(409, "worker already has an open shift; check out first",
+                 "already_checked_in", open_shift_id=open_shift["id"])
+        selfie = save_upload("selfie", "selfies")
+        cur = conn.execute(
+            "INSERT INTO shifts (worker_id, start, break_min, lat, lng, selfie_path, status) "
+            "VALUES (?, ?, 0, ?, ?, ?, 'pending')", (worker["id"], start, lat, lng, selfie))
+        conn.execute("COMMIT")
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    out = shift_json(conn, cur.lastrowid)
+    with_location(out, location_check(worker, lat, lng))
+    return jsonify(out), 201
+
+
+@app.post("/api/shifts/<int:shift_id>/checkout")
+def checkout(shift_id):
+    conn = get_db()
+    b = body()
+    row = get_shift_row(conn, shift_id)
+    if row["hash"]:
+        fail(409, "shift is already sealed")
+    end = time_value(b.get("end"), "end") or db.iso(db.now())
+    # Forgotten check-out: the worker sets his real end time next morning -> "set_by_worker".
+    # The app sends {"set_by_worker": true}; {"end_source": "set_by_worker"} works too.
+    end_source = b.get("end_source") or ("set_by_worker" if truthy(b.get("set_by_worker")) else "live")
+    if end_source not in ("live", "set_by_worker"):
+        fail(400, "end_source must be live or set_by_worker")
+    try:
+        db.seal_shift(conn, shift_id, end=end, end_source=end_source,
+                      end_lat=num(b.get("lat"), "lat"), end_lng=num(b.get("lng"), "lng"),
+                      break_min=num(b.get("break_min"), "break_min", cast=int))
+    except ValueError as e:
+        fail(409 if "sealed" in str(e) else 400, str(e))
+    out = shift_json(conn, shift_id)
+    worker = get_worker(conn, row["worker_id"])
+    with_location(out, location_check(worker, out["end_lat"], out["end_lng"]))
+    return jsonify(out)
+
+
+@app.post("/api/shifts/<int:shift_id>/voice")
+def voice(shift_id):
+    conn = get_db()
+    row = get_shift_row(conn, shift_id)
+    if row["hash"]:
+        fail(409, "shift is sealed; its note can no longer change. Reply to a dispute instead.")
+    audio = save_upload("audio", "voice", required=True)
+    worker = get_worker(conn, row["worker_id"])
+    lang = request.form.get("lang") or request.form.get("language") or worker["language"]
+
+    result = ai.transcribe(upload_abspath(audio), lang) or {}
+    english = (result.get("english") or "").strip()
+    facts = result.get("facts") or {}
+
+    # Several voice notes on one shift: keep every sentence, newest facts win.
+    note_text = "\n".join(t for t in (row["note_text"], english) if t) or None
+    old_facts = json.loads(row["note_facts"]) if row["note_facts"] else {}
+    merged = {**old_facts, **{k: v for k, v in facts.items() if v is not None}}
+    conn.execute("UPDATE shifts SET note_text=?, note_facts=? WHERE id=?",
+                 (note_text, json.dumps(merged, ensure_ascii=False) if merged else None, shift_id))
+
+    return jsonify(shift=shift_json(conn, shift_id), text=result.get("text"), transcript=result.get("text"),
+                   english=english, facts=facts, audio_path=audio)
+
+
+@app.get("/api/workers/<int:worker_id>/shifts")
+def worker_shifts(worker_id):
+    conn = get_db()
+    get_worker(conn, worker_id)
+    return jsonify(db.worker_shifts(conn, worker_id, request.args.get("month")))
+
+
+@app.get("/api/shifts/<int:shift_id>")
+def shift_detail(shift_id):
+    return jsonify(shift_json(get_db(), shift_id))
+
+
+@app.get("/api/workers/<int:worker_id>/verify")
+def verify(worker_id):
+    conn = get_db()
+    get_worker(conn, worker_id)
+    return jsonify(db.verify_chain(conn, worker_id))
+
+
+# --- manager / co-worker ------------------------------------------------------
+
+@app.get("/api/shifts")
+def manager_shifts():
+    """Manager dashboard: ?date=YYYY-MM-DD (default today), ?status=, ?site=, ?open=1"""
+    conn = get_db()
+    db.apply_confirm_rule(conn)
+    date = request.args.get("date") or db.now().date().isoformat()
+    sql = ("SELECT s.* FROM shifts s JOIN workers w ON w.id=s.worker_id "
+           "WHERE substr(s.start,1,10)=?")
+    args = [date]
+    if request.args.get("status"):
+        sql += " AND s.status=?"
+        args.append(request.args["status"])
+    if request.args.get("site"):
+        sql += " AND w.site=?"
+        args.append(request.args["site"])
+    if request.args.get("open") in ("1", "true"):
+        sql += " AND s.end IS NULL"
+    sql += " ORDER BY s.start"
+    out = []
+    for r in conn.execute(sql, args):
+        s = db.shift_out(conn, r)
+        s["worker_name"] = conn.execute("SELECT name FROM workers WHERE id=?", (s["worker_id"],)).fetchone()[0]
+        out.append(s)
+    return jsonify(out)
+
+
+@app.post("/api/shifts/<int:shift_id>/confirm")
+def manager_confirm(shift_id):
+    """{"decision": "confirm"} or {"decision": "report", "report": "...", "end": "...optional"}.
+
+    A report on a shift that is still open ends it (sealed with end_source='manager').
+    """
+    conn = get_db()
+    b = body()
+    row = get_shift_row(conn, shift_id)
+    decision = (b.get("decision") or "").lower()
+    if row["status"] in ("disputed", "decided"):
+        fail(409, f"shift is {row['status']}; it can no longer be confirmed")
+    now = db.iso(db.now())
+
+    if decision == "confirm":
+        if not row["hash"]:
+            fail(409, "shift is still open; it can be confirmed after check-out")
+        conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) "
+                     "VALUES (?, 'manager', 'confirmed', ?, ?)", (shift_id, b.get("note"), now))
+        conn.execute("UPDATE shifts SET status='confirmed' WHERE id=?", (shift_id,))
+        return jsonify(shift_json(conn, shift_id))
+
+    if decision == "report":
+        report = (b.get("report") or "").strip()
+        if not report:
+            fail(400, "a report is required when a manager does not confirm or ends a shift")
+        manager_end = time_value(b.get("end"), "end")
+        if not row["hash"]:
+            try:
+                db.seal_shift(conn, shift_id, end=manager_end or now, end_source="manager")
+            except ValueError as e:
+                fail(400, str(e))
+        conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) "
+                     "VALUES (?, 'manager', 'report', ?, ?)", (shift_id, report, now))
+        cur = conn.execute("INSERT INTO disputes (shift_id, report, manager_end, status, created_at) "
+                           "VALUES (?, ?, ?, 'open', ?)", (shift_id, report, manager_end, now))
+        conn.execute("UPDATE shifts SET status='disputed' WHERE id=?", (shift_id,))
+        return jsonify(shift=shift_json(conn, shift_id), dispute_id=cur.lastrowid), 201
+
+    fail(400, "decision must be confirm or report")
+
+
+@app.post("/api/shifts/<int:shift_id>/coworker")
+def coworker_confirm(shift_id):
+    """Anonymous: no name, phone or id of the co-worker is accepted or stored.
+
+    {"decision": "confirm" | "deny", "end": "optional, the end time being confirmed"}
+    """
+    conn = get_db()
+    b = body()
+    row = get_shift_row(conn, shift_id)
+    decision = (b.get("decision") or "confirm").lower()
+    if decision not in ("confirm", "deny"):
+        fail(400, "decision must be confirm or deny")
+    stored = "denied" if decision == "deny" else ("confirmed_end" if b.get("end") else "confirmed")
+    note = time_value(b.get("end"), "end") if b.get("end") else None
+    conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) "
+                 "VALUES (?, 'coworker', ?, ?, ?)", (shift_id, stored, note, db.iso(db.now())))
+    s = shift_json(conn, row["id"])
+    return jsonify({"shift_id": s["id"], "coworker_confirms": s["coworker_confirms"], "status": s["status"]}), 201
+
+
+# --- disputes -----------------------------------------------------------------
+
+def dispute_out(conn, row):
+    d = db.row_dict(row)
+    d["shift"] = shift_json(conn, d["shift_id"])
+    d["worker"] = db.public_worker(get_worker(conn, d["shift"]["worker_id"]))
+    return d
+
+
+def get_dispute_row(conn, dispute_id):
+    row = conn.execute("SELECT * FROM disputes WHERE id=?", (dispute_id,)).fetchone()
+    if row is None:
+        fail(404, "dispute not found")
+    return row
+
+
+@app.get("/api/disputes")
+def list_disputes():
+    conn = get_db()
+    status = request.args.get("status")
+    rows = conn.execute("SELECT * FROM disputes" + (" WHERE status=?" if status else "") + " ORDER BY id DESC",
+                        (status,) if status else ())
+    return jsonify([dispute_out(conn, r) for r in rows])
+
+
+@app.get("/api/disputes/<int:dispute_id>")
+def dispute_detail(dispute_id):
+    conn = get_db()
+    return jsonify(dispute_out(conn, get_dispute_row(conn, dispute_id)))
+
+
+@app.post("/api/disputes/<int:dispute_id>/reply")
+def dispute_reply(dispute_id):
+    """Worker's reply: {"reply": "..."} or multipart with an `audio` voice reply."""
+    conn = get_db()
+    d = get_dispute_row(conn, dispute_id)
+    if d["status"] != "open":
+        fail(409, "dispute is decided and locked")
+    reply = (body().get("reply") or "").strip()
+    if "audio" in request.files:
+        audio = save_upload("audio", "voice", required=True)
+        shift = get_shift_row(conn, d["shift_id"])
+        worker = get_worker(conn, shift["worker_id"])
+        lang = request.form.get("lang") or request.form.get("language") or worker["language"]
+        result = ai.transcribe(upload_abspath(audio), lang) or {}
+        reply = "\n".join(t for t in (reply, (result.get("english") or "").strip()) if t)
+    if not reply:
+        fail(400, "reply text or audio is required")
+    if d["worker_reply"]:
+        reply = d["worker_reply"] + "\n" + reply
+    conn.execute("UPDATE disputes SET worker_reply=? WHERE id=?", (reply, dispute_id))
+    return jsonify(dispute_out(conn, get_dispute_row(conn, dispute_id)))
+
+
+@app.post("/api/disputes/<int:dispute_id>/decide")
+def dispute_decide(dispute_id):
+    """Director: {"decision": "worker" | "manager", "note": "..."}. Locks the dispute."""
+    conn = get_db()
+    b = body()
+    decision = (b.get("decision") or "").lower()
+    if decision not in ("worker", "manager"):
+        fail(400, "decision must be worker or manager")
+    conn.execute("BEGIN IMMEDIATE")
+    d = conn.execute("SELECT * FROM disputes WHERE id=?", (dispute_id,)).fetchone()
+    if d is None or d["status"] != "open":
+        conn.execute("ROLLBACK")
+        fail(404 if d is None else 409, "dispute not found" if d is None else "dispute is already decided and locked")
+    conn.execute("UPDATE disputes SET decision=?, decision_note=?, status='decided', decided_at=? WHERE id=?",
+                 (decision, b.get("note"), db.iso(db.now()), dispute_id))
+    conn.execute("UPDATE shifts SET status='decided' WHERE id=?", (d["shift_id"],))
+    conn.execute("COMMIT")
+    return jsonify(dispute_out(conn, get_dispute_row(conn, dispute_id)))
+
+
+# --- payslips -------------------------------------------------------------------
+
+# The numbers ai.extract_payslip() reads; if none of them could be read, the photo is unreadable.
+PAYSLIP_FIGURES = ("basic", "ot_hours", "ot_pay", "rest_days_worked", "rest_day_pay", "deductions", "net")
+
+
+@app.post("/api/payslips")
+def payslip_check():
+    """Multipart: worker_id (or the sign-in token), photo, optional month (YYYY-MM).
+
+    No payslip at all (cash, bank transfer without payslip): send worker_id, month
+    and payment_method=cash|bank_no_payslip, optional amount_paid, no photo.
+    The figures are stored exactly as ai.extract_payslip() returns them.
+    """
+    conn = get_db()
+    b = body()
+    worker_id = num(b.get("worker_id"), "worker_id", cast=int) or token_worker_id(conn)
+    if worker_id is None:
+        fail(400, "worker_id is required")
+    worker = get_worker(conn, worker_id)
+    photo = save_upload("photo", "payslips")
+
+    if photo:
+        figures = ai.extract_payslip(upload_abspath(photo))
+        if not figures or all(figures.get(k) is None for k in PAYSLIP_FIGURES):
+            fail(422, "The payslip could not be read. Take the photo again in good light.", "photo_unreadable")
+    else:
+        if not b.get("month"):
+            fail(400, "send a payslip photo, or month and payment_method when there is no payslip")
+        figures = {"no_payslip": True, "payment_method": b.get("payment_method") or "cash",
+                   "amount_paid": num(b.get("amount_paid"), "amount_paid"), "pay_date": b.get("pay_date")}
+    month = b.get("month") or figures.get("month") or db.now().strftime("%Y-%m")
+    figures.setdefault("month", month)
+
+    shifts = db.worker_shifts(conn, worker["id"], month)
+    check = rules.check_pay(shifts, figures, worker["basic_salary"])
+    cur = conn.execute(
+        "INSERT INTO payslips (worker_id, month, photo_path, figures_json, check_json, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (worker["id"], month, photo, json.dumps(figures, ensure_ascii=False),
+         json.dumps(check, ensure_ascii=False), db.iso(db.now())))
+    return jsonify(db.payslip_out(conn.execute("SELECT * FROM payslips WHERE id=?", (cur.lastrowid,)).fetchone())), 201
+
+
+@app.post("/api/payslips/<int:payslip_id>/check")
+def payslip_recheck(payslip_id):
+    """The worker corrected or filled in figures: {"figures": {"ot_hours": 40, "rest_day_pay": null, ...}}.
+
+    Updates the stored figures (keys listed in edited_by_worker) and re-runs the pay check.
+    """
+    conn = get_db()
+    row = conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
+    if row is None:
+        fail(404, "payslip not found")
+    edits = body().get("figures")
+    if not isinstance(edits, dict) or not edits:
+        fail(400, "figures must be an object of field: number")
+    for k, v in edits.items():
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+            fail(400, f"figures.{k} must be a number or null")
+    figures = json.loads(row["figures_json"]) if row["figures_json"] else {}
+    changed = sorted(k for k, v in edits.items() if figures.get(k) != v)
+    figures.update(edits)
+    figures["edited_by_worker"] = sorted(set(figures.get("edited_by_worker") or []) | set(changed))
+    if isinstance(figures.get("missing"), list):  # a value the worker typed in is no longer missing
+        figures["missing"] = [k for k in figures["missing"] if figures.get(k) is None]
+
+    worker = get_worker(conn, row["worker_id"])
+    shifts = db.worker_shifts(conn, worker["id"], row["month"])
+    check = rules.check_pay(shifts, figures, worker["basic_salary"])
+    conn.execute("UPDATE payslips SET figures_json=?, check_json=? WHERE id=?",
+                 (json.dumps(figures, ensure_ascii=False), json.dumps(check, ensure_ascii=False), payslip_id))
+    return jsonify(db.payslip_out(conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()))
+
+
+@app.get("/api/workers/<int:worker_id>/payslips")
+def worker_payslips(worker_id):
+    conn = get_db()
+    get_worker(conn, worker_id)
+    rows = conn.execute("SELECT * FROM payslips WHERE worker_id=? ORDER BY month, id", (worker_id,))
+    return jsonify([db.payslip_out(r) for r in rows])
+
+
+@app.get("/api/payslips/<int:payslip_id>")
+def payslip_detail(payslip_id):
+    row = get_db().execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
+    if row is None:
+        fail(404, "payslip not found")
+    return jsonify(db.payslip_out(row))
+
+
+# --- cases (caseworker) --------------------------------------------------------
+
+def latest_checks(conn, worker_id, months=None):
+    """The newest pay check for each month."""
+    rows = conn.execute("SELECT month, check_json FROM payslips WHERE worker_id=? ORDER BY id",
+                        (worker_id,)).fetchall()
+    by_month = {}
+    for r in rows:
+        if months and r["month"] not in months:
+            continue
+        by_month[r["month"]] = json.loads(r["check_json"]) if r["check_json"] else {}
+    return [dict(c, month=c.get("month") or m) for m, c in sorted(by_month.items())]
+
+
+SHAREABLE = ("shifts", "voice_notes", "payslips", "pay_check")
+OT_KINDS = ("unpaid_overtime", "ot_underpaid")
+REST_KINDS = ("unpaid_rest_day", "rest_day_unpaid")
+
+
+def month_span(months):
+    """["2026-07", ..., "2026-11"] -> "Jul to Nov 2026"."""
+    if not months:
+        return ""
+    def fmt(m, year=True):
+        y, mo = m.split("-")
+        name = ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())[int(mo) - 1]
+        return f"{name} {y}" if year else name
+    first, last = months[0], months[-1]
+    if first == last:
+        return fmt(first)
+    return f"{fmt(first, year=first[:4] != last[:4])} to {fmt(last)}"
+
+
+# Pay check names -> the names Saksi Reader was trained on (ai/make_dataset.py make_case()).
+SUMMARY_ITEM = {"unpaid_overtime": "ot_underpaid", "unpaid_rest_day": "rest_day_unpaid"}
+SUMMARY_FLAG = {"ot_over_monthly_cap": "ot_cap_exceeded", "day_over_limit": "day_over_12h"}
+
+
+def summary_input(worker, case):
+    """The case in the exact shape ai.summarise_case() was trained on."""
+    totals = {}
+    flags = []
+    for m in case.get("months", []):
+        for i in m.get("items", []):
+            t = SUMMARY_ITEM.get(i.get("kind"), i.get("kind") or i.get("type"))
+            totals[t] = round(totals.get(t, 0) + (i.get("amount") or 0), 2)
+        for f in m.get("flags", []):
+            name = SUMMARY_FLAG.get(f.get("kind")) if isinstance(f, dict) else f
+            if name and name not in flags:
+                flags.append(name)
+    counts = (case.get("evidence_index") or {}).get("status_counts") or {}
+    months = [m["month"] for m in case.get("months", []) if m.get("month")]
+    return {
+        "worker": {"name": worker["name"], "trade": worker.get("trade") or "worker",
+                   "basic_salary": worker["basic_salary"], "employer": worker.get("employer"),
+                   "site": worker.get("site")},
+        "period": {"from": months[0] if months else None, "to": months[-1] if months else None},
+        "shifts": {"total": (case.get("evidence_index") or {}).get("shifts_logged", 0),
+                   "confirmed": counts.get("confirmed", 0), "no_reply": counts.get("no_reply", 0),
+                   "disputed": counts.get("disputed", 0)},
+        "checks": {"owed": case.get("total_owed", 0),
+                   "items": [{"type": t, "amount": a} for t, a in totals.items()], "flags": flags},
+    }
+
+
+@app.get("/api/workers/<int:worker_id>/case-summary")
+def case_summary(worker_id):
+    """Totals shown on the worker's Share case screen, before anything is shared."""
+    conn = get_db()
+    worker = get_worker(conn, worker_id)
+    shifts = db.worker_shifts(conn, worker_id)
+    checks = latest_checks(conn, worker_id)
+    case = case_builder.build(worker, shifts, checks)
+    items = [i for m in case.get("months", []) for i in m.get("items", [])]
+    ot = [i for i in items if i.get("kind") in OT_KINDS]
+    rest = [i for i in items if i.get("kind") in REST_KINDS]
+    months = sorted(c["month"] for c in checks if c.get("month"))
+    return jsonify(
+        months=month_span(months),
+        month_list=months,
+        ot_unpaid_hours=round(sum(i.get("hours", 0) for i in ot), 2),
+        ot_unpaid_amount=round(sum(i.get("amount", 0) for i in ot), 2),
+        rest_days_unpaid=sum(i.get("days", 0) for i in rest),
+        rest_days_amount=round(sum(i.get("amount", 0) for i in rest), 2),
+        total_owed=case.get("total_owed", 0),
+        shifts_logged=sum(1 for s in shifts if s["end"]),
+        payslips=len(checks),
+        voice_notes=sum(1 for s in shifts if s["note_text"]),
+    )
+
+
+@app.post("/api/cases")
+def create_case():
+    """{"worker_id": 1, "ngo": "TWC2" | "MWC",
+        "months": ["2026-11", ...] (optional, default all),
+        "shared": ["shifts", "voice_notes", "payslips", "pay_check"] (optional, default all)}
+
+    Only what the worker ticked goes into the case.
+    """
+    conn = get_db()
+    b = body()
+    worker = get_worker(conn, num(b.get("worker_id"), "worker_id", True, int))
+    ngo = (b.get("ngo") or "").strip()
+    if ngo not in ("TWC2", "MWC"):
+        fail(400, "ngo must be TWC2 or MWC")
+    months = b.get("months") or None
+    if isinstance(months, str):
+        months = [m.strip() for m in months.split(",") if m.strip()]
+    shared = b.get("shared")
+    if shared is None:
+        shared = list(SHAREABLE)
+    elif isinstance(shared, str):
+        shared = [x.strip() for x in shared.split(",") if x.strip()]
+    if not isinstance(shared, list) or not shared or any(x not in SHAREABLE for x in shared):
+        fail(400, "shared must list one or more of: " + ", ".join(SHAREABLE))
+
+    shifts = db.worker_shifts(conn, worker["id"])
+    if months:
+        shifts = [s for s in shifts if s["start"][:7] in months]
+    if "shifts" not in shared:
+        shifts = []
+    if "voice_notes" not in shared:
+        shifts = [dict(s, note_text=None, note_facts=None) for s in shifts]
+    checks = latest_checks(conn, worker["id"], months) if "pay_check" in shared else []
+    case = case_builder.build(worker, shifts, checks)
+    case["shared"] = [x for x in SHAREABLE if x in shared]
+    # Saksi Reader drafts the caseworker statement; it may only repeat amounts that are in the case.
+    case["statement"] = ai.summarise_case(summary_input(worker, case)) or case.get("statement")
+    cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, 'shared', ?, ?)",
+                       (worker["id"], ngo, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
+    return jsonify(db.case_out(conn.execute("SELECT * FROM cases WHERE id=?", (cur.lastrowid,)).fetchone())), 201
+
+
+@app.get("/api/cases")
+def list_cases():
+    conn = get_db()
+    sql, args = ("SELECT c.*, w.name AS worker_name, w.language AS worker_language FROM cases c "
+                 "JOIN workers w ON w.id=c.worker_id"), []
+    if request.args.get("ngo"):
+        sql += " WHERE c.ngo=?"
+        args.append(request.args["ngo"])
+    sql += " ORDER BY c.created_at DESC, c.id DESC"
+    return jsonify([db.case_out(r, full=False) for r in conn.execute(sql, args)])
+
+
+def get_case(conn, case_id):
+    row = conn.execute("SELECT * FROM cases WHERE id=?", (case_id,)).fetchone()
+    if row is None:
+        fail(404, "case not found")
+    return db.case_out(row)
+
+
+@app.get("/api/cases/<int:case_id>")
+def case_detail(case_id):
+    return jsonify(get_case(get_db(), case_id))
+
+
+@app.post("/api/cases/<int:case_id>/status")
+def case_status(case_id):
+    """Caseworker moves a case along: shared -> reviewing -> filed -> closed."""
+    conn = get_db()
+    get_case(conn, case_id)
+    status = (body().get("status") or "").lower()
+    if status not in ("shared", "reviewing", "filed", "closed"):
+        fail(400, "status must be shared, reviewing, filed or closed")
+    conn.execute("UPDATE cases SET status=? WHERE id=?", (status, case_id))
+    return jsonify(get_case(conn, case_id))
+
+
+@app.get("/api/cases/<int:case_id>/export")
+def case_export(case_id):
+    c = get_case(get_db(), case_id)
+    return render_template("claim_summary.html", c=c, case=c["case"] or {}, generated=db.iso(db.now()))
+
+
+# --- files and the worker app ---------------------------------------------------
+
+@app.get("/uploads/<path:rel>")
+def uploads(rel):
+    return send_from_directory(config.UPLOAD_DIR, rel)
+
+
+@app.get("/")
 def index():
     return send_from_directory(app.static_folder, "index.html")
 
 
-# The service worker must be served from the root so it can control "/".
-@app.route("/sw.js")
+@app.get("/sw.js")
 def service_worker():
-    resp = send_from_directory(app.static_folder, "sw.js")
+    # Served from the root so its scope covers the whole app.
+    resp = send_from_directory(app.static_folder, "sw.js", mimetype="application/javascript")
     resp.headers["Cache-Control"] = "no-cache"
     return resp
 
 
-@app.route("/manifest.webmanifest")
+@app.get("/manifest.webmanifest")
 def manifest():
-    return send_from_directory(
-        app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json"
-    )
+    return send_from_directory(app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json")
 
 
-def add_fake_api(app):
-    """The worker app's API contract, answered from static/mock/. Not the real back end."""
-    mock_dir = os.path.join(app.static_folder, "mock")
-
-    def mock(name):
-        with open(os.path.join(mock_dir, name + ".json"), encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            data.pop("_note", None)
-        return data
-
-    def now():
-        return datetime.now().strftime("%Y-%m-%dT%H:%M")
-
-    def need(*fields, files=()):
-        missing = [f for f in fields if not request.form.get(f) and not (request.is_json and request.json.get(f))]
-        missing += [f for f in files if f not in request.files]
-        if missing:
-            abort(400, description="missing: " + ", ".join(missing))
-
-    @app.errorhandler(400)
-    def bad_request(e):
-        return jsonify(error="bad_request", message=e.description), 400
-
-    @app.get("/api/workers/<int:wid>")
-    def worker(wid):
-        return mock("worker")
-
-    @app.get("/api/workers/<int:wid>/shifts")
-    def shifts(wid):
-        month = request.args.get("month") or abort(400, description="missing: month")
-        return jsonify(mock("shifts").get(month, []))
-
-    @app.post("/api/shifts/checkin")
-    def checkin():
-        need("worker_id", files=("selfie",))
-        s = mock("checkin")
-        s["start"] = request.form.get("taken_at") or now()
-        lat, lng = request.form.get("lat"), request.form.get("lng")
-        if lat and lng:
-            site = mock("worker")["site"]
-            dlat, dlng = math.radians(float(lat) - site["lat"]), math.radians(float(lng) - site["lng"])
-            h = math.sin(dlat / 2) ** 2 + math.cos(math.radians(site["lat"])) * math.cos(math.radians(float(lat))) * math.sin(dlng / 2) ** 2
-            s["distance_m"] = round(2 * 6371000 * math.asin(math.sqrt(h)))
-            s["on_site"] = s["distance_m"] <= site["radius_m"]
-        else:
-            s["distance_m"], s["on_site"] = None, None
-        return s
-
-    @app.post("/api/shifts/<int:sid>/checkout")
-    def checkout(sid):
-        need("end")
-        s = mock("checkout")
-        s.update(id=sid, end=request.json["end"], end_set_by="worker" if request.json.get("set_by_worker") else "device")
-        return s
-
-    @app.post("/api/shifts/<int:sid>/voice")
-    def voice(sid):
-        need("language", files=("audio",))
-        return mock("voice")
-
-    @app.post("/api/payslips")
-    def payslip():
-        need("month", files=("photo",))
-        p = mock("payslip")["owed"]
-        p["month"] = p["check"]["month"] = request.form["month"]
-        return p
-
-    @app.post("/api/payslips/<int:pid>/check")
-    def recheck(pid):
-        need("figures")
-        return mock("payslip")["owed"]["check"]
-
-    @app.get("/api/workers/<int:wid>/case-summary")
-    def case_summary(wid):
-        return mock("summary")
-
-    @app.post("/api/cases")
-    def cases():
-        need("worker_id", "ngo")
-        c = mock("case")
-        c.update(ngo=request.json["ngo"], shared=request.json.get("shared", []), created=now())
-        return c
-
-    @app.post("/api/shifts/<int:sid>/coworker")
-    @app.post("/api/disputes/<int:did>/reply")
-    def ok(**_):
-        return {"ok": True}
+def ensure_db():
+    conn = db.connect()
+    db.init_db(conn)
+    conn.close()
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
-    if "--fake-api" in sys.argv:
-        add_fake_api(app)
-        print(" * Fake API on: /api/... answers from static/mock/")
+    import sys
+    ensure_db()
     if "--https" in sys.argv:
-        # Needs: pip install cryptography. The phone will warn about the certificate once.
-        app.run(host="0.0.0.0", port=port, ssl_context="adhoc", debug=True)
+        # Self-signed HTTPS for a phone on the same Wi-Fi (needs: pip install cryptography).
+        # The phone warns about the certificate once. A cloudflared/ngrok tunnel is better for the demo.
+        app.run(host=config.HOST, port=config.PORT, threaded=True, ssl_context="adhoc")
     else:
-        app.run(host="0.0.0.0", port=port, debug=True)
+        app.run(host=config.HOST, port=config.PORT, threaded=True)

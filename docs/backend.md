@@ -1,0 +1,141 @@
+# Saksi back end (Person B · Yisan)
+
+Flask + SQLite, serving the worker app (`static/`) and the API (`/api`) from one address. Every setting comes from
+`.env` (see `.env.example`). Built to the v2 handover (8 Dec 2026) and Alif's [worker-app-api.md](worker-app-api.md).
+How to run it: [README](../README.md).
+
+| File | What it is |
+|---|---|
+| `app.py` | Routes: worker app files, shifts, confirmations, disputes, payslips, cases. `python app.py --https` for a self-signed certificate. |
+| `auth.py` | Sign-up, SMS code and PIN routes |
+| `common.py` | Database handle per request, request bodies, `{error, message}` errors |
+| `db.py` | Tables (older `saksi.db` files get new columns automatically), sealing, the 48-hour rule |
+| `config.py` | Reads `.env` |
+| `seed.py` | `python seed.py` resets the demo; `--full` gives the end state (November payslip checked, case shared with TWC2) |
+| `ai/ai.py` | Haaris: Saksi Reader. Called as `ai.extract_payslip`, `ai.transcribe`, `ai.summarise_case`. |
+| `rules.py`, `case_builder.py`, `templates/claim_summary.html` | **Placeholders for Fahim** (replace, don't edit): `check_pay(shifts, figures, basic)`, `build(worker, shifts, checks)`, Jinja vars `c`, `case`, `generated` |
+
+The placeholders follow the handover formulas, so the demo numbers come out right: Rahim's November payslip → **$360.14**
+owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $461.52), **92%** evidence strength.
+
+## AI (ai/ai.py)
+
+- `DEMO_MODE=true`: every AI call returns `ai/demo_answers/` (no network, no Ollama). Otherwise Gemini reads the photo or
+  audio, then Saksi Reader (`AI_BACKEND=saksi`, Ollama at `SAKSI_URL`) or Gemini (`AI_BACKEND=gemini`) understands it; on
+  failure `ai.py` falls back to the saved answers. `config.py` passes `DEMO_MODE` and `AI_BACKEND` on to `ai.py` normalised.
+- Payslip figures are stored exactly as `extract_payslip()` returns them (`month, basic, ot_hours, ot_pay, rest_days_worked,
+  rest_day_pay, deductions, net, confidence, missing`). If nothing could be read the route answers `422 photo_unreadable`.
+- `POST /cases` asks `summarise_case()` for the caseworker statement, sending the case in the shape the model was trained on
+  (`ai/make_dataset.py` `make_case()`: worker, period, shift counts, checks with `ot_underpaid` / `rest_day_unpaid` items and
+  `ot_cap_exceeded` / `day_over_12h` flags). `ai.py` rejects any summary that quotes an amount not in the case.
+- `ai/demo_answers/payslip.json` matches `sample_data/payslip_2026-11.png` (40 h overtime paid, $314.68), the photo used in the
+  demo, so the result is the same whether the AI reads the photo or falls back: about $360 owed.
+
+## Seed data
+
+| id | Who | Notes |
+|---|---|---|
+| worker 1 | Murugan Selvam, Tamil, phone 8000 0001 | Paid in cash, no payslip; case already shared with MWC (fills the inbox) |
+| worker 2 | Karim Hossain, phone 8000 0002 | Rahim's co-worker, no shifts (use for live tests) |
+| worker 3 | Rahim Uddin, Bengali, $1,000, Tuas Block C, phone **8000 0003** | 137 sealed shifts Jul–Nov 2026 (Nov: 3 days over 12 h, 1 `no_reply` on 6 Nov, 1 `disputed` with an open dispute on 19 Nov, voice notes on the long days) and 6 in December (3 Dec `no_reply`). Payslips Jul–Oct checked. |
+| staff 1–4 | Manager, director, TWC2 caseworker, MWC caseworker | `GET /api/staff` |
+
+All names, phone numbers and employers are sample data.
+
+## Worker app ↔ back end
+
+- The app is on the live API by default (`?source=mock` for mock data). `static/js/api.js` converts the replies listed in
+  [worker-app-api.md](worker-app-api.md) "Answers".
+- Every `python seed.py` writes a new `seed_id` (`GET /api/health`). On its next load a phone forgets its open shift, offline
+  queue and shared case, and goes back to sign-up if its worker no longer exists. It also takes the server's open shift as the truth.
+- No SMS provider is connected. Codes are printed in the server console; with `SMS_DEMO_CODE` set, that code works for every phone.
+
+## API (prefix `/api`)
+
+Bodies are JSON **or** form fields; file uploads are `multipart/form-data`. Errors are `{"error": "<code>", "message": "...", "status": 4xx}`
+(codes: `bad_request`, `not_found`, `conflict`, ... or a specific one such as `already_checked_in`, `photo_unreadable`, `wrong_code`). Times are Singapore local ISO, e.g. `2026-12-07T20:15`.
+
+| Method | Route | Body / query | Returns |
+|---|---|---|---|
+| POST | `/auth/sms/send` | `{"phone": "81234567"}` | `{resend_in, tries}`; within 60 s the same code stays valid |
+| POST | `/auth/sms/call` | `{phone}` | `{ok}` (`400 no_code` without a code) |
+| POST | `/auth/sms/verify` | `{phone, code}` | `{verify_token}`; `400 wrong_code` + `tries_left`, `429 too_many_tries`, `400 code_expired` |
+| POST | `/workers` | `{verify_token, name, phone, basic_monthly, hours_per_day, pay_day, days_per_week, language, pin, company_code, consent}` | `{worker, token, existing}`. A phone that already has a worker signs in to it (record kept, new PIN and language) |
+| POST | `/auth/pin-reset` | `{verify_token, pin}` | `{ok}`; `404 no_worker` |
+| GET | `/health` | | `ai_backend`, `demo_mode`, server time, `seed_id` (changes on every `seed.py`) |
+| GET | `/workers`, `/workers/{id}` | | worker (detail adds `open_shift_id`, `site_radius_m`) |
+| GET | `/staff` | | manager, director, caseworkers |
+| POST | `/shifts/checkin` | `worker_id`, `lat`, `lng`, `selfie` (file), `taken_at` or `start` (optional: time taken offline) | shift + `on_site` (true/false/null), `distance_m`, `location_check` {`result`: on_site / not_at_usual_site / no_location / unknown_site}. `409 already_checked_in` + `open_shift_id` if a shift is already open (checked and inserted in one transaction, so simultaneous requests cannot open two) |
+| POST | `/shifts/{id}/voice` | `audio` (file), `language` or `lang` (default: worker's) | `{text, english, facts, shift, transcript, audio_path}`. Use `facts.end` to offer the end time. 409 once sealed |
+| POST | `/shifts/{id}/checkout` | `end` (optional), `set_by_worker` (bool) or `end_source` = `live` \| `set_by_worker`, `lat`, `lng`, `break_min` | sealed shift with `end_set_by` (+ `on_site`, `location_check`). `end` may equal `start` (the app records whole minutes), not be before it |
+| GET | `/shifts/{id}` | | shift |
+| GET | `/workers/{id}/shifts?month=YYYY-MM` | | shifts (48-hour rule applied first) |
+| GET | `/workers/{id}/verify` | | `{ok, checked, broken:[{shift_id, problems}], head}` |
+| GET | `/shifts?date=YYYY-MM-DD&status=&site=&open=1` | | manager dashboard: shifts for a day, with `worker_name` |
+| POST | `/shifts/{id}/confirm` | `{"decision":"confirm"}` or `{"decision":"report","report":"...","end":"optional"}` | confirm → shift; report → `{shift, dispute_id}`. A report on an open shift ends it (`end_source: manager`) |
+| POST | `/shifts/{id}/coworker` | `{"decision":"confirm"\|"deny","end":"optional"}` | `{shift_id, coworker_confirms, status}`. No identity is accepted or stored |
+| GET | `/disputes?status=open`, `/disputes/{id}` | | dispute + `shift` + `worker` |
+| POST | `/disputes/{id}/reply` | `{"reply":"..."}` or `audio` (file) | dispute. 409 once decided |
+| POST | `/disputes/{id}/decide` | `{"decision":"worker"\|"manager","note":"..."}` | dispute; locked after this (409 on repeat) |
+| POST | `/payslips` | `worker_id` (or the sign-in token), `photo` (file), `month` (optional). No payslip: `worker_id`, `month`, `payment_method`=cash \| bank_no_payslip, `amount_paid` | `{id, month, figures, check, photo_path}` |
+| POST | `/payslips/{id}/check` | `{"figures": {"ot_hours": 76, "rest_day_pay": null}}` | worker corrected figures: stored (keys listed in `figures.edited_by_worker`), pay check re-run, payslip returned |
+| GET | `/workers/{id}/payslips`, `/payslips/{id}` | | payslips with `figures`, `check` |
+| POST | `/cases` | `{"worker_id":1,"ngo":"TWC2"\|"MWC","months":[...] (optional),"shared":["shifts","voice_notes","payslips","pay_check"] (optional, default all)}` | case row + `case` (build() dict, with `shared`). Only what the worker ticked goes in: no `voice_notes` → notes removed; no `pay_check` → no amounts; no `shifts` → no timeline |
+| GET | `/workers/{id}/case-summary` | | totals for the worker's Share case screen: `months` ("Jul to Nov 2026"), `ot_unpaid_hours`, `ot_unpaid_amount`, `rest_days_unpaid`, `rest_days_amount`, `total_owed`, `shifts_logged`, `payslips`, `voice_notes` |
+| GET | `/cases?ngo=TWC2` | | inbox: `total_owed`, `evidence_strength`, `months`, `worker_name` |
+| GET | `/cases/{id}` | | case file |
+| POST | `/cases/{id}/status` | `{"status":"shared"\|"reviewing"\|"filed"\|"closed"}` | case |
+| GET | `/cases/{id}/export` | | claim summary HTML page (print to PDF) |
+
+Uploaded files are served at `/uploads/<path>` (e.g. `selfie_path`). Shift `status` is one of `pending`, `confirmed`, `no_reply`, `disputed`, `decided`.
+
+Example shift:
+
+```json
+{ "id": 12, "worker_id": 1, "site": "Tuas Block C",
+  "start": "2026-12-07T08:02", "end": "2026-12-07T20:15", "end_source": "live",
+  "break_min": 60, "hours": 11.22, "status": "pending", "sealed": true,
+  "coworker_confirms": 1, "manager": null, "dispute": null,
+  "note_text": "Told to stay until 8pm", "note_facts": {"end": "20:00", "issue": "stayed_late"},
+  "hash": "9f2c…", "prev_hash": "41ab…" }
+```
+
+## Rules
+
+- **Sealing.** At check-out, `hash = sha256(prev_hash + shift as sorted JSON)`, chained per worker (first `prev_hash` is 64 zeros). The JSON covers every fact of the shift, `note_facts` included: start, end, end_source, break, both locations, selfie, note, chain position and sealed time. It does not cover `status`, which is supposed to change; those changes live in the append-only `confirmations` and `disputes` tables. A sealed shift's facts never change (its voice note route returns 409).
+- **verify** catches an edited row (hash mismatch) and a deleted, inserted or reordered row (`prev_hash` / position mismatch at the next row).
+- **48-hour rule.** Whenever shifts are read, sealed `pending` shifts whose end is older than `CONFIRM_HOURS` become `no_reply`. A manager can still confirm late.
+- **Disputes.** A manager report sets the shift to `disputed`; the director's decision sets it to `decided` and locks the dispute.
+- **Co-workers** are anonymous: the `confirmations` table has no column for who confirmed.
+
+## Additions beyond the handover table (small, all backwards compatible)
+
+- `workers.site_lat/site_lng` for the "Not at usual site" check (`SITE_RADIUS_M`, default 300 m).
+- `shifts.end_lat/end_lng` (location is checked at check-out too), `end_source` ("set by you"), `seal_seq`, `sealed_at`.
+- `disputes.manager_end`, `decision_note`, `created_at`, `decided_at`; a `staff` table; `payslips.created_at`.
+- Extra read routes for Vincent's dashboard (`/shifts?date=`, `/disputes`, `/staff`, `/cases/{id}/status`).
+- Two extra `.env` keys: `UPLOAD_DIR`, `SITE_RADIUS_M`, plus `TIMEZONE`, `HOST`, `PORT`, `CORS_ORIGINS`.
+- A `meta` table (holds `seed_id`). Older `saksi.db` files get it automatically on first request.
+- Routes the worker app needed: `/workers/{id}/case-summary`, `/payslips/{id}/check`, `shared` on `POST /cases`, sign-up (`auth.py`); shifts carry `end_set_by`, `rest_day`, `manager_end`, `manager_report`, and `dispute` with `report`, `manager_end`, `worker_reply`, `decision_note`.
+- Worker columns for sign-up: `trade`, `phone` (unique), `hours_per_day`, `pay_day`, `days_per_week`, `company_code`, `consent_at`, `pin_hash` (salted PBKDF2, never returned); tables `sms_codes`, `verify_tokens`, `auth_tokens`. `.env` key `SMS_DEMO_CODE`.
+
+## Demo laptop and HTTPS (Day 3)
+
+Run Flask on the same laptop as Ollama (`SAKSI_URL=http://localhost:11434/v1/chat/completions`) and tunnel to it so the phone gets HTTPS (needed for camera and location):
+
+```bash
+python app.py
+cloudflared tunnel --url http://localhost:5000     # prints https://<random>.trycloudflare.com
+# or: ngrok http 5000
+```
+
+The worker app is served from the same HTTPS address as the API, so no CORS setup is needed. `CORS_ORIGINS` only matters if a screen is hosted somewhere else (e.g. Vincent's dashboard on another port). Voice and payslip routes can take up to about 30 s (two AI steps); the app waits 60 s, and the Flask dev server and the tunnel have no shorter timeout. Sharing a case also calls Saksi Reader for the statement, so the app gives it 60 s as well.
+
+Switches: `AI_BACKEND=saksi` / `gemini`, `DEMO_MODE=true` (saved answers); `/api/health` shows both.
+
+## Not done here
+
+- Worker app screens not built yet (Alif): the forgotten check-out flow (`API.checkout(shift, end, true)` sends `set_by_worker`), replying to a dispute (`POST /disputes/{id}/reply`), and the break control: live shifts are sealed with `break_min` 0 until it exists.
+- Workers who sign up themselves have no work site until one is set (no `site_lat`/`site_lng`): their check-ins save the location without an on-site check.
+- Tokens are issued at sign-up but routes do not require them yet: any client can call any route. Before anything beyond the hackathon, caseworker routes (`/cases*`) and co-worker data must sit behind auth so nothing reaches an employer.
+- No SMS or voice-call provider: codes go to the server console (or `SMS_DEMO_CODE`).

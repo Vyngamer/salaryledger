@@ -2,6 +2,12 @@ __pycache__/
 *.pyc
 .env
 .venv/
+env/
+*.db
+*.db-wal
+*.db-shm
+uploads/
+.pytest_cache/
 
 # Saksi Reader (ai/)
 ai/logs/

@@ -1,8 +1,8 @@
 // Saksi API client. Talks to Yisan's Flask API, to static/mock/, or to both.
 //
 // Data source (Settings sheet: tap the pill in the top-right corner, or use the URL):
+//   live  - only Yisan's API; errors are shown (default)      ?source=live
 //   mock  - only static/mock/*.json                          ?source=mock
-//   live  - only Yisan's API; errors are shown                ?source=live
 //   mixed - Yisan's API; a route that is missing (404) or     ?source=mixed
 //           unreachable falls back to mock and is listed in Settings
 // API address: same origin by default (Yisan's Flask serves static/). Set another with ?api=https://...
@@ -11,7 +11,7 @@
   if (qs.has("source")) localStorage.setItem("saksi.source", qs.get("source"));
   if (qs.has("mock")) localStorage.setItem("saksi.source", qs.get("mock") === "0" ? "live" : "mock"); // old switch
   if (qs.has("api")) localStorage.setItem("saksi.apiBase", qs.get("api").replace(/\/$/, ""));
-  const SOURCE = ["mock", "live", "mixed"].includes(localStorage.getItem("saksi.source")) ? localStorage.getItem("saksi.source") : "mock";
+  const SOURCE = ["mock", "live", "mixed"].includes(localStorage.getItem("saksi.source")) ? localStorage.getItem("saksi.source") : "live";
   const BASE = localStorage.getItem("saksi.apiBase") || "";
   // Routes that fell back to mock in mixed mode (kept for this browser tab).
   const fallbacks = new Set(JSON.parse(sessionStorage.getItem("saksi.fallbacks") || "[]"));
@@ -77,6 +77,55 @@
   }
   const nowLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
+  // ---------- live API reply -> the shapes the screens use (the mock files' shapes) ----------
+  // API shift status: pending, confirmed, no_reply, disputed, decided. Screens: no_response, and open while on shift.
+  function toShift(s) {
+    return { ...s, status: !s.end ? "open" : s.status === "no_reply" ? "no_response" : s.status };
+  }
+  function toWorker(w) {
+    return { ...w, basic_monthly: w.basic_salary,
+      site: { name: w.site, lat: w.site_lat ?? null, lng: w.site_lng ?? null, radius_m: w.site_radius_m ?? 300 } };
+  }
+  // Payslip figures: the API stores what Saksi Reader read (flat object, "net", one confidence number).
+  const FIGS = [ // [screen key, API key, label, unit]
+    ["basic_pay", "basic", "Basic pay", "$"], ["ot_hours", "ot_hours", "Overtime hours", "h"],
+    ["ot_pay", "ot_pay", "Overtime pay", "$"], ["rest_days_worked", "rest_days_worked", "Rest days worked", "days"],
+    ["rest_day_pay", "rest_day_pay", "Rest day pay", "$"], ["deductions", "deductions", "Deductions", "$"],
+    ["net_pay", "net", "Net pay", "$"],
+  ];
+  const ITEM = { unpaid_overtime: ["ot_underpaid", "OT at 1.5x hourly rate"],
+    unpaid_rest_day: ["rest_day_unpaid", "Rest day worked at employer's request = 2 days' pay"] };
+  const FLAG = { ot_over_monthly_cap: "ot_cap_exceeded", day_over_limit: "over_12h_day" };
+  function toCheck(c, month) {
+    c = c || {};
+    const items = (c.items || []).map((i) => {
+      const [type, rule] = ITEM[i.kind] || [i.kind || i.type, ""];
+      let detail = i.detail;
+      if (!detail && i.kind === "unpaid_overtime") detail = `${i.hours} logged overtime hours not on the payslip, at $${i.rate}/h`;
+      if (!detail && i.kind === "unpaid_rest_day") detail = `${i.days} rest day${i.days === 1 ? "" : "s"} worked, not paid`;
+      return { type, amount: i.amount, rule: i.rule || rule, detail: detail || "" };
+    });
+    const flags = [...new Set((c.flags || []).map((f) => (typeof f === "string" ? f : FLAG[f.kind] || f.kind)))];
+    return { month: c.month || month, owed: c.owed ?? c.owed_total ?? 0, items, flags };
+  }
+  function toPayslip(p) {
+    const f = p.figures || {};
+    const apiKey = (k) => (k === "net" && !("net" in f) && "net_pay" in f ? "net_pay" : k);
+    const missingApi = new Set(f.missing || []);
+    const figures = FIGS.filter(([, k]) => apiKey(k) in f || missingApi.has(k)).map(([key, k, label, unit]) => {
+      const value = f[apiKey(k)] ?? null;
+      const conf = typeof f.confidence === "number" ? f.confidence : f.confidence?.[k];
+      return { key, label, unit, value, confidence: value == null ? 0 : conf ?? null };
+    });
+    return { payslip_id: p.id, month: p.month, figures, check: toCheck(p.check, p.month),
+      missing: figures.filter((x) => x.value == null).map((x) => x.key) };
+  }
+  // Case number shown to the worker, e.g. SK-2026-0004 (the API's case id is a plain number).
+  function toCase(c) {
+    return { id: c.id, case_id: `SK-${(c.created_at || "").slice(0, 4) || new Date().getFullYear()}-${String(c.id).padStart(4, "0")}`,
+      ngo: c.ngo, status: c.status, created: c.created_at, shared: c.case?.shared || [] };
+  }
+
   // Mock SMS: the code is always 123456, 3 tries per code, 60 s before a new code can be sent.
   const MOCK_CODE = "123456";
   let mockTries = 3;
@@ -119,10 +168,16 @@
 
     SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, demo,
 
-    // GUESS: not in the API list. Name and site come from here.
+    // GET /api/workers/{id} -> name, site {name, lat, lng, radius_m}
     worker: (id) => call("GET /api/workers/{id}",
-      () => http("GET", `/api/workers/${id}`),
+      async () => toWorker(await http("GET", `/api/workers/${id}`)),
       () => mockFile("worker")),
+
+    // GET /api/shifts/{id} (live only: used to pick up a shift the server already has open)
+    shift: async (id) => toShift(await http("GET", `/api/shifts/${id}`)),
+
+    // GET /api/health -> {seed_id}: changes every time the demo data is reset with seed.py
+    health: () => (SOURCE === "mock" ? Promise.resolve({ ok: true, seed_id: null }) : http("GET", "/api/health", null, 8000)),
 
     // POST /api/shifts/checkin (worker_id, selfie, lat, lng) -> Shift
     async checkin({ workerId, selfie, lat, lng, takenAt }) {
@@ -132,8 +187,8 @@
         f.append("worker_id", workerId);
         f.append("selfie", selfie, "selfie.jpg");
         if (lat != null) { f.append("lat", lat); f.append("lng", lng); }
-        if (takenAt) f.append("taken_at", takenAt); // GUESS: lets offline check-ins keep their real time
-        return http("POST", "/api/shifts/checkin", f);
+        if (takenAt) f.append("taken_at", takenAt); // offline check-ins keep their real time
+        return http("POST", "/api/shifts/checkin", f).then(toShift);
       }, async () => {
         await sleep(900);
         if (demo().checkin === "unclear") throw apiError("photo_unclear");
@@ -150,21 +205,22 @@
 
     // POST /api/shifts/{id}/checkout (end time) -> sealed Shift
     checkout: (shift, end, setByWorker) => call("POST /api/shifts/{id}/checkout",
-      () => http("POST", `/api/shifts/${shift.id}/checkout`, { end, set_by_worker: !!setByWorker }),
+      () => http("POST", `/api/shifts/${shift.id}/checkout`, { end, set_by_worker: !!setByWorker }).then(toShift),
       async () => { await sleep(700); const s = await mockFile("checkout");
         return { ...s, id: shift.id, start: shift.start, end, end_set_by: setByWorker ? "worker" : "device" }; }),
 
     // GET /api/workers/{id}/shifts?month=YYYY-MM -> [Shift]
     shifts: (workerId, month) => call("GET /api/workers/{id}/shifts",
-      () => http("GET", `/api/workers/${workerId}/shifts?month=${month}`),
+      async () => (await http("GET", `/api/workers/${workerId}/shifts?month=${month}`)).map(toShift),
       async () => { await sleep(250); return (await mockFile("shifts"))[month] || []; }),
 
-    // POST /api/payslips (photo, month) -> figures + missing + pay check
-    payslip: (photo, month) => call("POST /api/payslips", () => {
+    // POST /api/payslips (worker id, photo, month) -> figures + missing + pay check
+    payslip: (photo, month, workerId) => call("POST /api/payslips", async () => {
       const f = new FormData();
+      if (workerId != null) f.append("worker_id", workerId);
       f.append("photo", photo, "payslip.jpg");
       f.append("month", month);
-      return http("POST", "/api/payslips", f, 60000);
+      return toPayslip(await http("POST", "/api/payslips", f, 60000));
     }, async () => {
       await sleep(1600);
       const all = await mockFile("payslip"), scenario = demo().payslip || "owed";
@@ -172,10 +228,16 @@
       return { ...all[scenario], month };
     }),
 
-    // GUESS: re-run the check after the worker edits figures. Not in the API list yet.
-    recheck: (payslip, figures) => call("POST /api/payslips/{id}/check",
-      () => http("POST", `/api/payslips/${payslip.payslip_id}/check`, { figures }),
-      async () => { await sleep(700); return payslip.check; }),
+    // POST /api/payslips/{id}/check {figures: {basic, ot_hours, ...}} after the worker edits -> pay check
+    recheck: (payslip, figures) => call("POST /api/payslips/{id}/check", async () => {
+      const api = {};
+      for (const f of figures) {
+        const k = FIGS.find(([key]) => key === f.key)?.[1];
+        if (k) api[k] = Number.isFinite(f.value) ? f.value : null;
+      }
+      const p = await http("POST", `/api/payslips/${payslip.payslip_id}/check`, { figures: api });
+      return toCheck(p.check, p.month);
+    }, async () => { await sleep(700); return payslip.check; }),
 
     // POST /api/shifts/{id}/voice (audio, language) -> { text, english, facts }. Screen comes on Day 2.
     voice: (shiftId, audio, language) => call("POST /api/shifts/{id}/voice", () => {
@@ -186,14 +248,19 @@
       return http("POST", `/api/shifts/${shiftId}/voice`, f, 60000);
     }, async () => { await sleep(2500); return mockFile("voice"); }),
 
-    // GUESS: not in the API list. Totals for the Share case screen.
+    // GET /api/workers/{id}/case-summary -> totals for the Share case screen
     caseSummary: (workerId) => call("GET /api/workers/{id}/case-summary",
       () => http("GET", `/api/workers/${workerId}/case-summary`),
       () => mockFile("summary")),
 
     // POST /api/cases (NGO) -> case id + status
     shareCase: (workerId, ngo, shared) => call("POST /api/cases",
-      () => http("POST", "/api/cases", { worker_id: workerId, ngo, shared }),
+      // Saksi Reader drafts the caseworker statement here, so allow as long as the other AI calls.
+      async () => toCase(await http("POST", "/api/cases", { worker_id: workerId, ngo, shared }, 60000)),
       async () => { await sleep(1000); const c = await mockFile("case"); return { ...c, ngo, shared, created: nowLocal() }; }),
+
+    // GET /api/cases/{id} -> the case's status now (the caseworker moves it along)
+    caseStatus: (c) => (SOURCE === "mock" || c.id == null ? Promise.resolve(c)
+      : http("GET", `/api/cases/${c.id}`).then(toCase)),
   };
 })();

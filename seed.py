@@ -1,0 +1,305 @@
+"""Reset the demo to the same starting state every time.
+
+    python seed.py          demo start: Rahim's Jul-Nov shifts, Jul-Oct payslips checked,
+                            November payslip NOT yet checked, Rahim's case NOT yet shared
+                            (the live demo does those two steps).
+    python seed.py --full   demo end state: also checks the November payslip and shares
+                            Rahim's case with TWC2 (for building the caseworker screens).
+
+Workers: Murugan is 1, Karim 2, Rahim 3 (the worker app's demo worker; sign up with 8000 0003).
+Rahim's numbers match the handover: 160 h unpaid overtime ($1,258.74) and 6 unpaid
+rest days ($461.52) over Jul-Nov 2026, total $1,720.26; November alone is $360.14.
+"""
+import json
+import random
+import shutil
+import sys
+import uuid
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import case_builder
+import config
+import db
+import rules
+
+SAMPLE_DIR = config.BASE_DIR / "sample_data"
+
+# Inserted in this order, so Murugan is worker 1, Karim 2 and Rahim 3 (the worker app's demo worker).
+# Phone numbers are sample data: signing up in the app with 8000 0003 signs in as Rahim.
+MURUGAN = dict(name="Murugan Selvam", language="ta", basic_salary=900.0, trade="general worker",
+               employer="Sample Marine Pte Ltd", site="Jurong Port Road",
+               site_lat=1.3080, site_lng=103.7180, phone="+6580000001",
+               hours_per_day=8, pay_day=7, days_per_week=6)
+KARIM = dict(name="Karim Hossain", language="bn", basic_salary=1000.0, trade="rebar worker",
+             employer="Sample Builders Pte Ltd", site="Tuas Block C",
+             site_lat=1.3196, site_lng=103.6486, phone="+6580000002",
+             hours_per_day=8, pay_day=7, days_per_week=6)
+RAHIM = dict(name="Rahim Uddin", language="bn", basic_salary=1000.0, trade="rebar worker",
+             employer="Sample Builders Pte Ltd", site="Tuas Block C",
+             site_lat=1.3196, site_lng=103.6486, phone="+6580000003",
+             hours_per_day=8, pay_day=7, days_per_week=6)
+STAFF = [("Tan Wei Ming", "manager", "Sample Builders Pte Ltd"),
+         ("Lim Hui Ling", "director", "Sample Builders Pte Ltd"),
+         ("Priya Nair", "caseworker", "TWC2"),
+         ("Daniel Ong", "caseworker", "MWC")]
+
+# Overtime logged per month (hours over 8 net, Mon-Sat). Payslips pay 40 h each month,
+# so unpaid = 30, 30, 32, 32, 36 = 160 h. Rest days worked (Sundays), none paid: 6.
+OT_LOGGED = {"2026-07": 70, "2026-08": 70, "2026-09": 72, "2026-10": 72, "2026-11": 76}
+SUNDAYS_WORKED = {"2026-07": [12], "2026-08": [16], "2026-09": [13], "2026-10": [11, 25], "2026-11": [15]}
+NOV_LONG_DAYS = [10, 19, 26]          # net > 12 h: "several long days"
+NOV_NO_REPLY = 6                      # manager never answered
+NOV_DISPUTED = 19                     # manager's end-shift report, open for the director
+# Earlier shifts the manager never answered (keeps evidence strength at 92%).
+OLD_NO_REPLY = {"2026-07": [3, 17, 24, 31], "2026-08": [7, 21, 28], "2026-09": [4, 18], "2026-10": [9, 23, 30]}
+COWORKER_BACKED = {"2026-07": [17], "2026-11": [NOV_NO_REPLY]}
+
+NOTES = {
+    10: ("আজ রাত সাড়ে নটা পর্যন্ত কাজ করতে বলা হয়েছে", "I was told to work until 9:30 tonight",
+         {"start": None, "end": "21:30", "break_min": None, "issue": "stayed_late"}),
+    19: ("স্ল্যাব ঢালাই শেষ করতে বলা হয়েছিল, রাত সাড়ে নটা পর্যন্ত ছিলাম", "Told to finish the slab pour, stayed until 9:30pm",
+         {"start": None, "end": "21:30", "break_min": None, "issue": "stayed_late"}),
+    26: ("ওভারটাইম দেওয়া হবে না বলেছে", "They said this overtime will not be paid",
+         {"start": None, "end": None, "break_min": None, "issue": "unpaid_ot"}),
+}
+
+
+def ot_plan(month, total_hours, long_days=()):
+    """Spread total_hours of overtime (in quarter hours) over the month's Mon-Sat days."""
+    y, m = map(int, month.split("-"))
+    days = [d for d in range(1, monthrange(y, m)[1] + 1) if date(y, m, d).weekday() != 6]
+    units = total_hours * 4
+    plan = {d: 20 for d in long_days}  # 5 h overtime -> 13 h net day
+    rest = [d for d in days if d not in plan]
+    left = units - sum(plan.values())
+    base, extra = divmod(left, len(rest))
+    for i, d in enumerate(rest):
+        plan[d] = base + (1 if i < extra else 0)
+    assert sum(plan.values()) == units
+    return {d: plan[d] / 4 for d in days}
+
+
+def make_payslip_image(path: Path, month_label: str):
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new("RGB", (900, 1200), "white")
+    d = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 28)
+        big = ImageFont.truetype("DejaVuSans-Bold.ttf", 36)
+    except OSError:
+        font = big = ImageFont.load_default()
+    lines = [
+        ("SAMPLE BUILDERS PTE LTD", big), ("Itemised Payslip (SAMPLE DATA)", font), ("", font),
+        (f"Pay period: {month_label}", font), ("Employee: Rahim Uddin", font),
+        ("Date of payment: 05 Dec 2026", font), ("Mode of payment: Bank transfer", font), ("", font),
+        ("Basic salary                 1,000.00", font),
+        ("Overtime hours               40.0", font),
+        ("Overtime pay                   314.68", font),
+        ("Rest days worked                    0", font),
+        ("Rest day pay                     0.00", font),
+        ("Allowances                       0.00", font),
+        ("Deductions                       0.00", font), ("", font),
+        ("NET PAY                      1,314.68", big),
+    ]
+    y = 60
+    for text, f in lines:
+        d.text((60, y), text, fill="black", font=f)
+        y += 56
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img = img.rotate(1.5, expand=False, fillcolor="white")  # looks photographed
+    img.save(path)
+
+
+def reset_files():
+    db_in_use = False
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(str(config.DATABASE_PATH) + suffix)
+        if p.exists():
+            try:
+                p.unlink()
+            except PermissionError:  # Windows: app.py still has the database open
+                db_in_use = True
+    if db_in_use:
+        conn = db.connect()
+        db.drop_all(conn)
+        conn.close()
+    if config.UPLOAD_DIR.exists():
+        shutil.rmtree(config.UPLOAD_DIR, ignore_errors=True)
+    for sub in ("selfies", "voice", "payslips"):
+        (config.UPLOAD_DIR / sub).mkdir(parents=True, exist_ok=True)
+
+
+def add_worker(conn, w):
+    cols = ", ".join(w)
+    return conn.execute(f"INSERT INTO workers ({cols}) VALUES ({', '.join('?' * len(w))})",
+                        tuple(w.values())).lastrowid
+
+
+def add_shift(conn, rng, worker, start_dt, net_hours, break_min=60, note=None):
+    jitter = rng.randint(-4, 6)
+    start = start_dt + timedelta(minutes=jitter)
+    end = start + timedelta(minutes=break_min + round(net_hours * 60))
+    lat = worker["site_lat"] + rng.uniform(-0.0004, 0.0004)
+    lng = worker["site_lng"] + rng.uniform(-0.0004, 0.0004)
+    sid = conn.execute(
+        "INSERT INTO shifts (worker_id, start, break_min, lat, lng, status) VALUES (?, ?, ?, ?, ?, 'pending')",
+        (worker["id"], db.iso(start), break_min, round(lat, 6), round(lng, 6))).lastrowid
+    if note:
+        text, english, facts = note
+        conn.execute("UPDATE shifts SET note_text=?, note_facts=? WHERE id=?",
+                     (english, json.dumps(facts, ensure_ascii=False), sid))
+    db.seal_shift(conn, sid, end=db.iso(end), end_source="live",
+                  end_lat=round(lat + rng.uniform(-0.0002, 0.0002), 6),
+                  end_lng=round(lng + rng.uniform(-0.0002, 0.0002), 6),
+                  sealed_at=db.iso(end + timedelta(seconds=rng.randint(5, 50))))
+    return sid, end
+
+
+def confirm(conn, sid, end, kind="manager", decision="confirmed", note=None, delay_h=14):
+    conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) VALUES (?, ?, ?, ?, ?)",
+                 (sid, kind, decision, note, db.iso(end + timedelta(hours=delay_h))))
+    if kind == "manager" and decision == "confirmed":
+        conn.execute("UPDATE shifts SET status='confirmed' WHERE id=?", (sid,))
+
+
+def seed_rahim(conn, rng, worker):
+    for month, ot_total in OT_LOGGED.items():
+        y, m = map(int, month.split("-"))
+        plan = ot_plan(month, ot_total, NOV_LONG_DAYS if month == "2026-11" else ())
+        rows = [(d, 8 + ot) for d, ot in plan.items()] + [(d, 8.0) for d in SUNDAYS_WORKED[month]]
+        for d, net in sorted(rows):
+            note = NOTES.get(d) if month == "2026-11" else None
+            sid, end = add_shift(conn, rng, worker, datetime(y, m, d, 8, 0), net, note=note)
+            if month == "2026-11" and d == NOV_DISPUTED:
+                report = "Worker was released at 6:00 pm after the pour. Hours after 6 pm not approved."
+                manager_end = db.iso(datetime(y, m, d, 18, 0))
+                confirm(conn, sid, end, decision="report", note=report, delay_h=13)
+                conn.execute(
+                    "INSERT INTO disputes (shift_id, report, manager_end, worker_reply, status, created_at) "
+                    "VALUES (?, ?, ?, ?, 'open', ?)",
+                    (sid, report, manager_end,
+                     "Supervisor told us to finish the slab pour. We stopped at 9:30 pm. Others were there.",
+                     db.iso(end + timedelta(hours=13))))
+                conn.execute("UPDATE shifts SET status='disputed' WHERE id=?", (sid,))
+                for _ in range(2):  # two co-workers back him up, anonymously
+                    confirm(conn, sid, end, kind="coworker", delay_h=15)
+                continue
+            no_reply = (month == "2026-11" and d == NOV_NO_REPLY) or d in OLD_NO_REPLY.get(month, [])
+            if d in COWORKER_BACKED.get(month, []):
+                confirm(conn, sid, end, kind="coworker", delay_h=20)
+            if not no_reply:
+                confirm(conn, sid, end, delay_h=rng.randint(10, 30))
+            # no_reply shifts stay 'pending'; the 48-hour rule turns them into no_reply on read.
+
+
+# December so far (this month at demo time). The 3 Dec shift gets no manager reply (worker app contract).
+DECEMBER = [  # (day, net hours, manager confirms, co-worker confirms, voice note)
+    (1, 11.0, True, 0, None),
+    (2, 11.5, True, 1, None),
+    (3, 12.0, False, 1, ("স্ল্যাব শেষ করতে রাত ৯টা পর্যন্ত থাকতে বলা হয়েছিল", "Told to stay until 9pm to finish the slab",
+                         {"start": None, "end": "21:00", "break_min": None, "issue": "stayed_late"})),
+    (4, 11.0, True, 0, None),
+    (5, 10.5, True, 0, None),
+    (7, 10.0, True, 0, None),
+]
+
+
+def seed_rahim_december(conn, rng, worker):
+    now = db.now()
+    for d, net, manager, coworkers, note in DECEMBER:
+        if datetime(2026, 12, d, 8, 0) + timedelta(hours=net + 2) > now:
+            continue  # never seed a shift that has not happened yet
+        sid, end = add_shift(conn, rng, worker, datetime(2026, 12, d, 8, 0), net, note=note)
+        for _ in range(coworkers):
+            confirm(conn, sid, end, kind="coworker", delay_h=15)
+        if manager:
+            confirm(conn, sid, end, delay_h=rng.randint(10, 20))
+
+
+def add_payslip(conn, worker, month, figures, photo=None):
+    shifts = db.worker_shifts(conn, worker["id"], month)
+    check = rules.check_pay(shifts, figures, worker["basic_salary"])
+    conn.execute("INSERT INTO payslips (worker_id, month, photo_path, figures_json, check_json, created_at) "
+                 "VALUES (?, ?, ?, ?, ?, ?)",
+                 (worker["id"], month, photo, json.dumps(figures, ensure_ascii=False),
+                  json.dumps(check, ensure_ascii=False), f"{month}-28T20:00"))
+    return check
+
+
+def rahim_figures(month):
+    """Rahim's payslip for a month, in the shape ai.extract_payslip() returns (see the sample photo)."""
+    return {"month": month, "basic": 1000.0, "ot_hours": 40, "ot_pay": 314.68, "rest_days_worked": 0,
+            "rest_day_pay": 0.0, "deductions": 0.0, "net": 1314.68, "confidence": 0.9, "missing": []}
+
+
+def share_case(conn, worker, ngo, status, created_at):
+    shifts = db.worker_shifts(conn, worker["id"])
+    rows = conn.execute("SELECT month, check_json FROM payslips WHERE worker_id=? ORDER BY month, id",
+                        (worker["id"],)).fetchall()
+    checks = list({r["month"]: json.loads(r["check_json"]) for r in rows}.values())
+    case = case_builder.build(worker, shifts, checks)
+    conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, ?, ?, ?)",
+                 (worker["id"], ngo, status, json.dumps(case, ensure_ascii=False), created_at))
+    return case
+
+
+def seed_murugan(conn, rng, worker):
+    """Second case for the caseworker inbox: paid in cash, no payslips."""
+    for d in range(2, 29):
+        if date(2026, 11, d).weekday() == 6:
+            continue
+        sid, end = add_shift(conn, rng, worker, datetime(2026, 11, d, 7, 30), 10.5)
+        confirm(conn, sid, end, kind="coworker", delay_h=16)
+    add_payslip(conn, worker, "2026-11", {"month": "2026-11", "no_payslip": True, "payment_method": "cash",
+                                          "amount_paid": 900.0, "pay_date": "2026-12-04"})
+    share_case(conn, worker, "MWC", "reviewing", "2026-12-06T10:15")
+
+
+def main(full=False):
+    reset_files()
+    conn = db.connect()
+    db.init_db(conn)
+    # New id on every reset: the worker app clears its phone-side state when it changes.
+    db.set_meta(conn, "seed_id", uuid.uuid4().hex)
+    rng = random.Random(7)
+
+    murugan = dict(MURUGAN, id=add_worker(conn, MURUGAN))
+    karim = dict(KARIM, id=add_worker(conn, KARIM))
+    rahim = dict(RAHIM, id=add_worker(conn, RAHIM))
+    for name, role, org in STAFF:
+        conn.execute("INSERT INTO staff (name, role, org) VALUES (?, ?, ?)", (name, role, org))
+
+    seed_rahim(conn, rng, rahim)
+    seed_rahim_december(conn, rng, rahim)
+    for month in ("2026-07", "2026-08", "2026-09", "2026-10"):
+        add_payslip(conn, rahim, month, rahim_figures(month))
+
+    # The payslip photo Rahim photographs live in the demo.
+    SAMPLE_DIR.mkdir(exist_ok=True)
+    sample = SAMPLE_DIR / "payslip_2026-11.png"
+    if not sample.exists():  # keep the committed photo; Windows lacks the font used to draw it
+        make_payslip_image(sample, "01-30 Nov 2026")
+
+    seed_murugan(conn, rng, murugan)
+
+    if full:
+        dest = config.UPLOAD_DIR / "payslips" / "seed_payslip_2026-11.png"
+        shutil.copy(sample, dest)
+        add_payslip(conn, rahim, "2026-11", rahim_figures("2026-11"), photo="payslips/seed_payslip_2026-11.png")
+        share_case(conn, rahim, "TWC2", "shared", db.iso(db.now()))
+
+    shifts = db.worker_shifts(conn, rahim["id"])
+    chain = db.verify_chain(conn, rahim["id"])
+    nov = rules.check_pay([s for s in shifts if s["start"].startswith("2026-11")],
+                          rahim_figures("2026-11"), 1000.0)
+    print(f"Seeded {config.DATABASE_PATH.name}: workers Rahim (id {rahim['id']}), Karim (id {karim['id']}), "
+          f"Murugan (id {murugan['id']}); {len(shifts)} shifts for Rahim; chain ok={chain['ok']}")
+    print(f"November check (not stored unless --full): owed ${nov['owed_total']:.2f}")
+    print(f"Sample payslip photo for the demo: {sample}")
+    conn.close()
+
+
+if __name__ == "__main__":
+    main(full="--full" in sys.argv)

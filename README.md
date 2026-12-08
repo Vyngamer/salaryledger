@@ -96,7 +96,7 @@ unless Settings → **Demo date** says otherwise. Live mode always uses the real
 
 First launch: **Choose your language** (Bengali, Tamil, Burmese, Chinese, English; tapping one shows the screen in it
 straight away; a phone set to one of them starts on it), then **What's your job?** in that language ("I'm a worker" or
-"I'm a manager"; "Already signed up? Log in"). The language can be changed later: the ▾ button on that screen, or
+"I'm a manager"; "Already signed up? Log in"; ‹ at the top left goes back to the language screen). The language can be changed later: the ▾ button on that screen, or
 Menu → Language. Burmese dates use the app's own month and day names (phone browsers have none for Burmese).
 Workers: company code + employee number (looked up on the company staff list; "Register anyway" if not found) →
 6-digit SMS code to the number on file → your pay and work (from the list, editable) → PIN, with "Use fingerprint too" →

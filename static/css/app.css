@@ -196,6 +196,9 @@ main { flex: 1; padding: 6px 18px calc(96px + var(--safe-b)); display: flex; fle
 .ob-head { display: flex; align-items: flex-start; gap: 12px; padding-top: 8px; }
 .ob-head h2 { font-size: 20px; }
 .ob-back { border: 0; background: var(--card); width: 36px; height: 36px; border-radius: 10px; font-size: 22px; line-height: 1; cursor: pointer; flex: none; }
+.ob-top { padding-top: 8px; }
+.ob-top-l { gap: 10px; }
+.ob-top .ob-brand { padding-top: 0; }
 .ob-brand { display: flex; align-items: center; gap: 8px; font-family: var(--head); font-weight: 700; font-size: 18px; padding-top: 10px; }
 .ob-logo { width: 28px; height: 28px; border-radius: 8px; background: var(--ink); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
 .ob-foot { margin-top: auto; padding-top: 6px; display: flex; flex-direction: column; gap: 8px; }

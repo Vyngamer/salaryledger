@@ -166,7 +166,9 @@ window.Onboarding = (function () {
     const { t, lang, $ } = S();
     const cur = LANGS.find(([c]) => c === lang) || LANGS[4];
     frame(`
-      <div class="row between"><div class="ob-brand"><span class="ob-logo">✓</span> Saksi</div>
+      <div class="row between ob-top"><div class="row ob-top-l">
+          <button class="ob-back" id="obBack" aria-label="${t("back")}">‹</button>
+          <div class="ob-brand"><span class="ob-logo">✓</span> Saksi</div></div>
         <button class="lang-pick" id="lp" lang="${cur[0]}" aria-label="${t("ob_choose_lang")}">${cur[0] === "en" ? "EN" : cur[1]} ▾</button></div>
       <div class="ob-hero"><h1>${t("ob_job_title")}</h1><p class="muted small">${t("ob_job_sub")}</p></div>
       <button class="role-card dark" id="asWorker"><span class="ri">👷</span><span><b>${t("ob_im_worker")}</b><span class="tiny">${t("ob_im_worker_sub")}</span></span></button>
@@ -176,6 +178,9 @@ window.Onboarding = (function () {
         <p class="tiny" style="text-align:center">${t("ob_already")} <button class="link-btn u" id="login">${t("ob_login")}</button></p>
       </div>`);
     $("#lp").onclick = () => langSheet(welcome);
+    // ‹ back to "Choose your language": someone who picked a language they can't read finds the way back without
+    // reading anything (the language button stays as a shortcut).
+    $("#obBack").onclick = () => chooseLang();
     $("#asWorker").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "worker" }); staff("worker"); };
     $("#asManager").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "manager" }); staff("manager"); };
     $("#login").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "worker", login: true }); staff("worker"); };

@@ -86,13 +86,7 @@
     return { ...w, basic_monthly: w.basic_salary,
       site: { name: w.site, lat: w.site_lat ?? null, lng: w.site_lng ?? null, radius_m: w.site_radius_m ?? 300 } };
   }
-  // Payslip figures: the API stores what Saksi Reader read (flat object, "net", one confidence number).
-  const FIGS = [ // [screen key, API key, label, unit]
-    ["basic_pay", "basic", "Basic pay", "$"], ["ot_hours", "ot_hours", "Overtime hours", "h"],
-    ["ot_pay", "ot_pay", "Overtime pay", "$"], ["rest_days_worked", "rest_days_worked", "Rest days worked", "days"],
-    ["rest_day_pay", "rest_day_pay", "Rest day pay", "$"], ["deductions", "deductions", "Deductions", "$"],
-    ["net_pay", "net", "Net pay", "$"],
-  ];
+  // Pay check: the rules engine's names (owed_total, items[].kind, flags[].kind) -> the screen's.
   const ITEM = { unpaid_overtime: ["ot_underpaid", "OT at 1.5x hourly rate"],
     unpaid_rest_day: ["rest_day_unpaid", "Rest day worked at employer's request = 2 days' pay"] };
   const FLAG = { ot_over_monthly_cap: "ot_cap_exceeded", day_over_limit: "over_12h_day" };
@@ -108,17 +102,10 @@
     const flags = [...new Set((c.flags || []).map((f) => (typeof f === "string" ? f : FLAG[f.kind] || f.kind)))];
     return { month: c.month || month, owed: c.owed ?? c.owed_total ?? 0, items, flags };
   }
+  // The API already returns the payslip figures as the screen's list (payslip_id, figures, missing).
   function toPayslip(p) {
-    const f = p.figures || {};
-    const apiKey = (k) => (k === "net" && !("net" in f) && "net_pay" in f ? "net_pay" : k);
-    const missingApi = new Set(f.missing || []);
-    const figures = FIGS.filter(([, k]) => apiKey(k) in f || missingApi.has(k)).map(([key, k, label, unit]) => {
-      const value = f[apiKey(k)] ?? null;
-      const conf = typeof f.confidence === "number" ? f.confidence : f.confidence?.[k];
-      return { key, label, unit, value, confidence: value == null ? 0 : conf ?? null };
-    });
-    return { payslip_id: p.id, month: p.month, figures, check: toCheck(p.check, p.month),
-      missing: figures.filter((x) => x.value == null).map((x) => x.key) };
+    return { payslip_id: p.payslip_id, month: p.month, figures: p.figures, missing: p.missing,
+      check: toCheck(p.check, p.month) };
   }
   // Case number shown to the worker, e.g. SK-2026-0004 (the API's case id is a plain number).
   function toCase(c) {
@@ -228,14 +215,10 @@
       return { ...all[scenario], month };
     }),
 
-    // POST /api/payslips/{id}/check {figures: {basic, ot_hours, ...}} after the worker edits -> pay check
+    // POST /api/payslips/{id}/check {figures: [{key, value}]} after the worker edits -> pay check
     recheck: (payslip, figures) => call("POST /api/payslips/{id}/check", async () => {
-      const api = {};
-      for (const f of figures) {
-        const k = FIGS.find(([key]) => key === f.key)?.[1];
-        if (k) api[k] = Number.isFinite(f.value) ? f.value : null;
-      }
-      const p = await http("POST", `/api/payslips/${payslip.payslip_id}/check`, { figures: api });
+      const list = figures.map((f) => ({ key: f.key, value: Number.isFinite(f.value) ? f.value : null }));
+      const p = await http("POST", `/api/payslips/${payslip.payslip_id}/check`, { figures: list });
       return toCheck(p.check, p.month);
     }, async () => { await sleep(700); return payslip.check; }),
 

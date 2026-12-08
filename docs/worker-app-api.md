@@ -12,9 +12,11 @@ tell Alif the name you used.
 - **Returned as written:** `on_site`, `distance_m`, `end_set_by`, `hash`, `manager_end`, `manager_report`, `rest_day`,
   `text`/`english`/`facts`, errors as `{"error", "message"}`; check-in with a shift already open is `409 already_checked_in`
   with `open_shift_id`; an unreadable payslip is `422 photo_unreadable`.
+- **Payslip:** returned as written (`payslip_id`, `figures` list, `missing`), built by the back end from Saksi Reader's
+  answer (`basic` → `basic_pay`, `net` → `net_pay`; one `confidence` for every figure that was read, 0 for unread ones).
+  `POST /api/payslips/{id}/check` takes the `figures` list back as the app sends it.
 - **Different names, converted in `static/js/api.js`:** shift status is `no_reply` (handover name) → `no_response`, and a shift
-  with no end → `open`; the worker's site is flat (`site`, `site_lat`, `site_lng`, `site_radius_m`) → `site: {...}`;
-  payslip figures are Saksi Reader's object (`basic`, `net`, one `confidence`, `missing`) → the labelled list; the pay check
+  with no end → `open`; the worker's site is flat (`site`, `site_lat`, `site_lng`, `site_radius_m`) → `site: {...}`; the pay check
   is the rules engine's (`owed_total`, `items[].kind`, `flags[].kind`) → `owed`, `items[].type`, `flags`; a case is `{id,
   created_at}` → `case_id` "SK-2026-0004", `created`. Statuses `decided` (shift) and `shared`/`filed`/`closed` (case) are new.
 - **Payslip:** send `worker_id` too (the app does); without it the sign-in token is used.

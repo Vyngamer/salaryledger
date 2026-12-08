@@ -11,7 +11,8 @@ served by the Flask back end (Yisan: `app.py`, `auth.py`, `db.py`, SQLite), whic
 python -m venv env
 env\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env      :: then fill GEMINI_API_KEY; DEMO_MODE=true runs without any AI
+copy .env.example .env      :: then fill GEMINI_API_KEY and set AI_BACKEND=gemini until Saksi Reader runs;
+                            :: DEMO_MODE=true runs without any AI, DEMO_FALLBACK=false shows AI errors while testing
 python seed.py              :: demo data; run again before every rehearsal
 python app.py               :: http://localhost:5000
 python -m pytest -q tests   :: 34 back-end tests
@@ -39,8 +40,7 @@ Phone browsers only allow location (and installing the app) over HTTPS. Two opti
 All API calls go through `static/js/api.js`. Tap the pill in the top-right corner to choose the data source:
 
 - **Live** (default): only Yisan's API, with the real error shown when something fails. `api.js` turns the
-  API's replies into the shapes the screens use (e.g. `no_reply` → `no_response`, Saksi Reader's payslip
-  object → the labelled figure list).
+  API's replies into the shapes the screens use (e.g. `no_reply` → `no_response`, the rules engine's pay check).
 - **Mock data**: only `static/mock/*.json`. The same sheet picks each demo outcome (check-in verified /
   away / no internet / photo unclear; payslip owed / paid correctly / unreadable).
 - **Live + mock**: Yisan's API; a route that returns 404 falls back to mock and is listed in the sheet.

@@ -20,11 +20,20 @@ owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $46
 
 ## AI (ai/ai.py)
 
+- Settings (Haaris's notes, 8 Dec): `AI_BACKEND` (`gemini` until Saksi Reader is running), `SAKSI_URL`, `SAKSI_MODEL`,
+  `GEMINI_API_KEY`, `GEMINI_MODEL=gemini-3.5-flash-lite` (new keys can no longer use gemini-2.5-flash), `AI_TIMEOUT`
+  (seconds per request; each step retries once), `DEMO_MODE`, `DEMO_FALLBACK`. `ai.py` only reads the environment;
+  `config.py` loads `.env` and passes these on normalised, including the model name, since `ai.py`'s own default is the old one.
 - `DEMO_MODE=true`: every AI call returns `ai/demo_answers/` (no network, no Ollama). Otherwise Gemini reads the photo or
-  audio, then Saksi Reader (`AI_BACKEND=saksi`, Ollama at `SAKSI_URL`) or Gemini (`AI_BACKEND=gemini`) understands it; on
-  failure `ai.py` falls back to the saved answers. `config.py` passes `DEMO_MODE` and `AI_BACKEND` on to `ai.py` normalised.
+  audio, then Saksi Reader (`AI_BACKEND=saksi`, Ollama at `SAKSI_URL`) or Gemini (`AI_BACKEND=gemini`) understands it.
+- When a call fails: with `DEMO_FALLBACK=true` (stage) a payslip read returns the saved answer; with `DEMO_FALLBACK=false`
+  (testing) it returns nothing and the route answers `422 photo_unreadable`, so real errors show. A failed voice note always
+  returns the saved answer. Every AI call is also wrapped in `try/except` in `app.py`: an unexpected error is logged and
+  becomes `422 photo_unreadable`, `502 voice_failed`, or (for the case statement) the case builder's own statement.
 - Payslip figures are stored exactly as `extract_payslip()` returns them (`month, basic, ot_hours, ot_pay, rest_days_worked,
-  rest_day_pay, deductions, net, confidence, missing`). If nothing could be read the route answers `422 photo_unreadable`.
+  rest_day_pay, deductions, net, confidence, missing`) and returned as `figures_raw`. The routes also return the worker app's
+  shape: `figures` = `[{key, label, value, confidence, unit}]` with `basic` → `basic_pay` and `net` → `net_pay`, `missing` in
+  the app's keys, and `payslip_id`. `POST /payslips/{id}/check` takes that list back (or ai.py's keys).
 - `POST /cases` asks `summarise_case()` for the caseworker statement, sending the case in the shape the model was trained on
   (`ai/make_dataset.py` `make_case()`: worker, period, shift counts, checks with `ot_underpaid` / `rest_day_unpaid` items and
   `ot_cap_exceeded` / `day_over_12h` flags). `ai.py` rejects any summary that quotes an amount not in the case.
@@ -66,7 +75,7 @@ Bodies are JSON **or** form fields; file uploads are `multipart/form-data`. Erro
 | GET | `/workers`, `/workers/{id}` | | worker (detail adds `open_shift_id`, `site_radius_m`) |
 | GET | `/staff` | | manager, director, caseworkers |
 | POST | `/shifts/checkin` | `worker_id`, `lat`, `lng`, `selfie` (file), `taken_at` or `start` (optional: time taken offline) | shift + `on_site` (true/false/null), `distance_m`, `location_check` {`result`: on_site / not_at_usual_site / no_location / unknown_site}. `409 already_checked_in` + `open_shift_id` if a shift is already open (checked and inserted in one transaction, so simultaneous requests cannot open two) |
-| POST | `/shifts/{id}/voice` | `audio` (file), `language` or `lang` (default: worker's) | `{text, english, facts, shift, transcript, audio_path}`. Use `facts.end` to offer the end time. 409 once sealed |
+| POST | `/shifts/{id}/voice` | `audio` (file), `language` or `lang` (default: worker's) | `{text, english, facts, shift, transcript, audio_path}`; `502 voice_failed` if the AI gave nothing. Use `facts.end` to offer the end time. 409 once sealed |
 | POST | `/shifts/{id}/checkout` | `end` (optional), `set_by_worker` (bool) or `end_source` = `live` \| `set_by_worker`, `lat`, `lng`, `break_min` | sealed shift with `end_set_by` (+ `on_site`, `location_check`). `end` may equal `start` (the app records whole minutes), not be before it |
 | GET | `/shifts/{id}` | | shift |
 | GET | `/workers/{id}/shifts?month=YYYY-MM` | | shifts (48-hour rule applied first) |
@@ -77,9 +86,9 @@ Bodies are JSON **or** form fields; file uploads are `multipart/form-data`. Erro
 | GET | `/disputes?status=open`, `/disputes/{id}` | | dispute + `shift` + `worker` |
 | POST | `/disputes/{id}/reply` | `{"reply":"..."}` or `audio` (file) | dispute. 409 once decided |
 | POST | `/disputes/{id}/decide` | `{"decision":"worker"\|"manager","note":"..."}` | dispute; locked after this (409 on repeat) |
-| POST | `/payslips` | `worker_id` (or the sign-in token), `photo` (file), `month` (optional). No payslip: `worker_id`, `month`, `payment_method`=cash \| bank_no_payslip, `amount_paid` | `{id, month, figures, check, photo_path}` |
-| POST | `/payslips/{id}/check` | `{"figures": {"ot_hours": 76, "rest_day_pay": null}}` | worker corrected figures: stored (keys listed in `figures.edited_by_worker`), pay check re-run, payslip returned |
-| GET | `/workers/{id}/payslips`, `/payslips/{id}` | | payslips with `figures`, `check` |
+| POST | `/payslips` | `worker_id` (or the sign-in token), `photo` (file), `month` (optional). No payslip: `worker_id`, `month`, `payment_method`=cash \| bank_no_payslip, `amount_paid` | `{id, payslip_id, month, figures (app list), missing, confidence, figures_raw (as ai.py read it), check, photo_path}`; `422 photo_unreadable` if nothing could be read |
+| POST | `/payslips/{id}/check` | `{"figures": [{"key": "ot_hours", "value": 76}, ...]}` (the app's list) or `{"figures": {"ot_hours": 76}}` (ai.py keys) | worker corrected figures: stored (keys listed in `figures_raw.edited_by_worker`), pay check re-run, payslip returned |
+| GET | `/workers/{id}/payslips`, `/payslips/{id}` | | payslips, same shape |
 | POST | `/cases` | `{"worker_id":1,"ngo":"TWC2"\|"MWC","months":[...] (optional),"shared":["shifts","voice_notes","payslips","pay_check"] (optional, default all)}` | case row + `case` (build() dict, with `shared`). Only what the worker ticked goes in: no `voice_notes` → notes removed; no `pay_check` → no amounts; no `shifts` → no timeline |
 | GET | `/workers/{id}/case-summary` | | totals for the worker's Share case screen: `months` ("Jul to Nov 2026"), `ot_unpaid_hours`, `ot_unpaid_amount`, `rest_days_unpaid`, `rest_days_amount`, `total_owed`, `shifts_logged`, `payslips`, `voice_notes` |
 | GET | `/cases?ngo=TWC2` | | inbox: `total_owed`, `evidence_strength`, `months`, `worker_name` |

@@ -91,7 +91,7 @@ def test_demo_path_end_to_end(client):
                     content_type="multipart/form-data")
     p = r.get_json()
     assert r.status_code == 201 and p["check"]["owed_total"] == 360.14
-    assert p["figures"]["ot_hours"] == 40
+    assert p["figures_raw"]["ot_hours"] == 40
 
     # 4. share with TWC2
     r = client.post("/api/cases", json={"worker_id": 3, "ngo": "TWC2",
@@ -249,7 +249,7 @@ def test_payslip_recheck(client):
     r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": 76, "rest_day_pay": 0}})
     q = r.get_json()
     assert r.status_code == 200 and q["check"]["owed_total"] == 76.92
-    assert q["figures"]["edited_by_worker"] == ["ot_hours"] and q["figures"]["ot_hours"] == 76
+    assert q["figures_raw"]["edited_by_worker"] == ["ot_hours"] and q["figures_raw"]["ot_hours"] == 76
     assert client.get(f"/api/payslips/{p['id']}").get_json()["check"]["owed_total"] == 76.92
     assert client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": "lots"}}).status_code == 400
     assert client.post(f"/api/payslips/{p['id']}/check", json={}).status_code == 400
@@ -360,9 +360,9 @@ def test_recheck_clears_missing(client, monkeypatch):
     monkeypatch.setattr(app_module.ai, "extract_payslip", lambda path: dict(fig))
     p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
-    assert p["figures"]["missing"] == ["ot_hours"]
+    assert p["figures_raw"]["missing"] == ["ot_hours"] and p["missing"] == ["ot_hours"]
     q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": 40}}).get_json()
-    assert q["figures"]["missing"] == [] and q["check"]["owed_total"] == 360.14
+    assert q["figures_raw"]["missing"] == [] and q["missing"] == [] and q["check"]["owed_total"] == 360.14
 
 
 def test_case_statement_from_saksi_reader(client, monkeypatch):
@@ -515,3 +515,99 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(workers)")}
     assert set(db.WORKER_COLUMNS) <= cols
     assert conn.execute("SELECT name FROM workers").fetchone()[0] == "Old"
+
+
+# --- Haaris's notes (8 Dec): payslip figures list, fallbacks, settings ------------
+
+def test_payslip_figures_list_for_app(client):
+    p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
+                    content_type="multipart/form-data").get_json()
+    assert p["payslip_id"] == p["id"] and p["missing"] == [] and p["confidence"] == 0.9
+    assert p["figures"] == [
+        {"key": "basic_pay", "label": "Basic pay", "value": 1000, "unit": "$", "confidence": 0.9},
+        {"key": "ot_hours", "label": "Overtime hours", "value": 40, "unit": "h", "confidence": 0.9},
+        {"key": "ot_pay", "label": "Overtime pay", "value": 314.68, "unit": "$", "confidence": 0.9},
+        {"key": "rest_days_worked", "label": "Rest days worked", "value": 0, "unit": "days", "confidence": 0.9},
+        {"key": "rest_day_pay", "label": "Rest day pay", "value": 0, "unit": "$", "confidence": 0.9},
+        {"key": "deductions", "label": "Deductions", "value": 0, "unit": "$", "confidence": 0.9},
+        {"key": "net_pay", "label": "Net pay", "value": 1314.68, "unit": "$", "confidence": 0.9},
+    ]
+    # stored exactly as ai.extract_payslip() returned it
+    assert p["figures_raw"]["basic"] == 1000 and p["figures_raw"]["net"] == 1314.68 and "basic_pay" not in p["figures_raw"]
+    assert client.get(f"/api/payslips/{p['id']}").get_json()["figures"] == p["figures"]
+    assert client.get("/api/workers/3/payslips").get_json()[-1]["figures"] == p["figures"]
+
+
+def test_unread_figures_in_list(client, monkeypatch):
+    import app as app_module
+    monkeypatch.setattr(app_module.ai, "extract_payslip", lambda path: {
+        "month": "2026-11", "basic": 1000, "ot_hours": None, "ot_pay": 314.68, "rest_days_worked": None,
+        "rest_day_pay": 0, "deductions": 0, "net": None, "confidence": 0.71, "missing": ["net", "ot_hours", "rest_days_worked"]})
+    p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
+                    content_type="multipart/form-data").get_json()
+    assert p["missing"] == ["ot_hours", "rest_days_worked", "net_pay"]
+    by_key = {f["key"]: f for f in p["figures"]}
+    assert by_key["net_pay"]["value"] is None and by_key["net_pay"]["confidence"] == 0.0
+    assert by_key["basic_pay"]["confidence"] == 0.71
+
+
+def test_recheck_with_app_list(client):
+    p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
+                    content_type="multipart/form-data").get_json()
+    edited = [dict(f, value=76) if f["key"] == "ot_hours" else f for f in p["figures"]]
+    q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": edited}).get_json()
+    assert q["check"]["owed_total"] == 76.92 and q["figures_raw"]["edited_by_worker"] == ["ot_hours"]
+    assert {f["key"]: f["value"] for f in q["figures"]}["ot_hours"] == 76
+    for bad in ([{"key": "salary", "value": 1}], [{"value": 1}], ["x"], {"confidence": 1}):
+        r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": bad})
+        assert r.status_code == 400, bad
+
+
+def test_no_payslip_has_empty_figures(client):
+    p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "payment_method": "cash"}).get_json()
+    assert p["figures"] == [] and p["missing"] == []
+
+
+def test_ai_exceptions_do_not_crash_routes(client, monkeypatch):
+    import app as app_module
+    def boom(*a):
+        raise RuntimeError("model crashed")
+    monkeypatch.setattr(app_module.ai, "extract_payslip", boom)
+    monkeypatch.setattr(app_module.ai, "transcribe", boom)
+    monkeypatch.setattr(app_module.ai, "summarise_case", boom)
+    r = client.post("/api/payslips", data={"worker_id": "3", "photo": (io.BytesIO(PNG), "p.png")},
+                    content_type="multipart/form-data")
+    assert r.status_code == 422 and r.get_json()["error"] == "photo_unreadable"
+    sid = client.post("/api/shifts/checkin", json={"worker_id": 2}).get_json()["id"]
+    r = client.post(f"/api/shifts/{sid}/voice", data={"audio": (io.BytesIO(b"x"), "v.webm")}, content_type="multipart/form-data")
+    assert r.status_code == 502 and r.get_json()["error"] == "voice_failed"
+    assert client.get(f"/api/shifts/{sid}").get_json()["note_text"] is None
+    c = client.post("/api/cases", json={"worker_id": 3, "ngo": "TWC2"})
+    assert c.status_code == 201 and c.get_json()["case"]["statement"]   # case builder's statement kept
+
+
+def test_summary_none_keeps_builder_statement(client, monkeypatch):
+    import app as app_module
+    monkeypatch.setattr(app_module.ai, "summarise_case", lambda case: None)
+    c = client.post("/api/cases", json={"worker_id": 3, "ngo": "TWC2"}).get_json()["case"]
+    assert c["statement"].startswith("Rahim Uddin worked as a rebar worker")
+
+
+def test_settings_passed_to_ai(monkeypatch):
+    import importlib
+    for k in ("GEMINI_MODEL", "DEMO_FALLBACK", "DEMO_MODE", "AI_BACKEND"):
+        monkeypatch.delenv(k, raising=False)
+    try:
+        monkeypatch.setenv("DEMO_FALLBACK", "False")
+        monkeypatch.setenv("AI_BACKEND", "Gemini")
+        importlib.reload(config)
+        assert os.environ["GEMINI_MODEL"] == "gemini-3.5-flash-lite"   # ai.py's own default is the retired model
+        assert os.environ["DEMO_FALLBACK"] == "false" and os.environ["AI_BACKEND"] == "gemini"
+        monkeypatch.delenv("DEMO_FALLBACK")
+        importlib.reload(config)
+        assert os.environ["DEMO_FALLBACK"] == "true"
+    finally:
+        monkeypatch.setenv("DEMO_MODE", "true")
+        for k in ("GEMINI_MODEL", "DEMO_FALLBACK", "AI_BACKEND"):
+            monkeypatch.delenv(k, raising=False)
+        importlib.reload(config)

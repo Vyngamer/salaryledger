@@ -41,7 +41,7 @@ def _path(key, default):
 
 # AI: Gemini (eyes and ears) -------------------------------------------------
 GEMINI_API_KEY = _get("GEMINI_API_KEY")
-GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = _get("GEMINI_MODEL", "gemini-3.5-flash-lite")  # new keys can no longer use gemini-2.5-flash
 
 # AI: Saksi Reader (trained on Adaption, served by Ollama) -- new in v2 -----
 AI_BACKEND = _get("AI_BACKEND", "saksi").strip().lower()  # saksi | gemini
@@ -68,11 +68,15 @@ if SMS_DEMO_CODE and not (len(SMS_DEMO_CODE) == 6 and SMS_DEMO_CODE.isdigit()):
 
 # Demo / server ---------------------------------------------------------------
 DEMO_MODE = _bool("DEMO_MODE")
+# When an AI call fails: true = use the saved demo answer (stage), false = show the failure (testing).
+DEMO_FALLBACK = _bool("DEMO_FALLBACK", "true")
 
-# ai/ai.py reads the environment itself and only accepts exactly "true" and "saksi"/"gemini":
-# pass it the values as read here, so DEMO_MODE=1 or AI_BACKEND=Gemini mean the same to both.
+# ai/ai.py reads the environment itself, only accepts exactly "true" and "saksi"/"gemini", and has
+# its own older default model: pass it the values as read here, so both always agree.
 os.environ["DEMO_MODE"] = "true" if DEMO_MODE else "false"
+os.environ["DEMO_FALLBACK"] = "true" if DEMO_FALLBACK else "false"
 os.environ["AI_BACKEND"] = AI_BACKEND
+os.environ["GEMINI_MODEL"] = GEMINI_MODEL
 HOST = _get("HOST", "0.0.0.0")
 PORT = int(_get("PORT", "5000"))
 CORS_ORIGINS = _get("CORS_ORIGINS", "*")

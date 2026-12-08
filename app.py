@@ -136,6 +136,18 @@ def distance_m(lat1, lng1, lat2, lng2):
     return 2 * r * math.asin(math.sqrt(a))
 
 
+def transcribe(path, lang):
+    """ai.transcribe() ({"text", "english", "facts"}); a voice note the AI could not handle at all is an error."""
+    try:
+        result = ai.transcribe(path, lang)
+    except Exception:  # noqa: BLE001  an AI failure must not crash the route
+        app.logger.exception("ai.transcribe failed")
+        result = None
+    if not isinstance(result, dict) or not (result.get("english") or "").strip():
+        fail(502, "The voice note could not be understood. Please try again.", "voice_failed")
+    return result
+
+
 def with_location(shift, check):
     """Adds the location check, also as top-level on_site (true/false/null) and distance_m."""
     shift["location_check"] = check
@@ -255,7 +267,7 @@ def voice(shift_id):
     worker = get_worker(conn, row["worker_id"])
     lang = request.form.get("lang") or request.form.get("language") or worker["language"]
 
-    result = ai.transcribe(upload_abspath(audio), lang) or {}
+    result = transcribe(upload_abspath(audio), lang)
     english = (result.get("english") or "").strip()
     facts = result.get("facts") or {}
 
@@ -423,7 +435,7 @@ def dispute_reply(dispute_id):
         shift = get_shift_row(conn, d["shift_id"])
         worker = get_worker(conn, shift["worker_id"])
         lang = request.form.get("lang") or request.form.get("language") or worker["language"]
-        result = ai.transcribe(upload_abspath(audio), lang) or {}
+        result = transcribe(upload_abspath(audio), lang)
         reply = "\n".join(t for t in (reply, (result.get("english") or "").strip()) if t)
     if not reply:
         fail(400, "reply text or audio is required")
@@ -455,8 +467,49 @@ def dispute_decide(dispute_id):
 
 # --- payslips -------------------------------------------------------------------
 
-# The numbers ai.extract_payslip() reads; if none of them could be read, the photo is unreadable.
-PAYSLIP_FIGURES = ("basic", "ot_hours", "ot_pay", "rest_days_worked", "rest_day_pay", "deductions", "net")
+# The numbers ai.extract_payslip() reads, in the order the app lists them:
+# (ai.py key, the worker app's key, label, unit). Only basic and net are named differently.
+PAYSLIP_FIELDS = (
+    ("basic", "basic_pay", "Basic pay", "$"),
+    ("ot_hours", "ot_hours", "Overtime hours", "h"),
+    ("ot_pay", "ot_pay", "Overtime pay", "$"),
+    ("rest_days_worked", "rest_days_worked", "Rest days worked", "days"),
+    ("rest_day_pay", "rest_day_pay", "Rest day pay", "$"),
+    ("deductions", "deductions", "Deductions", "$"),
+    ("net", "net_pay", "Net pay", "$"),
+)
+PAYSLIP_FIGURES = tuple(f[0] for f in PAYSLIP_FIELDS)
+APP_TO_AI_KEY = {app_key: ai_key for ai_key, app_key, _, _ in PAYSLIP_FIELDS}
+
+
+def payslip_json(row):
+    """A payslip as the worker app reads it: `figures` is the labelled list
+    [{key, label, value, confidence, unit}], `missing` lists the app keys that could not be read.
+    What ai.extract_payslip() returned is stored unchanged and returned as `figures_raw`."""
+    p = db.payslip_out(row)
+    raw = p["figures"] if isinstance(p["figures"], dict) else {}
+    conf = raw.get("confidence")
+    conf = conf if isinstance(conf, (int, float)) and not isinstance(conf, bool) else None
+    unread = set(raw.get("missing") or [])
+    figures = []
+    for ai_key, key, label, unit in PAYSLIP_FIELDS:
+        if ai_key not in raw and ai_key not in unread:
+            continue  # not on this payslip at all (e.g. paid in cash, no payslip)
+        value = raw.get(ai_key)
+        figures.append({"key": key, "label": label, "value": value, "unit": unit,
+                        "confidence": 0.0 if value is None else conf})
+    p.update(payslip_id=p["id"], figures=figures, figures_raw=raw, confidence=conf,
+             missing=[f["key"] for f in figures if f["value"] is None])
+    return p
+
+
+def read_payslip(path):
+    """ai.extract_payslip(), or None if it fails in a way ai.py does not catch."""
+    try:
+        return ai.extract_payslip(path)
+    except Exception:  # noqa: BLE001  an AI failure must not crash the route
+        app.logger.exception("ai.extract_payslip failed")
+        return None
 
 
 @app.post("/api/payslips")
@@ -476,8 +529,8 @@ def payslip_check():
     photo = save_upload("photo", "payslips")
 
     if photo:
-        figures = ai.extract_payslip(upload_abspath(photo))
-        if not figures or all(figures.get(k) is None for k in PAYSLIP_FIGURES):
+        figures = read_payslip(upload_abspath(photo))
+        if not isinstance(figures, dict) or all(figures.get(k) is None for k in PAYSLIP_FIGURES):
             fail(422, "The payslip could not be read. Take the photo again in good light.", "photo_unreadable")
     else:
         if not b.get("month"):
@@ -494,12 +547,13 @@ def payslip_check():
         "VALUES (?, ?, ?, ?, ?, ?)",
         (worker["id"], month, photo, json.dumps(figures, ensure_ascii=False),
          json.dumps(check, ensure_ascii=False), db.iso(db.now())))
-    return jsonify(db.payslip_out(conn.execute("SELECT * FROM payslips WHERE id=?", (cur.lastrowid,)).fetchone())), 201
+    return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (cur.lastrowid,)).fetchone())), 201
 
 
 @app.post("/api/payslips/<int:payslip_id>/check")
 def payslip_recheck(payslip_id):
-    """The worker corrected or filled in figures: {"figures": {"ot_hours": 40, "rest_day_pay": null, ...}}.
+    """The worker corrected or filled in figures. Either the app's list
+    {"figures": [{"key": "basic_pay", "value": 1000}, ...]} or ai.py's keys {"figures": {"basic": 1000, ...}}.
 
     Updates the stored figures (keys listed in edited_by_worker) and re-runs the pay check.
     """
@@ -508,9 +562,16 @@ def payslip_recheck(payslip_id):
     if row is None:
         fail(404, "payslip not found")
     edits = body().get("figures")
+    if isinstance(edits, list):
+        try:
+            edits = {APP_TO_AI_KEY.get(f["key"], f["key"]): f.get("value") for f in edits}
+        except (TypeError, KeyError, AttributeError):
+            fail(400, "figures must be a list of {key, value}")
     if not isinstance(edits, dict) or not edits:
-        fail(400, "figures must be an object of field: number")
+        fail(400, "figures must be a list of {key, value} or an object of field: number")
     for k, v in edits.items():
+        if k not in PAYSLIP_FIGURES:
+            fail(400, f"figures.{k} is not a payslip figure")
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
             fail(400, f"figures.{k} must be a number or null")
     figures = json.loads(row["figures_json"]) if row["figures_json"] else {}
@@ -525,7 +586,7 @@ def payslip_recheck(payslip_id):
     check = rules.check_pay(shifts, figures, worker["basic_salary"])
     conn.execute("UPDATE payslips SET figures_json=?, check_json=? WHERE id=?",
                  (json.dumps(figures, ensure_ascii=False), json.dumps(check, ensure_ascii=False), payslip_id))
-    return jsonify(db.payslip_out(conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()))
+    return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()))
 
 
 @app.get("/api/workers/<int:worker_id>/payslips")
@@ -533,7 +594,7 @@ def worker_payslips(worker_id):
     conn = get_db()
     get_worker(conn, worker_id)
     rows = conn.execute("SELECT * FROM payslips WHERE worker_id=? ORDER BY month, id", (worker_id,))
-    return jsonify([db.payslip_out(r) for r in rows])
+    return jsonify([payslip_json(r) for r in rows])
 
 
 @app.get("/api/payslips/<int:payslip_id>")
@@ -541,7 +602,7 @@ def payslip_detail(payslip_id):
     row = get_db().execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
     if row is None:
         fail(404, "payslip not found")
-    return jsonify(db.payslip_out(row))
+    return jsonify(payslip_json(row))
 
 
 # --- cases (caseworker) --------------------------------------------------------
@@ -671,7 +732,13 @@ def create_case():
     case = case_builder.build(worker, shifts, checks)
     case["shared"] = [x for x in SHAREABLE if x in shared]
     # Saksi Reader drafts the caseworker statement; it may only repeat amounts that are in the case.
-    case["statement"] = ai.summarise_case(summary_input(worker, case)) or case.get("statement")
+    try:
+        statement = ai.summarise_case(summary_input(worker, case))
+    except Exception:  # noqa: BLE001  not yet hardened in ai.py; keep the case builder's statement
+        app.logger.exception("ai.summarise_case failed")
+        statement = None
+    if isinstance(statement, str) and statement.strip():
+        case["statement"] = statement.strip()
     cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, 'shared', ?, ?)",
                        (worker["id"], ngo, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
     return jsonify(db.case_out(conn.execute("SELECT * FROM cases WHERE id=?", (cur.lastrowid,)).fetchone())), 201

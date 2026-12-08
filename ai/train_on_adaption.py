@@ -12,6 +12,7 @@ Training cost is not shown by the API before launch (the docs say training is bi
 the checkpoint can be served). If you want to see the price first, launch from the app instead:
 it shows an order summary with the cost before you confirm.
 """
+import csv
 import json
 import os
 import sys
@@ -28,12 +29,30 @@ def models():
     print(client.autoscientist.list_models())
 
 
+def to_jsonl():
+    """train.csv -> train.jsonl, one {"prompt", "completion"} object per line.
+
+    The CSV's prompts and completions contain line breaks, which Adaption's CSV reader
+    rejects; JSON Lines has no such ambiguity.
+    """
+    src = os.path.join(HERE, "data", "train.csv")
+    dst = os.path.join(HERE, "data", "train.jsonl")
+    n = 0
+    with open(src, newline="", encoding="utf-8") as f, open(dst, "w", encoding="utf-8", newline="\n") as out:
+        for row in csv.DictReader(f):
+            out.write(json.dumps({"prompt": row["prompt"], "completion": row["completion"]}, ensure_ascii=False) + "\n")
+            n += 1
+    print(f"wrote {n} rows to data/train.jsonl")
+    return dst
+
+
 def upload():
     # Raw mode = train on our rows exactly as written (no rewriting of our exact JSON labels).
     # If your SDK version rejects these keyword names, upload train.csv in the app instead
     # (Datasets > New dataset) and pick the ORIGINAL prompt and completion columns.
     ds = client.datasets.upload_file(
-        os.path.join(HERE, "data", "train.csv"),
+        to_jsonl(),
+        name="saksi-reader-train",
         processing_mode="raw",
         column_mapping={"prompt": "prompt", "completion": "completion"},
     )

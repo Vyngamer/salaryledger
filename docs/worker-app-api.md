@@ -31,6 +31,23 @@ Target: app switches to the real API by **Tue 8 Dec midday SGT**.
 | **`GET /api/workers/{id}/case-summary`** | | totals for the Share screen (`months`, `total_owed`, OT and rest-day amounts, counts) | summary.json |
 | `POST /api/shifts/{id}/coworker`, `POST /api/disputes/{id}/reply` | (Day 3 screens) | `{ok: true}` | |
 
+### Sign-up and PIN (new, all guesses)
+
+The app signs a worker up with an SMS code, then a 4-digit PIN. The PIN opens the app on the phone
+(checked on the phone against a hash, so it works offline); the server should store its own hash.
+
+| Route | App sends | App expects back | Errors the app handles |
+|---|---|---|---|
+| **`POST /api/auth/sms/send`** | JSON: `phone` (8 digits, no +65) | `{resend_in: 60, tries: 3}` | `offline`, anything else as a message |
+| **`POST /api/auth/sms/call`** | JSON: `phone` | `{ok: true}` (voice call reads the code) | |
+| **`POST /api/auth/sms/verify`** | JSON: `phone`, `code` (6 digits) | `{verify_token}` | `wrong_code` with `tries_left`; `too_many_tries`; `code_expired` |
+| **`POST /api/workers`** | JSON: `verify_token`, `name`, `phone` (`+65...`), `basic_monthly`, `hours_per_day`, `pay_day` (1–31), `days_per_week` (5, 5.5, 6), `language` (`bn`/`ta`/`my`/`zh`/`en`), `pin`, `company_code` (or null), `consent: true` | `{worker: {id, ...}, token}` | |
+| **`POST /api/auth/pin-reset`** | JSON: `verify_token`, `pin` (after "forgot PIN" SMS check) | `{ok: true}` | |
+
+After sign-up every request sends `Authorization: Bearer <token>`. Guesses at limits: 3 tries per
+code, 60 s before a new code, 5 wrong PINs on the lock screen before it asks for an SMS reset.
+Mock mode: the SMS code is always `123456`.
+
 ## 3. Values the app relies on
 
 - Shift `status`: **`pending`, `confirmed`, `no_response`, `disputed`** (and `open` while on shift).

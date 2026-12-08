@@ -1,9 +1,12 @@
 // Saksi worker app: screens, routing and local state.
 (function () {
-  const WORKER_ID = 3; // GUESS: demo worker (Rahim). Comes from sign-in later.
+  // Worker id comes from sign-up (profile). 3 = demo worker Rahim until then.
+  let WORKER_ID = (() => { try { return JSON.parse(localStorage.getItem("saksi.profile"))?.worker_id ?? 3; } catch { return 3; } })();
   const $ = (sel, el = document) => el.querySelector(sel);
   const main = $("#main");
-  let STR = {};
+  let STR = {};   // English screen text
+  let L2 = {};    // the worker's own language, shown under English where the design is bilingual
+  let LANG = "en";
   let worker = null;
 
   // ---------- text ----------
@@ -11,6 +14,20 @@
     let s = STR[key] ?? key;
     for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
     return s;
+  }
+  // Second-language line for bilingual labels ("" when the language is English or the text is missing).
+  function l2(key, vars = {}) {
+    if (LANG === "en" || !L2[key] || !showL2()) return "";
+    let s = L2[key];
+    for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+    return s;
+  }
+  // EN / বাংলা switch on Today: show the worker's language under English, or English only.
+  function showL2() { try { return JSON.parse(localStorage.getItem("saksi.showL2") ?? "true"); } catch { return true; } }
+  async function setLang(code) {
+    LANG = code; store.set("lang", code);
+    L2 = code === "en" ? {} : await fetch(`/static/i18n/${code}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    document.documentElement.lang = code;
   }
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const money = (n) => "$" + Number(n).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -132,55 +149,310 @@
   // ---------- screens ----------
   const screens = {};
 
+  // ---------- Today (dashboard, Figma "7 · Dashboard") ----------
+  // Off shift: selfie (step 1), optional voice note (step 2) and location (step 3) on one card, then
+  // "Check in at 7:58 am". On shift: timer, voice note and check-out.
+  let ci = { photo: null, loc: null, locState: "idle", locErr: null, voice: { state: "idle" } };
+  let recorder = null;
+  const resetCi = () => { ci = { photo: null, loc: null, locState: "idle", locErr: null, voice: { state: "idle" } }; };
+  const biLine = (key, vars) => { const b = l2(key, vars); return b ? `<div class="bi">${b}</div>` : ""; };
+  const withL2 = (text, key) => { const b = l2(key); return b ? `${text} · ${b}` : text; };
+  const LANG_NATIVE = { bn: "বাংলা", ta: "தமிழ்", my: "မြန်မာ", zh: "中文" };
+  const greetKey = () => { const h = new Date().getHours(); return h < 12 ? "good_morning" : h < 18 ? "good_afternoon" : "good_evening"; };
+  const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  const ICON = {
+    mic: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`,
+    stop: `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
+    pin: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>`,
+    cam: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+  };
+
   screens.home = async () => {
-    setTop(); setTab("home");
+    $("#topbar").hidden = true; setTab("home");
     const open = state.openShift;
-    const month = thisMonth();
     main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    const month = thisMonth();
     let list = [];
     try { list = await API.shifts(WORKER_ID, month); } catch { /* offline: show local only */ }
     const all = mergeLocal(list, month);
-    const total = all.reduce((a, s) => a + hours(s), 0);
-    const attention = all.filter((s) => s.status === "no_response" || s.status === "disputed").length;
-    const today = API.nowLocal().slice(0, 10);
-    const todays = all.filter((s) => s.start.slice(0, 10) === today && s.end);
     const q = state.queue.length;
+    const showToggle = LANG !== "en" && LANG_NATIVE[LANG];
 
     main.innerHTML = `
+      <div class="dash-top">
+        <button class="icon-btn" id="menu" aria-label="${t("menu")}">☰</button>
+        <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>
+        <span class="spacer"></span>
+        ${showToggle ? `<button class="lang-toggle" id="langT" aria-label="${t("lang_toggle")}"><span class="${showL2() ? "" : "on"}">EN</span> / <span class="${showL2() ? "on" : ""}">${LANG_NATIVE[LANG]}</span></button>` : ""}
+      </div>
       <div>
-        <p class="muted">${esc(dayLabel(API.nowLocal()))}</p>
-        <h1>${t("hello", { name: esc(worker.name.split(" ")[0]) })}</h1>
+        <p class="muted small">${esc(d(API.nowLocal()).toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }))} · ${t(greetKey(), { name: esc(worker.name.split(" ")[0]) })}</p>
+        <h1>${t(open ? "on_shift_title" : "start_shift")}</h1>
+        ${biLine(open ? "on_shift_title" : "start_shift")}
       </div>
       ${q ? `<div class="status-banner warn"><div class="icon">⏳</div><div><h3>${t("queue_title", { n: q })}</h3><p class="small">${t("queue_body")}</p></div></div>` : ""}
-      ${open ? `
-        <div class="card stack">
-          <div class="row between"><span class="badge ok">${t("on_shift")}</span><span class="tiny">${esc(open.site)}</span></div>
-          <div class="row between">
-            <div><div class="tiny">${t("since")}</div><div class="big-num">${time(open.start)}</div></div>
-            <div style="text-align:right"><div class="tiny">${t("so_far")}</div><div class="big-num" id="elapsed">${elapsed(open.start)}</div></div>
-          </div>
-          ${open.on_site === false ? `<p class="small" style="color:var(--amber)">⚠ ${t("away_marked")}</p>` : ""}
-        </div>
-        <button class="btn huge" id="checkoutBtn">${t("check_out")}<small>${t("check_out_sub")}</small></button>`
-      : `
-        <button class="btn primary huge" data-go="#checkin">${t("check_in")}<small>${t("check_in_sub")}</small></button>`}
-      <div class="card stack">
-        <h3>${t("today")}</h3>
-        ${todays.length ? todays.map((s) => `<div class="row between"><span>${time(s.start)} – ${time(s.end)}</span><span class="badge ${s.status}">${t("st_" + s.status)}</span></div>`).join("")
-          : `<p class="muted small">${open ? t("today_open") : t("today_none")}</p>`}
-      </div>
-      <div class="card">
-        <div class="row between">
-          <div><div class="tiny">${t("hours_month", { month: esc(monthLabel(month)) })}</div><div class="big-num">${fmtH(total)}</div></div>
-          <div style="text-align:right"><div class="tiny">${t("shifts")}</div><div class="big-num">${all.length}</div></div>
-        </div>
-        ${attention ? `<button class="btn link" data-go="#record" style="justify-content:flex-start;padding-left:0;color:var(--amber)">⚠ ${t("need_attention", { n: attention })} →</button>` : ""}
-      </div>`;
-    $("#checkoutBtn")?.addEventListener("click", checkoutSheet);
-    if (open) {
-      const tick = setInterval(() => { const el = $("#elapsed"); if (!el) return clearInterval(tick); el.textContent = elapsed(open.start); }, 30000);
-    }
+      ${open ? onShiftCard(open) : `<div class="card ci-card" id="ciCard"></div>`}
+      ${statsRow(all)}`;
+
+    $("#menu").onclick = menuSheet;
+    $("#demoBtn").onclick = demoPanel;
+    $("#langT")?.addEventListener("click", () => { store.set("showL2", !showL2()); screens.home(); });
+    if (open) bindOnShift(open); else renderCiCard();
   };
+
+  function statsRow(all) {
+    const p = store.get("profile", {}) || {};
+    const normal = p.hours_per_day || 8;
+    const total = all.reduce((a, s) => a + hours(s), 0);
+    // GUESS at a simple rule for the tile: hours past the normal day, and all hours on a rest day.
+    // The rules engine decides the real overtime.
+    const ot = all.reduce((a, s) => a + (s.rest_day ? hours(s) : Math.max(0, hours(s) - normal)), 0);
+    const confirmed = all.filter((s) => s.status === "confirmed").length;
+    const attention = all.filter((s) => s.status === "no_response" || s.status === "disputed").length;
+    const short = d(thisMonth() + "-01T00:00").toLocaleDateString("en-SG", { month: "short" });
+    return `
+      <div class="stats3">
+        <div class="tile"><div class="tiny">${t("hours_tile", { month: short })}</div><div class="v">${fmtH(total)}</div></div>
+        <div class="tile ${ot > 72 ? "bad" : "warn"}"><div class="tiny">${t("overtime")}</div><div class="v">${Math.round(ot)}<small> / 72h</small></div></div>
+        <div class="tile ok"><div class="tiny">${t("confirmed_tile")}</div><div class="v">${confirmed}<small> / ${all.length} ${t("days_unit")}</small></div></div>
+      </div>
+      ${attention ? `<button class="btn link" data-go="#record" style="justify-content:flex-start;padding-left:0;color:var(--amber)">⚠ ${t("need_attention", { n: attention })} →</button>` : ""}`;
+  }
+
+  function renderCiCard() {
+    const card = $("#ciCard"); if (!card) return;
+    card.innerHTML = `
+      <label class="selfie-frame ${ci.photo ? "has" : ""}">
+        <input type="file" accept="image/*" capture="user" id="selfie" hidden>
+        ${ci.photo ? `<img alt="" src="${ci.photo.dataUrl}">` : `<div class="oval"></div>`}
+        <span class="chip">${ICON.cam} ${ci.photo ? t("selfie_done") : t("selfie_step")}</span>
+        <span class="frame-hint">${ci.photo ? t("tap_retake") : t("fit_face")}</span>
+      </label>
+      <div class="voice-row" id="voice"></div>
+      <div class="loc-row" id="loc"></div>
+      <button class="btn primary" id="go" ${ci.photo ? "" : "disabled"}>${withL2(t("check_in_at", { time: time(API.nowLocal()) }), "check_in")}</button>
+      <p class="tiny" style="text-align:center">${t("privacy_line")}</p>`;
+    renderVoice($("#voice"), { onReady: () => {} });
+    renderLoc();
+    $("#selfie").addEventListener("change", async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      ci.photo = await prepPhoto(f);
+      renderCiCard();
+      if (ci.locState !== "busy") fetchLoc(); // check where they are now, once, with each new selfie
+    });
+    $("#go").addEventListener("click", doCheckin);
+    const tick = setInterval(() => {
+      const b = $("#go"); if (!b || !$("#ciCard")) return clearInterval(tick);
+      if (!b.disabled && !b.querySelector(".spinner")) b.textContent = withL2(t("check_in_at", { time: time(API.nowLocal()) }), "check_in");
+    }, 30000);
+  }
+
+  function renderLoc() {
+    const el = $("#loc"); if (!el) return;
+    const site = worker.site;
+    const km = ci.loc ? (API.distanceM(site, ci.loc) / 1000).toFixed(1) : "?";
+    const v = {
+      idle: ["", t("loc_title"), t("loc_once"), `<span class="badge pending">${t("loc_wait")}</span>`],
+      busy: ["", t("loc_title"), t("loc_finding"), `<div class="spinner dark" style="width:18px;height:18px"></div>`],
+      onsite: ["ok", t("loc_onsite", { site: esc(site.name) }), t("loc_once"), `<span class="badge ok">${t("loc_verified")}</span>`],
+      away: ["warn", t("loc_away", { km }), t("loc_once"), `<span class="badge no_response">${t("loc_away_badge")}</span>`],
+      err: ["bad", t("loc_fail_title"), t("loc_err_" + (ci.locErr || "unavailable")), `<button class="link-btn" id="locRetry">${t("try_again")}</button>`],
+    }[ci.locState];
+    el.className = "loc-row " + v[0];
+    el.innerHTML = `<span class="loc-ic">${ICON.pin}</span><div style="flex:1"><b>${v[1]}</b><div class="tiny">${v[2]}</div></div>${v[3]}`;
+    $("#locRetry")?.addEventListener("click", fetchLoc);
+  }
+
+  async function fetchLoc() {
+    ci.locState = "busy"; renderLoc();
+    try {
+      ci.loc = await getLocation();
+      const dm = API.MOCK ? API.demo().checkin : "";
+      const near = API.distanceM(worker.site, ci.loc) <= worker.site.radius_m;
+      ci.locState = dm === "away" ? "away" : dm === "onsite" ? "onsite" : near ? "onsite" : "away";
+    } catch (err) { ci.locState = "err"; ci.locErr = err.code; ci.loc = null; }
+    renderLoc();
+  }
+
+  // Voice note recorder. el = the row to draw in; shift = upload straight away (on shift), or null to
+  // keep the recording until check-in.
+  function renderVoice(el, { shift = null } = {}) {
+    if (!el) return;
+    const v = ci.voice;
+    const row = (btnCls, icon, title, sub, extra = "") =>
+      `<button class="mic ${btnCls}" id="mic" aria-label="${t("voice_title")}">${icon}</button><div style="flex:1"><b>${title}</b><div class="tiny">${sub}</div></div>${extra}`;
+    if (v.state === "idle") el.innerHTML = row("", ICON.mic, `${t("voice_title")} <span class="tiny">· ${t("voice_optional")}</span>`, t("voice_hint"));
+    if (v.state === "recording") el.innerHTML = row("rec", ICON.stop, t("voice_rec", { time: mmss(v.secs || 0) }), t("voice_stop"));
+    if (v.state === "ready") el.innerHTML = row("", ICON.mic, t("voice_ready", { time: mmss(v.secs) }), t("voice_ready_sub"), `<button class="link-btn" id="vAgain">${t("voice_again")}</button>`);
+    if (v.state === "processing") el.innerHTML = `<div class="spinner dark"></div><div style="flex:1"><b>${t("voice_processing")}</b><div class="tiny">${t("voice_processing_sub")} · <span id="vSec">0</span> s</div></div>`;
+    if (v.state === "done") el.innerHTML = `<span class="mic done">${ICON.mic}</span><div style="flex:1"><b>${v.secs ? t("voice_ready", { time: mmss(v.secs) }) : t("voice_title")}</b>
+      ${v.text ? `<div class="small" lang="${LANG}">“${esc(v.text)}”</div>` : ""}<div class="tiny">— “${esc(v.english)}”</div><div class="tiny">✨ ${t("read_by_ai_voice")}</div></div>`;
+    if (v.state === "error") el.innerHTML = row("", ICON.mic, t("voice_title"), esc(v.msg), `<button class="link-btn" id="vAgain">${t("try_again")}</button>`);
+    el.className = "voice-row " + v.state;
+
+    $("#mic", el)?.addEventListener("click", async () => {
+      if (v.state === "recording") return stopRec(el, shift);
+      if (v.state !== "idle") return;
+      try {
+        if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Object.assign(new Error(), { name: "NotSupportedError" });
+        recorder = await startRecording((secs) => {
+          ci.voice.secs = secs;
+          const b = el.querySelector("b"); if (b && ci.voice.state === "recording") b.textContent = t("voice_rec", { time: mmss(secs) });
+          if (secs >= 90) stopRec(el, shift); // keep notes short
+        });
+        ci.voice = { state: "recording", secs: 0 }; renderVoice(el, { shift });
+      } catch (e) {
+        ci.voice = { state: "error", msg: t(e.name === "NotAllowedError" ? "voice_blocked" : "voice_unsupported") }; renderVoice(el, { shift });
+      }
+    });
+    $("#vAgain", el)?.addEventListener("click", () => { ci.voice = { state: "idle" }; renderVoice(el, { shift }); });
+  }
+
+  async function stopRec(el, shift) {
+    if (!recorder) return;
+    const r = await recorder.stop(); recorder = null;
+    ci.voice = { state: "ready", secs: r.secs, blob: r.blob };
+    if (shift) return uploadVoice(el, shift);
+    renderVoice(el);
+  }
+
+  async function startRecording(onTick) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find((m) => MediaRecorder.isTypeSupported?.(m)) || "";
+    const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const t0 = Date.now();
+    const iv = setInterval(() => onTick(Math.round((Date.now() - t0) / 1000)), 500);
+    rec.start(250);
+    return {
+      stop: () => new Promise((res) => {
+        rec.onstop = () => {
+          clearInterval(iv); stream.getTracks().forEach((tr) => tr.stop());
+          res({ blob: new Blob(chunks, { type: rec.mimeType || type || "audio/webm" }), secs: Math.max(1, Math.round((Date.now() - t0) / 1000)) });
+        };
+        rec.stop();
+      }),
+    };
+  }
+
+  // Send the voice note for a shift: shows "processing" (can take ~30 s), then the text and English.
+  async function uploadVoice(el, shift) {
+    const secs = ci.voice.secs, blob = ci.voice.blob;
+    ci.voice = { state: "processing", secs }; renderVoice(el, { shift });
+    const t0 = Date.now();
+    const iv = setInterval(() => { const s = el.querySelector("#vSec"); if (!s) return clearInterval(iv); s.textContent = Math.round((Date.now() - t0) / 1000); }, 1000);
+    try {
+      const r = await API.voice(shift.id, blob, LANG);
+      ci.voice = { state: "done", secs, text: r.text, english: r.english, facts: r.facts };
+      const open = state.openShift;
+      if (open && open.id === shift.id) state.openShift = { ...open, note_text: r.english, note_native: r.text, voice_secs: secs, voice_facts: r.facts };
+    } catch (e) {
+      ci.voice = { state: "error", msg: e.code === "timeout" ? t("slow_body") : errText(e), blob, secs };
+    }
+    clearInterval(iv);
+    renderVoice(el, { shift });
+    if (ci.voice.state === "error") { // retry sends the same recording again
+      $("#vAgain", el)?.replaceWith(Object.assign(document.createElement("button"), { className: "link-btn", textContent: t("try_again"), onclick: () => { ci.voice = { state: "ready", secs, blob }; uploadVoice(el, shift); } }));
+    }
+  }
+
+  async function doCheckin() {
+    const btn = $("#go"); btn.disabled = true; btn.innerHTML = `<div class="spinner"></div>`;
+    const photo = ci.photo;
+    if (photo.unclear) return checkinResult("unclear", null, photo);
+    if (ci.locState === "busy") await new Promise((r) => { const iv = setInterval(() => { if (ci.locState !== "busy") { clearInterval(iv); r(); } }, 200); });
+    if (ci.locState === "err" || ci.locState === "idle") {
+      const choice = await new Promise((res) => sheet(`
+        <h2>${t("loc_fail_title")}</h2><p class="muted">${t("loc_err_" + (ci.locErr || "unavailable"))}</p>
+        <button class="btn primary" id="retry">${t("try_again")}</button>
+        <button class="btn ghost" id="skip">${t("checkin_without_loc")}</button>`, (el, close) => {
+        $("#retry", el).onclick = () => { close(); res("retry"); };
+        $("#skip", el).onclick = () => { close(); res("skip"); };
+      }));
+      if (choice === "retry") { renderCiCard(); return fetchLoc(); }
+    }
+    const takenAt = API.nowLocal();
+    const loc = ci.loc;
+    const payload = { workerId: WORKER_ID, selfie: photo.blob, lat: loc?.lat ?? null, lng: loc?.lng ?? null, takenAt };
+    const voice = ci.voice.state === "ready" ? { blob: ci.voice.blob, secs: ci.voice.secs } : null;
+    try {
+      const s = await API.checkin(payload);
+      state.openShift = s;
+      checkinResult(s.on_site === false ? "away" : "done", s, photo, voice);
+    } catch (e) {
+      if (e.code === "photo_unclear") return checkinResult("unclear", null, photo);
+      if (["offline", "unreachable", "timeout"].includes(e.code)) {
+        // Save for later; the time is sealed now, not when it sends.
+        state.queue = [...state.queue, { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt, selfieDataUrl: photo.dataUrl }];
+        state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: worker.site.name, start: takenAt, end: null, status: "open", queued: true };
+        return checkinResult("offline", state.openShift, photo, null);
+      }
+      btn.disabled = false; btn.textContent = t("try_again"); toast(errText(e));
+    }
+  }
+
+  function checkinResult(kind, s, photo, voice) {
+    const map = {
+      done: ["ok", "✅", t("res_done_title"), t("res_done_body", { time: time(s?.start), site: esc(s?.site), m: s?.distance_m ?? "?" })],
+      away: ["warn", "📍", t("res_away_title"), t("res_away_body", { km: ((s?.distance_m ?? 0) / 1000).toFixed(1), site: esc(worker.site.name) })],
+      offline: ["warn", "📶", t("res_offline_title"), t("res_offline_body", { time: time(s?.start) })],
+      unclear: ["bad", "🙈", t("res_unclear_title"), t("res_unclear_body")],
+    };
+    const [cls, icon, title, body] = map[kind];
+    $("#topbar").hidden = true; setTab(null);
+    main.innerHTML = `
+      ${photo ? `<img src="${photo.dataUrl}" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:50%;align-self:center;border:4px solid #fff;margin-top:12px">` : ""}
+      <div class="status-banner ${cls}"><div class="icon">${icon}</div><div><h2>${title}</h2><p>${body}</p></div></div>
+      ${voice || kind === "done" || kind === "away" ? `<div class="card"><div class="voice-row" id="voice"></div></div>` : ""}
+      ${kind === "offline" && voice ? `<p class="tiny">${t("voice_offline")}</p>` : ""}
+      ${kind === "unclear" ? `<button class="btn primary" id="again">${t("retake")}</button>` : `<button class="btn primary" data-go="#home" id="doneBtn">${t("done")}</button>`}`;
+    $("#again")?.addEventListener("click", () => { ci.photo = null; screens.home(); });
+    if (kind !== "unclear") {
+      resetCi();
+      $("#doneBtn").addEventListener("click", () => screens.home());
+      if ($("#voice")) {
+        if (voice && kind !== "offline") { ci.voice = { state: "ready", ...voice }; uploadVoice($("#voice"), s); }
+        else renderVoice($("#voice"), { shift: s });
+      }
+    }
+  }
+
+  function onShiftCard(open) {
+    return `
+      <div class="card stack">
+        <div class="row between"><span class="badge ok">${t("on_shift")}</span><span class="tiny">${esc(open.site)}</span></div>
+        <div class="row between">
+          <div><div class="tiny">${t("since")}</div><div class="big-num">${time(open.start)}</div></div>
+          <div style="text-align:right"><div class="tiny">${t("so_far")}</div><div class="big-num" id="elapsed">${elapsed(open.start)}</div></div>
+        </div>
+        ${open.on_site === false ? `<p class="small" style="color:var(--amber)">⚠ ${t("away_marked")}</p>` : ""}
+        <div class="voice-row" id="voice"></div>
+      </div>
+      <button class="btn huge" id="checkoutBtn">${withL2(t("check_out"), "check_out")}<small>${t("check_out_sub")}</small></button>`;
+  }
+
+  function bindOnShift(open) {
+    $("#checkoutBtn").addEventListener("click", checkoutSheet);
+    if (open.note_text) ci.voice = { state: "done", text: open.note_native, english: open.note_text, secs: open.voice_secs };
+    else if (ci.voice.state === "done") ci.voice = { state: "idle" };
+    renderVoice($("#voice"), { shift: open.queued ? null : open });
+    const tick = setInterval(() => { const el = $("#elapsed"); if (!el) return clearInterval(tick); el.textContent = elapsed(open.start); }, 30000);
+  }
+
+  function menuSheet() {
+    const p = store.get("profile", {}) || {};
+    sheet(`
+      <h2>${esc(p.name || worker.name)}</h2>
+      <button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>
+      ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
+      <button class="btn ghost" id="mSet">⚙ ${t("menu_settings")}</button>`, (el, close) => {
+      $("#mHelp", el).addEventListener("click", close);
+      $("#mLock", el)?.addEventListener("click", () => { close(); sessionStorage.removeItem("saksi.unlocked"); route(); });
+      $("#mSet", el).onclick = () => { close(); demoPanel(); };
+    });
+  }
+
   function elapsed(start) {
     const m = Math.max(0, Math.round((Date.now() - d(start)) / 60000));
     return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}`;
@@ -205,98 +477,15 @@
         try {
           const s = await API.checkout(open, API.nowLocal(), false);
           state.addLocal({ ...s, break_min: s.break_min ?? 60 });
-          state.openShift = null;
+          state.openShift = null; resetCi();
           close(); toast(t("checked_out", { time: time(s.end) })); route();
         } catch (e) { close(); toast(errText(e)); }
       };
     });
   }
 
-  screens.checkin = async () => {
-    setTop({ title: t("check_in"), back: "#home" }); setTab(null);
-    if (state.openShift) { location.hash = "#home"; return; }
-    let photo = null;
-    main.innerHTML = `
-      <label class="selfie-drop" id="drop">
-        <input type="file" accept="image/*" capture="user" id="selfie">
-        <div class="cam">📷</div>
-        <div><b>${t("take_selfie")}</b><br><span class="small">${t("take_selfie_sub")}</span></div>
-      </label>
-      <div class="card stack">
-        <div class="step" id="st1"><div class="dot">1</div><div>${t("step_selfie")}</div></div>
-        <div class="step" id="st2"><div class="dot">2</div><div><div>${t("step_location")}</div><div class="tiny" id="locmsg">${t("step_location_sub")}</div></div></div>
-        <div class="step" id="st3"><div class="dot">3</div><div>${t("step_send")}</div></div>
-      </div>
-      <button class="btn primary" id="go" disabled>${t("check_in")}</button>
-      <p class="tiny" style="text-align:center">${t("privacy_line")}</p>`;
-    const step = (n, cls, msg) => {
-      const el = $("#st" + n); el.className = "step " + (cls || "");
-      $(".dot", el).textContent = cls === "done" ? "✓" : cls === "fail" ? "!" : n;
-      if (msg != null && n === 2) $("#locmsg").textContent = msg;
-    };
-    $("#selfie").addEventListener("change", async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      photo = await prepPhoto(f);
-      $("#drop").querySelector("img")?.remove();
-      $("#drop").insertAdjacentHTML("beforeend", `<img alt="" src="${photo.dataUrl}">`);
-      step(1, "done"); $("#go").disabled = false;
-    });
-    $("#go").addEventListener("click", async () => {
-      const btn = $("#go"); btn.disabled = true; btn.innerHTML = `<div class="spinner"></div>`;
-      if (photo.unclear) return result("unclear");
-      step(2, "busy", t("loc_finding"));
-      let loc = null;
-      try {
-        loc = await getLocation();
-        step(2, "done", t("loc_found", { m: loc.accuracy }));
-      } catch (err) {
-        step(2, "fail", t("loc_err_" + err.code));
-        const proceed = await new Promise((res) => sheet(`
-          <h2>${t("loc_fail_title")}</h2><p class="muted">${t("loc_err_" + err.code)}</p>
-          <button class="btn primary" id="retry">${t("try_again")}</button>
-          <button class="btn ghost" id="skip">${t("checkin_without_loc")}</button>`, (el, close) => {
-          $("#retry", el).onclick = () => { close(); res("retry"); };
-          $("#skip", el).onclick = () => { close(); res("skip"); };
-        }));
-        if (proceed === "retry") { btn.disabled = false; btn.textContent = t("check_in"); return step(2, "", t("step_location_sub")); }
-      }
-      step(3, "busy");
-      const takenAt = API.nowLocal();
-      const payload = { workerId: WORKER_ID, selfie: photo.blob, lat: loc?.lat ?? null, lng: loc?.lng ?? null, takenAt };
-      try {
-        const s = await API.checkin(payload);
-        step(3, "done");
-        state.openShift = s;
-        result(s.on_site === false ? "away" : "done", s);
-      } catch (e) {
-        if (e.code === "photo_unclear") return result("unclear");
-        if (["offline", "unreachable", "timeout"].includes(e.code)) {
-          // Save for later; the time is sealed now, not when it sends.
-          state.queue = [...state.queue, { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt, selfieDataUrl: photo.dataUrl }];
-          state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: worker.site.name, start: takenAt, end: null, status: "open", queued: true };
-          return result("offline", state.openShift);
-        }
-        step(3, "fail"); btn.disabled = false; btn.textContent = t("try_again"); toast(errText(e));
-      }
-    });
-
-    function result(kind, s) {
-      const map = {
-        done: ["ok", "✅", t("res_done_title"), t("res_done_body", { time: time(s?.start), site: esc(s?.site), m: s?.distance_m ?? "?" })],
-        away: ["warn", "📍", t("res_away_title"), t("res_away_body", { km: ((s?.distance_m ?? 0) / 1000).toFixed(1), site: esc(worker.site.name) })],
-        offline: ["warn", "📶", t("res_offline_title"), t("res_offline_body", { time: time(s?.start) })],
-        unclear: ["bad", "🙈", t("res_unclear_title"), t("res_unclear_body")],
-      };
-      const [cls, icon, title, body] = map[kind];
-      main.innerHTML = `
-        ${photo ? `<img src="${photo.dataUrl}" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:50%;align-self:center;border:4px solid #fff">` : ""}
-        <div class="status-banner ${cls}"><div class="icon">${icon}</div><div><h2>${title}</h2><p>${body}</p></div></div>
-        ${kind === "unclear" ? `<button class="btn primary" id="again">${t("retake")}</button>` : `<button class="btn primary" data-go="#home">${t("done")}</button>`}
-        ${kind === "done" || kind === "away" ? `<button class="btn ghost" id="voice">🎙 ${t("add_voice")}</button>` : ""}`;
-      $("#again")?.addEventListener("click", () => screens.checkin());
-      $("#voice")?.addEventListener("click", () => toast(t("voice_soon")));
-    }
-  };
+  // Check-in now happens on the Today screen (Figma dashboard); old links land there.
+  screens.checkin = () => { location.hash = "#home"; };
 
   let recordMonth = null;
   screens.record = async () => {
@@ -539,7 +728,12 @@
       <label class="small"><b>Payslip result</b>
         <select id="dPay">${opt("payslip", "", "Money owed")}${opt("payslip", "correct", "Paid correctly")}${opt("payslip", "unreadable", "Photo unreadable")}</select></label>` : ""}
       <button class="btn primary" id="dSave">Save</button>
-      <button class="btn ghost" id="dReset">Reset phone data (shifts, case, queue)</button>`, (el, close) => {
+      <button class="btn ghost" id="dReset">Reset phone data (shifts, case, queue)</button>
+      <button class="btn ghost" id="dSignup">Start sign-up again</button>`, (el, close) => {
+      $("#dSignup", el).onclick = () => {
+        ["profile", "token"].forEach((k) => localStorage.removeItem("saksi." + k));
+        sessionStorage.removeItem("saksi.unlocked"); close(); route();
+      };
       $("#dSave", el).onclick = () => {
         if ($("#dCheckin", el)) store.set("demo", { checkin: $("#dCheckin", el).value, payslip: $("#dPay", el).value });
         const newSrc = $("input[name=src]:checked", el).value, newBase = $("#dBase", el).value.trim().replace(/\/$/, "");
@@ -557,8 +751,29 @@
     });
   }
 
+  async function loadWorker() {
+    try { worker = await API.worker(WORKER_ID); }
+    catch (e) { // keep the app usable if the worker route is down
+      worker = await fetch("/static/mock/worker.json").then((r) => r.json());
+      toast(errText(e), 5000);
+    }
+    const p = store.get("profile", null);
+    if (p?.name) worker = { ...worker, name: p.name };
+  }
+
+  // Shared helpers for onboarding.js
+  window.Saksi = {
+    t, l2, esc, money, store, toast, sheet, setTab, setLang, route, main, $, errText,
+    get lang() { return LANG; },
+    async signedUp(profile) { WORKER_ID = profile.worker_id; await loadWorker(); location.hash = "#home"; route(); },
+  };
+
   // ---------- router ----------
   function route() {
+    // Sign-up first, then the PIN lock, then the screens.
+    if (!store.get("profile", null)) { Onboarding.start(); return; }
+    if (store.get("profile").pin_hash && !sessionStorage.getItem("saksi.unlocked")) { Onboarding.lock(); return; }
+    $("#topbar").hidden = false;
     const name = (location.hash || "#home").slice(1).split("?")[0];
     (screens[name] || screens.home)();
     window.scrollTo(0, 0);
@@ -566,18 +781,10 @@
   window.addEventListener("hashchange", route);
 
   async function boot() {
-    const lang = store.get("lang", "en");
-    STR = await fetch(`/static/i18n/${lang}.json`).then((r) => r.json()).catch(() => ({}));
-    if (lang !== "en") { // fall back to English for missing keys
-      const en = await fetch("/static/i18n/en.json").then((r) => r.json());
-      STR = { ...en, ...STR };
-    }
+    STR = await fetch("/static/i18n/en.json").then((r) => r.json()).catch(() => ({}));
+    await setLang(store.get("lang", "en"));
     document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t(el.dataset.t)));
-    try { worker = await API.worker(WORKER_ID); }
-    catch (e) { // keep the app usable if the worker route is down
-      worker = await fetch("/static/mock/worker.json").then((r) => r.json());
-      toast(errText(e), 5000);
-    }
+    await loadWorker();
     renderOffline();
     route();
     flushQueue();

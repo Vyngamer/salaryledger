@@ -37,6 +37,24 @@ URL shortcuts: `?source=mock|mixed|live`, and `?api=https://...` when the API is
 
 What the app needs from the back end, route by route: [docs/worker-app-api.md](docs/worker-app-api.md).
 
+## Today screen (Figma dashboard)
+
+Home is the "7 · Dashboard" design: greeting, "Start today's shift", one card with the selfie frame (step 1),
+an optional voice note (recorded with MediaRecorder, sent after check-in, then shown with its English translation)
+and the on-site row (location checked once when the selfie is taken), then "Check in at 7:58 am". Below it:
+hours this month, overtime out of 72h and confirmed days. The overtime tile is a rough guide (hours past the
+worker's normal day, plus rest days); the rules engine decides real overtime. The EN / বাংলা pill turns the second
+language on or off. The menu (☰) has Get help, Lock Saksi and Settings. On shift, the card shows the timer,
+a voice note and Check out.
+
+## Sign-up and PIN
+
+First launch runs the sign-up from the Figma: choose language → your details (with the hourly rate preview) →
+SMS code (wrong code shows red boxes and tries left; resend timer; "call me instead") → set PIN → confirm PIN
+(mismatch shows "Start over with a new PIN") → before you start (who sees what, company code) → Home.
+Labels show English with the chosen language underneath (`static/i18n/bn.json`, `ta.json`, `my.json`, `zh.json`; machine translations of the sign-up and check-in labels, each needs a native reader's check). After that the app opens on a PIN lock, with "Forgot your PIN?" going through an SMS code.
+In mock mode the SMS code is `123456`. Settings → **Start sign-up again** clears the profile.
+
 ## Screens
 
 | Screen | Route | States built |
@@ -53,7 +71,7 @@ so Bengali is a new `bn.json` file.
 
 Slow AI replies (v2 brief): voice and payslip calls wait up to 60 s. The payslip screen shows a spinner, a seconds counter and changing messages, and a "try again" screen if it times out. `API.voice()` and `static/mock/voice.json` (with `facts`) are ready for the Day 2 voice screen; `facts.end` can pre-fill the forgot-check-out time.
 
-Fonts (Inter, Space Grotesk, Noto Sans Bengali) are served from `static/fonts/`, not Google, so the app looks right on the demo laptop with Wi-Fi off. Tamil, Myanmar and Chinese fonts are not added yet.
+Fonts (Inter, Space Grotesk, Noto Sans Bengali) are served from `static/fonts/`, not Google, so the app looks right on the demo laptop with Wi-Fi off. Tamil, Myanmar and Chinese (Noto Sans SC, cut down to only the characters in zh.json) are there too. If you add Chinese text, download a new SC file from Google Fonts with text=&lt;all the Chinese characters&gt; and update fonts.css and sw.js.
 
 AI wording follows handover v2: Saksi Reader (our model) reads payslips and voice notes, and plain code works out every dollar. The app only shows "Read by Saksi AI"; it never talks to Ollama or Gemini directly.
 

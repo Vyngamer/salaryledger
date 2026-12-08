@@ -1,11 +1,11 @@
 // Saksi service worker: caches the app shell so it opens without internet.
 // API calls always go to the network; offline check-ins are queued by app.js.
-const CACHE = "saksi-v3";
+const CACHE = "saksi-v6";
 const SHELL = [
-  "/", "/static/css/app.css", "/static/js/api.js", "/static/js/app.js",
+  "/", "/static/css/app.css", "/static/js/api.js", "/static/js/app.js", "/static/js/onboarding.js", "/static/i18n/bn.json", "/static/i18n/ta.json", "/static/i18n/my.json", "/static/i18n/zh.json",
   "/static/i18n/en.json", "/static/fonts/fonts.css",
   "/static/fonts/Inter-latin-6ab57b.woff2", "/static/fonts/SpaceGrotesk-latin-4ecc7e.woff2",
-  "/static/fonts/NotoSansBengali-bengali-e68c87.woff2", "/static/fonts/NotoSansBengali-latin-9b7424.woff2", "/static/icons/icon.svg", "/manifest.webmanifest",
+  "/static/fonts/NotoSansBengali-bengali-e68c87.woff2", "/static/fonts/NotoSansBengali-latin-9b7424.woff2", "/static/fonts/NotoSansTamil-tamil-c02305.woff2", "/static/fonts/NotoSansMyanmar-myanmar-649642.woff2", "/static/fonts/NotoSansSC-subset-8d9918.woff2", "/static/icons/icon.svg", "/manifest.webmanifest",
   "/static/mock/worker.json", "/static/mock/shifts.json", "/static/mock/checkin.json",
   "/static/mock/checkout.json", "/static/mock/payslip.json", "/static/mock/case.json", "/static/mock/summary.json", "/static/mock/voice.json",
 ];

@@ -35,9 +35,11 @@
   async function http(method, path, body, timeoutMs = 20000) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const opts = { method, signal: ctrl.signal };
+    const opts = { method, signal: ctrl.signal, headers: {} };
+    const token = JSON.parse(localStorage.getItem("saksi.token") || "null");
+    if (token) opts.headers.Authorization = `Bearer ${token}`; // GUESS: token from sign-up
     if (body instanceof FormData) opts.body = body;
-    else if (body) { opts.body = JSON.stringify(body); opts.headers = { "Content-Type": "application/json" }; }
+    else if (body) { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
     let r;
     try { r = await fetch(BASE + path, opts); }
     catch (e) {
@@ -46,7 +48,7 @@
     }
     finally { clearTimeout(timer); }
     const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw apiError(data.error || `http_${r.status}`, data.message || `${method} ${path}: HTTP ${r.status}`, r.status);
+    if (!r.ok) { const e = apiError(data.error || `http_${r.status}`, data.message || `${method} ${path}: HTTP ${r.status}`, r.status); e.data = data; throw e; }
     return data;
   }
 
@@ -75,7 +77,46 @@
   }
   const nowLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
+  // Mock SMS: the code is always 123456, 3 tries per code, 60 s before a new code can be sent.
+  const MOCK_CODE = "123456";
+  let mockTries = 3;
+
   window.API = {
+    MOCK_CODE,
+
+    // ----- sign-up (all GUESSES: not in the API list yet; see docs/worker-app-api.md) -----
+    // POST /api/auth/sms/send {phone} -> {resend_in, tries}
+    smsSend: (phone) => call("POST /api/auth/sms/send",
+      () => http("POST", "/api/auth/sms/send", { phone }),
+      async () => { await sleep(700); mockTries = 3; return { resend_in: 60, tries: 3 }; }),
+
+    // POST /api/auth/sms/call {phone} -> {ok}: a voice call that reads the code out
+    smsCall: (phone) => call("POST /api/auth/sms/call",
+      () => http("POST", "/api/auth/sms/call", { phone }),
+      async () => { await sleep(500); return { ok: true }; }),
+
+    // POST /api/auth/sms/verify {phone, code} -> {verify_token}
+    //   errors: wrong_code {tries_left}, too_many_tries, code_expired
+    smsVerify: (phone, code) => call("POST /api/auth/sms/verify",
+      () => http("POST", "/api/auth/sms/verify", { phone, code }),
+      async () => {
+        await sleep(600);
+        if (mockTries <= 0) throw apiError("too_many_tries", "Too many tries", 429);
+        if (code !== MOCK_CODE) { mockTries -= 1; const e = apiError(mockTries ? "wrong_code" : "too_many_tries", "Wrong code", 400); e.data = { tries_left: mockTries }; throw e; }
+        return { verify_token: "mock-verify-token" };
+      }),
+
+    // POST /api/workers {verify_token, name, phone, basic_monthly, hours_per_day, pay_day, days_per_week,
+    //   language, pin, company_code, consent} -> {worker: {id, ...}, token}
+    register: (data) => call("POST /api/workers",
+      () => http("POST", "/api/workers", data),
+      async () => { await sleep(800); return { worker: { id: 3, name: data.name, phone: data.phone }, token: "mock-token" }; }),
+
+    // POST /api/auth/pin-reset {verify_token, pin} -> {ok}: new PIN after a "forgot PIN" SMS check
+    pinReset: (verifyToken, pin) => call("POST /api/auth/pin-reset",
+      () => http("POST", "/api/auth/pin-reset", { verify_token: verifyToken, pin }),
+      async () => { await sleep(500); return { ok: true }; }),
+
     SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, demo,
 
     // GUESS: not in the API list. Name and site come from here.
@@ -139,7 +180,8 @@
     // POST /api/shifts/{id}/voice (audio, language) -> { text, english, facts }. Screen comes on Day 2.
     voice: (shiftId, audio, language) => call("POST /api/shifts/{id}/voice", () => {
       const f = new FormData();
-      f.append("audio", audio, "voice.webm");
+      const ext = /mp4|m4a/.test(audio.type) ? "m4a" : /ogg/.test(audio.type) ? "ogg" : "webm";
+      f.append("audio", audio, `voice.${ext}`);
       f.append("language", language);
       return http("POST", `/api/shifts/${shiftId}/voice`, f, 60000);
     }, async () => { await sleep(2500); return mockFile("voice"); }),

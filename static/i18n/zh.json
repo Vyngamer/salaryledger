@@ -31,5 +31,16 @@
   "start_shift": "开始今天的工作",
   "on_shift_title": "你正在上班",
   "check_in": "上班打卡",
-  "check_out": "下班打卡"
+  "check_out": "下班打卡",
+  "ob_err_name": "请输入你的名字。",
+  "ob_err_phone": "请输入你的 8 位新加坡手机号码。",
+  "ob_err_basic": "请输入你的每月基本工资。",
+  "ob_err_company": "请输入公司代码，或选择“不是 / 不确定”。",
+  "ob_err_phone_empty": "请输入你的手机号码。",
+  "ob_err_phone_len": "手机号码必须是 8 位数字。",
+  "ob_err_phone_start": "新加坡号码以 3、6、8 或 9 开头。",
+  "ob_err_basic_neg": "工资不能是负数。请去掉负号再输入。",
+  "ob_err_basic_nan": "只能输入数字，例如 1000。",
+  "ob_err_basic_zero": "工资必须大于 $0。",
+  "ob_err_basic_high": "这个金额对一个月来说太高了，请检查一下。"
 }

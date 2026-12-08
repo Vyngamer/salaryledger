@@ -15,12 +15,14 @@ copy .env.example .env      :: then fill GEMINI_API_KEY (AI_BACKEND=gemini until
                             :: DEMO_MODE=true runs without any AI; set DEMO_FALLBACK=true only on stage
 python seed.py              :: demo data; run again before every rehearsal
 python app.py               :: http://localhost:5000
-python -m pytest -q tests   :: 34 back-end tests
+python -m pytest -q tests   :: 125 back-end tests
 ```
 
 First launch runs sign-up. To be the demo worker **Rahim Uddin**, sign up with phone **8000 0003**; the SMS
 code is **123456** (no SMS provider is connected: `SMS_DEMO_CODE` in `.env`, and every code is also printed in
-the server console). Any other number creates a new worker. Back-end details: [docs/backend.md](docs/backend.md).
+the server console). Any other number creates a new worker.
+
+Or sign in from the staff list: company code **SBPL**, then employee number **E10427** (worker Rahim), **M00012** (manager Tan) or **D00001** (boss Lim), code **123456**. Back-end details: [docs/backend.md](docs/backend.md).
 
 Open http://localhost:5000 in Chrome and turn on the phone view in DevTools (Ctrl+Shift+M).
 Camera and location work on `localhost`.

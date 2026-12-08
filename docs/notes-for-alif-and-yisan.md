@@ -11,7 +11,7 @@ Demo logins (after `python seed.py`): company **SBPL**, worker **E10427** (Rahim
 - Payslip figure `net` is now **total_paid**. `rest_days_worked` is no longer asked for (still stored if sent).
 - A worker with no site set now shows `loc_nosite` instead of a wrong "not at site" warning.
 - The welcome screen no longer calls the server before sign-up (was showing a 401 toast).
-- `smsCall` was sending `{phone: {...}}` when given the staff-list object; fixed. **Please check** the "code sent" screen: `fmtPhone` may be given an object there; show `phone_last4` instead.
+- `smsCall` was sending `{phone: {...}}` when given the staff-list object; fixed. (The "code sent" screen is fine: it only formats a phone number the worker typed.)
 - Team screens: **voice notes are never sent** to `/team/live` (`voice` is always null), because onboarding promises managers never hear them. `overview.ngo_cases` is null on purpose (team.js shows "—").
 - Raising a shortfall (`POST /payslips/{id}/raise`) to a caseworker builds a case without AI, so it returns fast. To the director it creates a `pay` alert that only the director sees.
 - Service worker cache bumped to `saksi-v19`.
@@ -30,5 +30,4 @@ Demo logins (after `python seed.py`): company **SBPL**, worker **E10427** (Rahim
 
 ## Still open
 
-- The sign-in PDF for Alif describes the old flows; it needs the staff-list sign-in.
 - `integrate/worker-app` is not yet merged into `main` or `yisan/backend`.

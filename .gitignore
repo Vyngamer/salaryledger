@@ -14,3 +14,4 @@ ai/logs/
 ai/*.tgz
 ai/*.gguf
 .DS_Store
+ai/data/train.jsonl

@@ -77,7 +77,7 @@ def site_out(conn, row, today=None):
 
 
 def worker_site(conn, worker):
-    """The worker's permanent site as a dict (id, name, lat, lng, radius_m, shape, boundary, address),
+    """The worker's permanent site as a dict (id, name, lat, lng, radius_m, shape, boundary, address, lot, area),
     or None when no location is known."""
     row = conn.execute("SELECT s.* FROM site_workers sw JOIN sites s ON s.id=sw.site_id WHERE sw.worker_id=?",
                        (worker["id"],)).fetchone()
@@ -90,7 +90,7 @@ def worker_site(conn, worker):
         return s
     if worker.get("site_lat") is None or worker.get("site_lng") is None:
         return None
-    return {"id": None, "name": worker.get("site"), "address": None, "lat": worker["site_lat"],
+    return {"id": None, "name": worker.get("site"), "address": None, "lot": None, "area": None, "lat": worker["site_lat"],
             "lng": worker["site_lng"], "shape": "circle", "radius_m": config.SITE_RADIUS_M, "boundary": None}
 
 

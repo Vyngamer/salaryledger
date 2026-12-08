@@ -354,6 +354,13 @@ b.amber { color: #B7791F; } b.red { color: var(--red); }
 main:has(.map-wrap) { padding: 0 0 calc(18px + var(--safe-b)); gap: 0; min-height: 100dvh; }
 .map-wrap { position: relative; aspect-ratio: 6 / 5; max-height: 52vh; width: 100%; overflow: hidden; }
 .map-svg { width: 100%; height: 100%; display: block; }
+/* Real map (map.js): sits under the back button and chip; the sheet below overlaps its lower 18px. */
+.map-wrap { isolation: isolate; }
+.map-live { position: absolute; inset: 0; z-index: 0; background: #E8EEEA; }
+.map-wrap .leaflet-bottom { bottom: 18px; }
+.map-back, .map-chip { z-index: 1000; }
+.leaflet-container { font: inherit; }
+.leaflet-control-attribution { font-size: 9px; line-height: 20px; }
 .map-svg .pulse { animation: mappulse 1.4s ease-out infinite; transform-origin: 168px 128px; }
 @keyframes mappulse { from { transform: scale(.6); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
 .map-back { position: absolute; left: 14px; top: 14px; width: 40px; height: 40px; border-radius: 12px; border: 0; background: #fff; color: var(--orange); font-size: 22px; box-shadow: 0 1px 3px rgba(15,26,23,.15); cursor: pointer; }
@@ -630,7 +637,12 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .tag.grey { background: #E9ECEA; color: var(--ink-2); }
 .btn.sm { min-height: 36px; padding: 6px 14px; font-size: 13px; border-radius: 10px; width: auto; }
 .tm-map { padding: 10px; }
-.tm-map svg { width: 100%; display: block; border-radius: 12px; }
+.tm-map > svg { width: 100%; display: block; border-radius: 12px; } /* the drawn map only, not the real map's own layers */
+.tm-map-live { height: 300px; border-radius: 12px; overflow: hidden; isolation: isolate; background: #E8EEEA; }
+.sk-pin { display: flex; align-items: center; justify-content: center; border-radius: 50%; background: #0B6B50; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(15,26,23,.3); color: #fff; }
+.sk-pin.away { background: #C2362B; }
+.sk-pin b { font-size: 9px; font-weight: 700; }
+.sk-pin span { position: absolute; top: 27px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 10px; font-weight: 600; color: #2D3B37; background: rgba(255,255,255,.88); padding: 0 4px; border-radius: 4px; }
 .tm-map p { margin-top: 6px; }
 .tm-x { border: 0; background: none; font-size: 24px; cursor: pointer; color: var(--ink-3); }
 .tm-who-card { display: flex; gap: 10px; align-items: center; background: var(--ground); border-radius: 12px; padding: 10px 12px; }

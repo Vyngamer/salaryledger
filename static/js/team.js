@@ -75,6 +75,7 @@ window.Team = (function () {
   let liveTimer = null;
   const stopLive = () => { clearInterval(liveTimer); liveTimer = null; };
   window.addEventListener("hashchange", stopLive);
+  window.addEventListener("hashchange", () => window.SaksiMap?.clear());
 
   // ---------- Manager · Live tracking ----------
   let liveMode = "list";
@@ -89,6 +90,7 @@ window.Team = (function () {
       <div class="tm-seg"><button data-m="list" class="${liveMode === "list" ? "on" : ""}">${t("tm_list")}</button><button data-m="map" class="${liveMode === "map" ? "on" : ""}">${t("tm_map")}</button></div>
       <div id="liveBody">${liveMode === "list" ? L.workers.map(workerCard).join("") : liveMap(L)}</div>`);
     document.querySelectorAll(".tm-seg button").forEach((b) => b.onclick = () => { liveMode = b.dataset.m; live(); });
+    if (liveMode === "map") drawLiveMap(L);
     bindWorkerCards(L);
     stopLive();
     liveTimer = setInterval(() => { if (location.hash === "#live" && !document.querySelector(".sheet-bg")) live(); else stopLive(); }, 20000);
@@ -109,8 +111,31 @@ window.Team = (function () {
     document.querySelectorAll("[data-help]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); helpCheckout(L.workers.find((w) => String(w.id) === b.dataset.help), L); });
     document.querySelectorAll(".tm-w[data-w]").forEach((c) => c.onclick = () => workerSheet(L.workers.find((w) => String(w.id) === c.dataset.w), L));
   }
-  // Drawn map: the site circle, workers inside it, and anyone away shown outside with how far.
+  // Real OneMap map when it can load (see map.js); the drawn map otherwise.
   function liveMap(L) {
+    if (!window.SaksiMap?.usable()) return drawnMap(L);
+    return `<div class="card tm-map"><div class="tm-map-live" id="liveMap" role="img" aria-label="${t("tm_map")}"></div>
+      <p class="tiny muted">${esc(L.site.name || "")}${L.site.radius_m ? ` · ${L.site.radius_m} m` : ""} · ${t("tm_map_note")}</p></div>`;
+  }
+  // The manager never gets a worker's exact position (onboarding promises: only times and selfies).
+  // Workers on site are spread inside the site circle; an away worker sits at the rough direction
+  // (8 compass points) and distance the server gives. So the map is approximate, and says so.
+  function drawLiveMap(L) {
+    if (!document.getElementById("liveMap")) return;
+    const s = L.site, R = s.radius_m || 300;
+    const at = (deg, m) => { const r = (deg * Math.PI) / 180;
+      return { lat: s.lat + (m * Math.cos(r)) / 111320, lng: s.lng + (m * Math.sin(r)) / (111320 * Math.cos((s.lat * Math.PI) / 180)) }; };
+    const inside = L.workers.filter((w) => w.state === "on_site"), away = L.workers.filter((w) => w.state === "away");
+    const people = [
+      ...inside.map((w, i) => ({ ...at((i * 137.5) % 360, R * (0.25 + 0.4 * ((i % 3) / 2))), away: false, w })),
+      ...away.filter((w) => w.direction != null && w.distance_m != null).map((w) => ({ ...at(w.direction, w.distance_m), away: true, w })),
+    ].map(({ lat, lng, away: a, w }) => ({ lat, lng, away: a, initials: esc(initials(w.name)),
+      label: esc(first(w.name)) + (a && w.distance_km != null ? ` · ${w.distance_km} km` : "") }));
+    const fallback = () => { const el = document.getElementById("liveMap")?.closest(".tm-map"); if (el) el.outerHTML = drawnMap(L); };
+    if (!SaksiMap.live("liveMap", { site: L.site, people, onFail: fallback })) fallback();
+  }
+  // Drawn map: the site circle, workers inside it, and anyone away shown outside with how far.
+  function drawnMap(L) {
     const inside = L.workers.filter((w) => w.state === "on_site"), away = L.workers.filter((w) => w.state === "away");
     const dots = inside.map((w, i) => { const a = (i * 2.4) + 0.6, r = 22 + (i % 3) * 16; return dot(w, 150 + Math.cos(a) * r, 120 + Math.sin(a) * r); }).join("")
       + away.map((w, i) => dot(w, 262 - i * 18, 46 + i * 24, true)).join("");

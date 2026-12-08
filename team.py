@@ -16,6 +16,7 @@ cases never appear here: an employer sees times, places and selfies only. Alerts
 each read from the shifts, so they are always current; dismissing one hides it for that person only.
 """
 import json
+import math
 import re
 from datetime import timedelta
 
@@ -104,12 +105,23 @@ def normal_end(worker, start):
     return db.parse_time(start) + timedelta(hours=hours, minutes=BREAK_MIN)
 
 
+def direction(site, lat, lng):
+    """Compass direction (0, 45, ... 315 degrees) from the site to an away worker, for the Live map.
+    The manager never gets a worker's exact position: the app promises workers their manager sees only
+    times and selfies, so the map places an away worker by this rough direction and the distance."""
+    if not site or lat is None or lng is None:
+        return None
+    dy = lat - site["lat"]
+    dx = (lng - site["lng"]) * math.cos(math.radians(site["lat"]))
+    return round(math.degrees(math.atan2(dx, dy)) % 360 / 45) % 8 * 45
+
+
 def live_worker(conn, worker, now):
     """One card on the Live screen."""
     today = now.date().isoformat()
     out = {"id": worker["id"], "name": worker["name"], "shift_id": None, "start": None, "end": None,
            "state": "not_in", "now": db.iso(now), "site": worker.get("site"), "selfie": False, "voice": None,
-           "normal_end": None, "worked_min": None, "end_set_by": None, "day_pass": None}
+           "normal_end": None, "worked_min": None, "end_set_by": None, "day_pass": None, "direction": None}
     s = today_shift(conn, worker["id"], today)
     if s is None:
         return out
@@ -122,9 +134,10 @@ def live_worker(conn, worker, now):
     if s["end"]:
         mins = (db.parse_time(s["end"]) - db.parse_time(s["start"])).total_seconds() / 60 - (s["break_min"] or 0)
         out.update(state="out", worked_min=max(0, round(mins)))
-    elif loc["result"] == "not_at_usual_site":
+        return out
+    if loc["result"] == "not_at_usual_site":
         out.update(state="away", distance_km=round(loc["distance_m"] / 1000, 1) if loc.get("distance_m") is not None else None,
-                   distance_m=loc.get("distance_m"))
+                   distance_m=loc.get("distance_m"), direction=direction(sites.worker_site(conn, worker), s["lat"], s["lng"]))
     else:  # on site, or no location to compare (the server still has the check-in selfie)
         out.update(state="on_site", distance_m=loc.get("distance_m"))
     return out
@@ -289,10 +302,12 @@ def live():
     workers = [live_worker(conn, w, now) for w in org_workers(conn, employer)]
     order = {"away": 0, "on_site": 1, "not_in": 2, "out": 3}
     workers.sort(key=lambda x: (order[x["state"]], x["name"]))
-    return jsonify(now=db.iso(now), site={"id": site["id"] if site else None,
-                                          "name": site["name"] if site else (workers[0]["site"] if workers else None),
-                                          "radius_m": site["radius_m"] if site else config.SITE_RADIUS_M},
-                   workers=workers)
+    out = {"id": None, "name": workers[0]["site"] if workers else None, "radius_m": config.SITE_RADIUS_M,
+           "address": None, "lot": None, "area": None, "lat": None, "lng": None, "shape": "circle", "boundary": None}
+    if site:
+        out.update({k: site[k] for k in ("id", "name", "radius_m", "address", "lot", "area", "lat", "lng", "shape")},
+                   boundary=sites._boundary(site))
+    return jsonify(now=db.iso(now), site=out, workers=workers)
 
 
 @team_bp.get("/api/team/alerts")
@@ -371,7 +386,10 @@ def site_body(conn, employer):
     if any(i not in mine for i in ids):
         fail(400, "workers must be your own workers")
     address = str(b.get("address") or "").strip() or f"{lat:.4f}, {lng:.4f}"
-    return {"name": name, "address": address[:120], "lat": lat, "lng": lng, "shape": shape, "radius_m": radius,
+    lot = str(b.get("lot") or "").strip()[:40] or None
+    area = str(b.get("area") or "").strip()[:60] or None
+    return {"name": name, "address": address[:120], "lot": lot, "area": area, "lat": lat, "lng": lng,
+            "shape": shape, "radius_m": radius,
             "boundary": json.dumps(boundary) if boundary else None}, ids
 
 
@@ -408,9 +426,10 @@ def add_site():
     data, ids = site_body(conn, employer)
     conn.execute("BEGIN IMMEDIATE")
     try:
-        cur = conn.execute("INSERT INTO sites (org, name, address, lat, lng, shape, radius_m, boundary) "
-                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (employer, data["name"], data["address"], data["lat"],
-                                                               data["lng"], data["shape"], data["radius_m"], data["boundary"]))
+        cur = conn.execute("INSERT INTO sites (org, name, address, lot, area, lat, lng, shape, radius_m, boundary) "
+                           "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                           (employer, data["name"], data["address"], data["lot"], data["area"], data["lat"],
+                            data["lng"], data["shape"], data["radius_m"], data["boundary"]))
         site = get_org_site(conn, cur.lastrowid, employer)
         assign(conn, site, ids)
         conn.execute("COMMIT")
@@ -428,8 +447,10 @@ def edit_site(site_id):
     data, ids = site_body(conn, employer)
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute("UPDATE sites SET name=?, address=?, lat=?, lng=?, shape=?, radius_m=?, boundary=? WHERE id=?",
-                     (data["name"], data["address"], data["lat"], data["lng"], data["shape"], data["radius_m"],
+        conn.execute("UPDATE sites SET name=?, address=?, lot=?, area=?, lat=?, lng=?, shape=?, radius_m=?, boundary=? "
+                     "WHERE id=?",
+                     (data["name"], data["address"], data["lot"], data["area"], data["lat"], data["lng"],
+                      data["shape"], data["radius_m"],
                       data["boundary"], site_id))
         assign(conn, get_org_site(conn, site_id, employer), ids)
         conn.execute("COMMIT")

@@ -60,11 +60,14 @@ STAFF_LIST = [("SBPL", "E10427", "worker", "Rahim Uddin", "+6580000003", "Tuas B
               ("SBPL", "M00012", "manager", "Tan Wei Ming", "+6580000012", "Tuas Block C", "manager"),
               ("SBPL", "D00001", "boss", "Lim Hui Ling", "+6580000101", "All sites", "director"),
               ("SMPL", "E20001", "worker", "Murugan Selvam", "+6580000001", "Jurong Port Road", "murugan")]
-# (org, name, address, lat, lng, radius_m, worker keys)
-SITES = [("Sample Builders Pte Ltd", "Tuas Block C", "Tuas South Ave 2", 1.3196, 103.6486, 300,
+# (org, name, address, area, lat, lng, radius_m, worker keys). Addresses are the streets at these points on
+# the OneMap base map; no land lot numbers, since we have no real ones (the app shows a lot only when set).
+SITES = [("Sample Builders Pte Ltd", "Tuas Block C", "Tuas Avenue 11", "Tuas", 1.3196, 103.6486, 300,
           ["karim", "rahim", "suresh", "hossain"]),
-         ("Sample Builders Pte Ltd", "Punggol grass cutting", "Punggol Way", 1.4103, 103.9026, 150, []),
-         ("Sample Marine Pte Ltd", "Jurong Port Road", "Jurong Port Road", 1.3080, 103.7180, 300, ["murugan"])]
+         ("Sample Builders Pte Ltd", "Punggol grass cutting", "Sentul Crescent, by Punggol Waterway", "Punggol",
+          1.4103, 103.9026, 150, []),
+         ("Sample Marine Pte Ltd", "Jurong Port Road", "Jalan Buroh, Jurong Wharf", "Jurong", 1.3080, 103.7180, 300,
+          ["murugan"])]
 # (name, role, org, sign-in username). Every demo staff password is config.STAFF_DEMO_PASSWORD.
 STAFF = [("Tan Wei Ming", "manager", "Sample Builders Pte Ltd", "manager"),
          ("Lim Hui Ling", "director", "Sample Builders Pte Ltd", "director"),
@@ -293,9 +296,9 @@ def seed_team(conn, workers, staff_ids):
         if role == "worker":
             conn.execute("UPDATE workers SET company_code=?, employee_no=?, verified=1 WHERE id=?",
                          (code, eno, workers[key]["id"]))
-    for org, name, address, lat, lng, radius, keys in SITES:
-        sid = conn.execute("INSERT INTO sites (org, name, address, lat, lng, shape, radius_m) "
-                           "VALUES (?, ?, ?, ?, ?, 'circle', ?)", (org, name, address, lat, lng, radius)).lastrowid
+    for org, name, address, area, lat, lng, radius, keys in SITES:
+        sid = conn.execute("INSERT INTO sites (org, name, address, area, lat, lng, shape, radius_m) "
+                           "VALUES (?, ?, ?, ?, ?, ?, 'circle', ?)", (org, name, address, area, lat, lng, radius)).lastrowid
         for k in keys:
             conn.execute("INSERT INTO site_workers (site_id, worker_id) VALUES (?, ?)", (sid, workers[k]["id"]))
 

@@ -181,6 +181,8 @@ CREATE TABLE IF NOT EXISTS sites (
     org       TEXT NOT NULL,          -- employer
     name      TEXT NOT NULL,
     address   TEXT,
+    lot       TEXT,                   -- land lot number, shown under the address (optional)
+    area      TEXT,                   -- planning area, e.g. Tuas, Punggol (optional)
     lat       REAL NOT NULL,
     lng       REAL NOT NULL,
     shape     TEXT NOT NULL DEFAULT 'circle' CHECK (shape IN ('circle','polygon')),
@@ -295,6 +297,10 @@ SHIFT_COLUMNS = {
 DISPUTE_COLUMNS = {
     "reported_by": "INTEGER",    # staff id of the manager who filed the report
 }
+SITE_COLUMNS = {
+    "lot": "TEXT",               # land lot number (optional)
+    "area": "TEXT",              # planning area (optional)
+}
 
 
 # Staff sign-in columns, added by migrate() so older databases get them too.
@@ -320,7 +326,7 @@ def migrate(conn: sqlite3.Connection) -> None:
         if col not in have:
             conn.execute(f"ALTER TABLE staff ADD COLUMN {col} {kind}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_staff_username ON staff(username)")
-    for table, cols in (("shifts", SHIFT_COLUMNS), ("disputes", DISPUTE_COLUMNS)):
+    for table, cols in (("shifts", SHIFT_COLUMNS), ("disputes", DISPUTE_COLUMNS), ("sites", SITE_COLUMNS)):
         have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         for col, kind in cols.items():
             if col not in have:

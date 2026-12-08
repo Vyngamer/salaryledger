@@ -496,6 +496,7 @@
   let camStream = null;
   const stopCam = () => { camStream?.getTracks().forEach((tr) => tr.stop()); camStream = null; };
   window.addEventListener("hashchange", stopCam);
+  window.addEventListener("hashchange", () => window.SaksiMap?.clear());
   const site = () => worker.site || {};
   const yest = () => { const x = d(API.today() + "T12:00"); x.setDate(x.getDate() - 1); return ymd(x); };
   const nowMin = () => d(API.now());
@@ -600,11 +601,12 @@
     else btn = st === "in" ? `<button class="btn primary" id="go">${t("check_out_now")}</button>`
       : st === "checking" ? `<button class="btn primary" disabled>${t("check_out_now")}</button>`
       : `<button class="btn primary" id="left">${t("already_left")}</button>`;
+    const real = window.SaksiMap?.usable();
     main.innerHTML = `
-      <div class="map-wrap">${mapSvg(st === "in" ? "in" : st === "out" ? "out" : "checking")}
+      <div class="map-wrap">${real ? `<div class="map-live" id="locMap"></div>` : mapSvg(st === "in" ? "in" : st === "out" ? "out" : "checking")}
         <button class="map-back" data-go="#home" aria-label="${t("back")}">‹</button>
-        <span class="map-chip">${ICON.pin} ${t("site_boundary")} · Lot ${esc(s.lot || "—")}</span>
-        <span class="map-attr">${t("map_drawn")}</span>
+        <span class="map-chip">${ICON.pin} ${t("site_boundary")}${s.lot ? ` · Lot ${esc(s.lot)}` : ""}</span>
+        ${real ? "" : `<span class="map-attr">${t("map_drawn")}</span>`}
       </div>
       <div class="loc-sheet">
         <div class="row between"><b class="loc-title">${t("location")}</b><span class="loc-state ${label[1]}">${label[0]}</span></div>
@@ -614,6 +616,13 @@
         ${btn}
         ${st === "out" || st === "err" ? `<button class="btn link" id="again">${t("check_loc_again")}</button>` : ""}
       </div>`;
+    // Real OneMap map; if it can't load (offline, blocked), put the drawn map back in its place.
+    if (real) {
+      const drawn = mapSvg(st === "in" ? "in" : st === "out" ? "out" : "checking");
+      const shown = SaksiMap.checkin("locMap", { site: s, me: f.loc, state: st === "checking" ? "checking" : st,
+        onFail: () => { const el = $("#locMap"); if (el) { el.outerHTML = drawn + `<span class="map-attr">${t("map_drawn")}</span>`; } } });
+      if (!shown) { const el = $("#locMap"); if (el) el.outerHTML = drawn + `<span class="map-attr">${t("map_drawn")}</span>`; }
+    }
     $("#again")?.addEventListener("click", () => locScreen(f.kind));
     $("#left")?.addEventListener("click", () => { location.hash = "#finish"; });
     $("#go")?.addEventListener("click", () => { flow.at = API.now(); selfieScreen(); });

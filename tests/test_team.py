@@ -143,6 +143,22 @@ def test_live(client, t):
     assert by[4]["normal_end"] == "2026-12-09T17:05" and by[4]["shift_id"]
     assert {by[i]["state"] for i in (2, 3, 5)} == {"not_in"}
     assert "basic_salary" not in str(L) and "owed" not in str(L)  # no pay on the team screens
+    # the Live map: the site's position and shape; an away worker only by rough direction and distance
+    s = L["site"]
+    assert (s["lat"], s["lng"], s["shape"], s["boundary"]) == (1.3196, 103.6486, "circle", None)
+    assert s["address"] == "Tuas Avenue 11" and s["area"] == "Tuas" and s["lot"] is None
+    assert by[4]["direction"] == 0  # Suresh checked in 1.2 km north of the site
+    assert all(by[i]["direction"] is None for i in (2, 3, 5))
+    # the manager never gets a worker's exact position (the app promises: only times and selfies)
+    assert all("lat" not in w and "lng" not in w for w in L["workers"])
+
+
+def test_live_after_checkout(client, t):
+    sid = suresh_shift(client)
+    client.post(f"/api/shifts/{sid}/checkout", json={"end": "2026-12-09T20:00", "lat": 1.3197, "lng": 103.6487},
+                headers=h(t["suresh"]))
+    w = {x["id"]: x for x in client.get("/api/team/live", headers=h(t["manager"])).get_json()["workers"]}[4]
+    assert w["state"] == "out" and w["direction"] is None and "lat" not in w
 
 
 def test_alerts_manager_and_boss(client, t):
@@ -242,8 +258,9 @@ def test_sites_and_day_pass(client, t):
                        headers=h(t["manager"])).status_code == 400  # Murugan is not theirs
     poly = {"name": "Changi depot", "lat": 1.36, "lng": 103.99, "shape": "polygon", "radius_m": 150, "workers": [],
             "boundary": [[1.359, 103.989], [1.359, 103.991], [1.361, 103.991], [1.361, 103.989]]}
-    new = client.post("/api/team/sites", json=poly, headers=h(t["manager"])).get_json()
+    new = client.post("/api/team/sites", json=dict(poly, lot="MK31-01234A", area="Changi"), headers=h(t["manager"])).get_json()
     assert new["shape"] == "polygon" and len(new["boundary"]) == 4
+    assert new["lot"] == "MK31-01234A" and new["area"] == "Changi" and new["address"] == "1.3600, 103.9900"
     # Suresh may check in at Punggol today only; there he is on site
     assert client.post(f"/api/team/sites/{punggol}/day-pass", json={"worker_id": 4, "date": "2026-12-20"},
                        headers=h(t["manager"])).status_code == 400  # more than 7 days ahead
@@ -261,6 +278,9 @@ def test_sites_and_day_pass(client, t):
     client.put(f"/api/team/sites/{new['id']}", json=dict(poly, workers=[3]), headers=h(t["manager"]))
     r = client.get("/api/workers/3", headers=h(t["rahim"])).get_json()
     assert r["site"] == "Changi depot" and r["site_info"]["shape"] == "polygon"
+    assert r["site_info"]["lot"] is None and r["site_info"]["area"] is None  # the PUT left them out, so they are cleared
+    r = client.get("/api/workers/2", headers=h(t["manager"])).get_json()
+    assert r["site_info"]["address"] == "Tuas Avenue 11" and r["site_info"]["area"] == "Tuas"
 
 
 # --- worker app: check-out selfie, raise ---------------------------------------------------------
@@ -315,3 +335,15 @@ def test_payslip_history_for_past_checks(client, t):
     rows = client.get("/api/workers/3/payslips", headers=h(t["rahim"])).get_json()
     assert [r["month"] for r in rows] == ["2026-07", "2026-08", "2026-09", "2026-10"]
     assert all(r["check"]["status"] == "underpaid" for r in rows)
+
+
+def test_older_database_gets_site_lot_and_area():
+    """A saksi.db made before lot and area existed gets both columns on first use."""
+    import sqlite3
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(db.SCHEMA.replace("    lot       TEXT,                   -- land lot number, shown under the address (optional)\n", "")
+                       .replace("    area      TEXT,                   -- planning area, e.g. Tuas, Punggol (optional)\n", ""))
+    assert {"lot", "area"} & {r["name"] for r in conn.execute("PRAGMA table_info(sites)")} == set()
+    db.migrate(conn)
+    assert {"lot", "area"} <= {r["name"] for r in conn.execute("PRAGMA table_info(sites)")}

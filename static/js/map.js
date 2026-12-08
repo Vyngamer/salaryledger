@@ -1,0 +1,125 @@
+// Real maps (OneMap base map from the Singapore Land Authority, drawn with Leaflet, which is stored in
+// static/vendor so the app does not depend on another website for it). The map pictures (tiles) need
+// internet: when Leaflet is missing, the phone is offline, or the tiles do not load, the caller's
+// onFail() puts the drawn map back, so check-in never depends on the map.
+//
+// OneMap's terms: the OneMap logo and this attribution must stay on every map.
+// Docs: https://www.onemap.gov.sg/docs/maps/ (no token is needed for the tiles).
+window.SaksiMap = (function () {
+  const TILES = "https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png";
+  const ATTR = '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" style="height:20px;width:20px;vertical-align:middle" alt="">&nbsp;'
+    + '<a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener noreferrer">OneMap</a>&nbsp;&copy;&nbsp;contributors&nbsp;&#124;&nbsp;'
+    + '<a href="https://www.sla.gov.sg/" target="_blank" rel="noopener noreferrer">Singapore Land Authority</a>';
+  const SG = [[1.13, 103.55], [1.50, 104.10]]; // OneMap covers Singapore only
+  const COLOR = { in: "#0B6B50", out: "#B3261E", wait: "#7C8884" };
+  let failed = false; // tiles did not load once: use the drawn map for the rest of this visit
+  const maps = new Map(); // element id -> Leaflet map, so a repaint removes the old one first
+
+  const usable = () => !!window.L && !failed && navigator.onLine !== false;
+  const num = (x) => typeof x === "number" && isFinite(x);
+  const hasPoint = (p) => !!p && num(p.lat) && num(p.lng);
+
+  // The site's circle or boundary, and its bounds (worked out here: a circle's own getBounds()
+  // needs the map to have a view first).
+  function siteShape(site, color) {
+    const style = { color, weight: 2, fillColor: color, fillOpacity: 0.12, dashArray: "6 5", interactive: false };
+    if (Array.isArray(site.boundary) && site.boundary.length >= 3) {
+      return { layer: L.polygon(site.boundary, style), bounds: L.latLngBounds(site.boundary) };
+    }
+    const r = site.radius_m || 300;
+    return { layer: L.circle([site.lat, site.lng], { ...style, radius: r }), bounds: L.latLng(site.lat, site.lng).toBounds(r * 2) };
+  }
+  const pointBounds = (p) => L.latLngBounds([p, p]);
+
+  function dot(latlng, color) {
+    return L.circleMarker(latlng, { radius: 7, color: "#fff", weight: 2.5, fillColor: color, fillOpacity: 1, interactive: false });
+  }
+
+  // A new Leaflet map in element `id`, or null when a real map can't be shown.
+  function base(id, onFail) {
+    const el = document.getElementById(id);
+    if (!el || !usable()) return null;
+    maps.get(id)?.remove();
+    const map = L.map(el, { zoomControl: false, attributionControl: true, maxBounds: SG, maxBoundsViscosity: 1,
+      minZoom: 11, maxZoom: 19, tap: false });
+    map.attributionControl.setPrefix(false);
+    maps.set(id, map);
+    let loaded = 0, errors = 0, gaveUp = false;
+    const giveUp = () => {
+      if (gaveUp || loaded || maps.get(id) !== map) return; // already loading, or replaced by a repaint
+      gaveUp = true; failed = true;
+      map.remove(); maps.delete(id);
+      onFail?.();
+    };
+    L.tileLayer(TILES, { detectRetina: true, maxZoom: 19, minZoom: 11, attribution: ATTR })
+      .on("tileload", () => { loaded++; })
+      .on("tileerror", () => { if (++errors >= 3) giveUp(); })
+      .addTo(map);
+    setTimeout(giveUp, 8000); // nothing loaded in 8 s: a slow or blocked network
+    return map;
+  }
+
+  // Check-in / check-out screen. state: "checking" | "in" | "out" | "err".
+  // site {lat, lng, radius_m, boundary}; me {lat, lng, accuracy} or null.
+  function checkin(id, opts) {
+    try { return drawCheckin(id, opts); } catch (e) { console.error("[saksi] map", e); drop(id); return null; }
+  }
+  function drawCheckin(id, { site, me, state, onFail }) {
+    const haveSite = hasPoint(site), haveMe = hasPoint(me);
+    if (!haveSite && !haveMe) return null;
+    const map = base(id, onFail);
+    if (!map) return null;
+    const color = state === "in" ? COLOR.in : state === "out" ? COLOR.out : COLOR.wait;
+    const fit = [];
+    if (haveSite) {
+      const shape = siteShape(site, color);
+      shape.layer.addTo(map);
+      fit.push(shape.bounds);
+    }
+    if (haveMe) {
+      const p = [me.lat, me.lng];
+      if (num(me.accuracy) && me.accuracy > 0) {
+        L.circle(p, { radius: Math.min(me.accuracy, 500), color: "#2563EB", weight: 0, fillColor: "#2563EB", fillOpacity: 0.12, interactive: false }).addTo(map);
+      }
+      if (state === "out" && haveSite) {
+        L.polyline([[site.lat, site.lng], p], { color: COLOR.out, weight: 2, dashArray: "5 6", interactive: false }).addTo(map);
+      }
+      dot(p, "#2563EB").addTo(map);
+      fit.push(pointBounds(p));
+    }
+    const bounds = fit.reduce((a, b) => a.extend(b), L.latLngBounds(fit[0].getSouthWest(), fit[0].getNorthEast()));
+    // Padding at the bottom keeps the shape clear of the sheet that overlaps the map's lower edge.
+    map.fitBounds(bounds, { paddingTopLeft: [24, 64], paddingBottomRight: [24, 40], maxZoom: 17 });
+    return map;
+  }
+
+  // Manager's Live screen: the site and a pin for each worker on shift, at the approximate place
+  // team.js works out (never a worker's exact position). people: [{lat, lng, initials, label, away}],
+  // initials and label already HTML-escaped.
+  function live(id, opts) {
+    try { return drawLive(id, opts); } catch (e) { console.error("[saksi] map", e); drop(id); return null; }
+  }
+  function drawLive(id, { site, people, onFail }) {
+    const pts = people.filter(hasPoint);
+    if (!hasPoint(site) && !pts.length) return null;
+    const map = base(id, onFail);
+    if (!map) return null;
+    let bounds = null;
+    const add = (b) => { bounds = bounds ? bounds.extend(b) : L.latLngBounds(b.getSouthWest(), b.getNorthEast()); };
+    if (hasPoint(site)) { const shape = siteShape(site, COLOR.in); shape.layer.addTo(map); add(shape.bounds); }
+    pts.forEach((w) => {
+      const icon = L.divIcon({ className: "sk-pin" + (w.away ? " away" : ""), html: `<b>${w.initials}</b><span>${w.label}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+      L.marker([w.lat, w.lng], { icon, interactive: false, keyboard: false }).addTo(map);
+      add(pointBounds([w.lat, w.lng]));
+    });
+    map.fitBounds(bounds, { padding: [36, 36], maxZoom: 17 });
+    return map;
+  }
+
+  function drop(id) { maps.get(id)?.remove(); maps.delete(id); }
+
+  // Remove any map still drawn (called when the screen changes).
+  function clear() { maps.forEach((m) => m.remove()); maps.clear(); }
+
+  return { usable, checkin, live, clear };
+})();

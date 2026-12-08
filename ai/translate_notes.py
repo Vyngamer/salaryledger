@@ -40,7 +40,8 @@ def gemini(prompt):
                                           "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
     with urllib.request.urlopen(req, timeout=90) as r:
         out = json.load(r)
-    return json.loads(out["candidates"][0]["content"]["parts"][0]["text"])
+    parts = out["candidates"][0]["content"]["parts"]
+    return json.loads("".join(p.get("text", "") for p in parts if not p.get("thought")))
 
 
 def main():

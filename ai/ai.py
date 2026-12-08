@@ -301,8 +301,8 @@ def _odd_lines(fig, raw_text=None):
     """Keys whose value can't be that payslip line. An empty list means the reading makes sense.
     A value is odd if it is not a number, is outside RANGES, is also listed as missing (the reader
     wasn't sure), or is not printed anywhere on the payslip (the reader may never calculate or guess;
-    0 is allowed, since a blank or "-" line means nothing was paid). Overtime hours equal to the
-    overtime pay means one number was put in both lines."""
+    0 is allowed, since a blank or "-" line means nothing was paid). Overtime hours equal to a dollar
+    line (the overtime pay, the deductions...) means one number was put in two lines."""
     odd = []
     if fig.get("month") is not None and not re.fullmatch(r"\d{4}-\d{2}", str(fig["month"])):
         odd.append("month")
@@ -317,8 +317,17 @@ def _odd_lines(fig, raw_text=None):
         elif printed is not None and v != 0 and round(float(v), 2) not in printed:
             odd.append(k)
     hours, pay = fig.get("ot_hours"), fig.get("ot_pay")
-    if "ot_hours" not in odd and hours and pay and hours == pay:
-        odd.append("ot_hours")
+    money = {fig.get(k) for k in ("basic", "ot_pay", "rest_day_pay", "deductions", "net")}
+    if "ot_hours" not in odd and hours and hours in money:
+        odd.append("ot_hours")      # one number put in two lines (the hours are a dollar amount)
+    # A line like "Overtime 5 h x 18.75 = 93.75" has the hours and the hourly rate side by side, and the
+    # reader can take the rate as the hours. Hours are counted in whole or half hours (45, 26.5); a rate
+    # rarely is (18.75, 7.87). Hours that are not, next to a printed rate that is, go to the second look.
+    elif ("ot_hours" not in odd and printed is not None and isinstance(hours, (int, float))
+          and isinstance(pay, (int, float)) and hours > 0 and pay > 0 and (hours * 2) % 1):
+        other = round(pay / hours, 2)
+        if other != round(float(hours), 2) and other in printed and not (other * 2) % 1:
+            odd.append("ot_hours")
     return odd
 
 
@@ -399,6 +408,26 @@ def _check_note(j):
         raise AIError(f"issue {j.get('issue')} unknown")
 
 
+def _read_note(task):
+    """Transcript -> {english, start, end, break_min, issue}. Gemini reads it first: it has just heard the
+    note, and in tests (12 notes in Bengali, Tamil, Chinese and English, 9 Dec) it got every time, break and
+    issue right, while the small trained reader got 35 of 48 and twice made up what the worker said ("the
+    manager sent me to the hospital" for "did not send me"). A wrong translation sealed into a worker's
+    record is worse than a slower one, so the trained reader is only the fallback when Gemini fails."""
+    readers = []
+    if _env("GEMINI_API_KEY"):
+        readers.append(("voice_read", lambda: _json_from(call_gemini([_prompt_file("note.txt"), task]))))
+    if _env("AI_BACKEND", "saksi") == "saksi":
+        readers.append(("voice_read_saksi", lambda: _json_from(call_saksi(task))))
+    last = AIError("no reader for voice notes")
+    for where, ask in readers:
+        try:
+            return _with_retry(where, ask, _check_note)
+        except AIError as e:
+            last = e
+    raise last
+
+
 @_budget
 def transcribe(audio_path, lang):
     if _env("DEMO_MODE") == "true":
@@ -408,9 +437,7 @@ def transcribe(audio_path, lang):
             [f"Transcribe this voice note word for word in its original language ({lang}). "
              "Use that language's own script. Output only the transcript.", "file:" + audio_path]),
             _nonempty)
-        j = _with_retry("voice_read",
-                        lambda: _json_from(_understand(f"TASK: note\nlang: {lang}\n{text.strip()}", "note.txt")),
-                        _check_note)
+        j = _read_note(f"TASK: note\nlang: {lang}\n{text.strip()}")
     except AIError as e:
         # A made-up note must never be sealed into a real worker's record: only the stage demo
         # (DEMO_FALLBACK=true) may show the saved answer; otherwise the app says "try again".

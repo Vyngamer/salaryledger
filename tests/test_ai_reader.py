@@ -90,6 +90,12 @@ def test_odd_lines():
     assert ai._odd_lines(dict(good, month="June"), VSK_TEXT) == ["month"]
     assert ai._odd_lines(dict(good, ot_hours=168.75), VSK_TEXT) == ["ot_hours"]  # one number in two lines
     assert ai._odd_lines(dict(good, basic=10000.0), None) == []                  # big office salary is fine
+    assert ai._odd_lines(dict(good, ot_hours=75.0), None) == ["ot_hours"]        # the deductions read as hours
+    uk = "Overtime Pay 5 18.75 93.75"                                             # hours, rate, pay on one line
+    assert ai._odd_lines({"ot_hours": 18.75, "ot_pay": 93.75, "missing": []}, uk) == ["ot_hours"]  # the rate as hours
+    assert ai._odd_lines({"ot_hours": 5, "ot_pay": 93.75, "missing": []}, uk) == []
+    assert ai._odd_lines({"ot_hours": 45, "ot_pay": 168.75, "missing": []}, "45 3.75 168.75") == []
+    assert ai._odd_lines({"ot_hours": 26.25, "ot_pay": 210.0, "missing": []}, "26.25 210.00") == []  # no rate printed
 
 
 def test_clean_reading_needs_no_second_look(fake):

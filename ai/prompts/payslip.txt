@@ -8,3 +8,5 @@ hours worked, use the basic pay amount printed for the month, not the rate. "net
 after deductions (net pay, net total). "ot_hours" is the number of overtime hours worked, never the
 overtime rate per hour; "ot_pay" is the overtime amount paid. In a table with HOURS, RATE and AMOUNT
 columns, take ot_hours from the hours column and ot_pay from the amount column of the overtime row.
+"month" is the pay period the payslip is for. Dates are written day/month/year, as in Singapore:
+5/12/2026 is 5 December 2026, not 12 May.

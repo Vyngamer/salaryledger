@@ -168,3 +168,23 @@ def test_no_rest_day_line_is_not_unknown():
     fig = {"basic": 1000, "ot_hours": 2, "ot_pay": 15.73, "rest_day_pay": None, "deductions": 0, "net": 1015.73}
     c = rules.check_pay(shifts(1, 10), fig, 1000)        # no rest day worked: the unread line doesn't matter
     assert c["status"] == "paid_correctly"
+
+
+def test_voice_note_read_by_gemini_first_trained_reader_as_fallback(monkeypatch):
+    good = '{"english": "Started 8am", "start": "08:00", "end": null, "break_min": null, "issue": "none"}'
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("AI_BACKEND", "saksi")
+    monkeypatch.setattr(ai.time, "sleep", lambda s: None)
+    asked = []
+    monkeypatch.setattr(ai, "call_gemini", lambda parts: asked.append("gemini") or good)
+    monkeypatch.setattr(ai, "call_saksi", lambda p: asked.append("saksi") or good)
+    assert ai._read_note("TASK: note\nlang: bn\n...")["start"] == "08:00" and asked == ["gemini"]
+
+    def down(parts):
+        raise ai.AIError("HTTP Error 503")
+    asked.clear()
+    monkeypatch.setattr(ai, "call_gemini", down)
+    assert ai._read_note("TASK: note\nlang: bn\n...")["issue"] == "none" and asked == ["saksi"]
+    monkeypatch.setattr(ai, "call_saksi", lambda p: '{"english": "x", "issue": "made_up"}')
+    with pytest.raises(ai.AIError):
+        ai._read_note("TASK: note\nlang: bn\n...")

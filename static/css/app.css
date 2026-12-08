@@ -202,7 +202,8 @@ main { flex: 1; padding: 6px 18px calc(96px + var(--safe-b)); display: flex; fle
 .ob-brand { display: flex; align-items: center; gap: 8px; font-family: var(--head); font-weight: 700; font-size: 18px; padding-top: 10px; }
 .ob-logo { width: 28px; height: 28px; border-radius: 8px; background: var(--ink); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
 .ob-foot { margin-top: auto; padding-top: 6px; display: flex; flex-direction: column; gap: 8px; }
-main:has(.ob-foot), main:has(.keypad) { padding-bottom: calc(18px + var(--safe-b)); min-height: 100dvh; }
+main:has(.ob-foot), main:has(.keypad) { padding-bottom: calc(18px + var(--safe-b)); }
+.app:has(> main .ob-foot), .app:has(> main .keypad) { min-height: 100dvh; }   /* the foot sits at the bottom of the screen, under any header */
 .lang-opt {
   display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 14px 16px;
   border-radius: 12px; border: 1.5px solid var(--line); background: var(--card); cursor: pointer;

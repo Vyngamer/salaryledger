@@ -227,7 +227,9 @@ main:has(.ob-foot), main:has(.keypad) { padding-bottom: calc(18px + var(--safe-b
 .segmented button { padding: 12px; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; font-weight: 600; cursor: pointer; }
 .segmented button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 .rate-preview { background: var(--green-bg); color: var(--green); border-radius: 10px; padding: 10px 12px; font-size: 13px; font-weight: 600; }
-.field-error { color: var(--red); font-size: 13px; font-weight: 600; }
+.field-error { display: block; color: var(--red); font-size: 13px; font-weight: 600; margin-top: 6px; }
+.field-error::before { content: "⚠ "; }
+.field-error .bi { color: var(--red); font-weight: 500; }
 .code-boxes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
 .code-boxes span {
   aspect-ratio: 4 / 5; border-radius: 10px; border: 1.5px solid var(--line); background: #fff; display: flex;

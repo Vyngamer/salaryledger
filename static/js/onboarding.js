@@ -21,6 +21,18 @@ window.Onboarding = (function () {
   const bi = (key, vars) => { const { t, l2 } = S(); const b = l2(key, vars); return `${t(key, vars)}${b ? `<span class="bi">${b}</span>` : ""}`; };
   // Button label: "Continue · এগিয়ে যান"
   const btnLabel = (key) => { const { t, l2 } = S(); const b = l2(key); return b ? `${t(key)} · ${b}` : t(key); };
+  // Show (or clear) an error right under a field's box, above its hint. key = i18n key, or null to clear.
+  function fieldErr(input, key, vars) {
+    const box = input.closest(".prefix-input") || input;
+    let el = box.nextElementSibling;
+    if (!el || !el.classList.contains("field-error")) el = null;
+    input.classList.toggle("bad", !!key);
+    input.setAttribute("aria-invalid", key ? "true" : "false");
+    if (!key) { el?.remove(); return; }
+    if (!el) { el = document.createElement("span"); el.className = "field-error"; el.setAttribute("role", "alert"); box.after(el); }
+    const { t, l2 } = S(); const b = l2(key, vars);
+    el.innerHTML = `${t(key, vars)}${b ? `<span class="bi">${b}</span>` : ""}`;
+  }
   const fmtPhone = (p) => `+65 ${p.slice(0, 4)} ${p.slice(4)}`;
 
   function frame(html, { back, title, titleKey } = {}) {
@@ -124,7 +136,6 @@ window.Onboarding = (function () {
         <div><div class="lbl">${bi("ob_days")}</div>
           <div class="segmented" id="days">${[5, 5.5, 6].map((v) => `<button type="button" data-v="${v}" class="${d.days_per_week === v ? "on" : ""}">${v === 5.5 ? "5½" : v}</button>`).join("")}</div></div>
         <div class="rate-preview" id="rate"></div>
-        <div class="field-error" id="err" hidden></div>
       </form>
       <div class="ob-foot"><button class="btn primary" id="go">${btnLabel("send_code")}</button></div>`,
       { back: language, titleKey: "ob_details_title" });
@@ -140,7 +151,15 @@ window.Onboarding = (function () {
       } else $("#rate").hidden = true;
     };
     $("#basic").addEventListener("input", showRate); showRate();
-    $("#f").addEventListener("input", (e) => { e.target.classList.remove("bad"); $("#err").hidden = true; });
+    $("#f").addEventListener("input", (e) => { if (e.target.matches("input")) fieldErr(e.target, null); });
+    // Pay: digits, commas and one dot only, so a minus sign or letters can't be typed.
+    $("#basic").addEventListener("input", (e) => {
+      let v = e.target.value.replace(/[^\d.,]/g, "");
+      const dot = v.indexOf(".");
+      if (dot >= 0) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/[.,]/g, "").slice(0, 2);
+      if (v !== e.target.value) e.target.value = v;
+      showRate();
+    });
     $("#phone").addEventListener("input", (e) => {
       const digits = e.target.value.replace(/\D/g, "").slice(0, 8);
       e.target.value = digits.length > 4 ? digits.slice(0, 4) + " " + digits.slice(4) : digits;
@@ -157,13 +176,16 @@ window.Onboarding = (function () {
       const name = $("#name").value.trim();
       const phone = $("#phone").value.replace(/\D/g, "");
       const basic = Number($("#basic").value.replace(/[,$\s]/g, ""));
-      const err = !name ? "ob_err_name" : !/^[3689]\d{7}$/.test(phone) ? "ob_err_phone" : !(basic > 0) ? "ob_err_basic" : null;
-      document.querySelectorAll(".ob-form input").forEach((i) => i.classList.remove("bad"));
-      if (err) {
-        $("#err").textContent = t(err); $("#err").hidden = false;
-        $({ ob_err_name: "#name", ob_err_phone: "#phone", ob_err_basic: "#basic" }[err]).classList.add("bad");
-        return;
-      }
+      const rawBasic = $("#basic").value.replace(/[,$\s]/g, "");
+      const errs = {
+        name: !name ? "ob_err_name" : null,
+        phone: !phone ? "ob_err_phone_empty" : phone.length !== 8 ? "ob_err_phone_len" : !/^[3689]/.test(phone) ? "ob_err_phone_start" : null,
+        basic: !rawBasic ? "ob_err_basic" : /^-/.test(rawBasic) ? "ob_err_basic_neg" : !/^\d+(\.\d{0,2})?$/.test(rawBasic) ? "ob_err_basic_nan"
+          : basic <= 0 ? "ob_err_basic_zero" : basic > 20000 ? "ob_err_basic_high" : null, // GUESS: over $20,000/month is almost surely a typo
+      };
+      Object.entries(errs).forEach(([id, key]) => fieldErr($("#" + id), key));
+      const first = Object.keys(errs).find((id) => errs[id]);
+      if (first) { $("#" + first).focus(); $("#" + first).scrollIntoView({ block: "center", behavior: "smooth" }); return; }
       draft.set({ name, phone, basic_monthly: basic, hours_per_day: d.hours_per_day, pay_day: Number($("#payday").value), days_per_week: d.days_per_week });
       await sendAndEnterCode("signup");
     };
@@ -366,11 +388,13 @@ window.Onboarding = (function () {
       company = b.dataset.v === "yes";
       document.querySelectorAll(".co-opt").forEach((x) => x.classList.toggle("on", x === b));
       $("#codeWrap").hidden = !company; $("#go").disabled = false;
+      if (!company) fieldErr($("#ccode"), null);
       if (company) $("#ccode").focus();
     });
+    $("#ccode").addEventListener("input", (e) => fieldErr(e.target, null));
     $("#go").onclick = async () => {
       const company_code = company ? $("#ccode").value.trim().toUpperCase() : null;
-      if (company && !company_code) { $("#ccode").classList.add("bad"); toast(t("ob_err_company")); return; }
+      if (company && !company_code) { fieldErr($("#ccode"), "ob_err_company"); $("#ccode").focus(); return; }
       draft.set({ uses_company: company, company_code });
       const d = draft.get();
       $("#go").innerHTML = `<div class="spinner"></div>`;

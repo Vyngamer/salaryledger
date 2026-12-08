@@ -274,5 +274,12 @@
   "days_unit": "days",
   "menu_settings": "Settings",
   "menu_lock": "Lock Saksi",
-  "menu_help": "Get help from TWC2 or MWC"
+  "menu_help": "Get help from TWC2 or MWC",
+  "ob_err_phone_empty": "Type your phone number.",
+  "ob_err_phone_len": "Your phone number must have 8 digits.",
+  "ob_err_phone_start": "Singapore numbers start with 3, 6, 8 or 9.",
+  "ob_err_basic_neg": "Pay can't be a minus amount. Type it without the minus sign.",
+  "ob_err_basic_nan": "Type numbers only, for example 1000.",
+  "ob_err_basic_zero": "Pay must be more than $0.",
+  "ob_err_basic_high": "That looks too high for one month. Check the amount."
 }

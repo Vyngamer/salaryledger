@@ -79,9 +79,7 @@
     $("#topbar").innerHTML = `
       ${back ? `<button class="back" aria-label="${t("back")}" ${typeof back === "string" ? `data-go="${back}"` : ""}>←</button>` : ""}
       ${title ? `<div><h2>${esc(title)}</h2>${sub ? `<div class="bi">${sub}</div>` : ""}</div>` : `<div class="brand">Saks<b>i</b></div>`}
-      <div class="spacer"></div>
-      <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>`;
-    $("#demoBtn")?.addEventListener("click", demoPanel);
+      <div class="spacer"></div>`;
     if (typeof back === "function") $("#topbar .back").onclick = back;
   }
   function setTab(name) {
@@ -207,7 +205,6 @@
     const all = mergeLocal(list, month);
     const fresh = !all.length && !state.localShifts.length && !open; // brand-new user
     const q = state.queue.length;
-    const showToggle = LANG !== "en" && LANG_NATIVE[LANG];
     const first = esc(worker.name.split(" ")[0]);
     const titleKey = fresh ? "welcome_name" : greetKey();
     const forgot = open && open.start.slice(0, 10) < API.today();
@@ -215,12 +212,6 @@
     const restToday = d(API.today() + "T12:00").getDay() === 0 && (profile().days_per_week || 6) <= 6;
 
     main.innerHTML = `
-      <div class="dash-top">
-        <button class="icon-btn" id="menu" aria-label="${t("menu")}">☰</button>
-        <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>
-        <span class="spacer"></span>
-        ${showToggle ? `<button class="lang-toggle" id="langT" aria-label="${t("lang_toggle")}"><span class="${showL2() ? "" : "on"}">EN</span> / <span class="${showL2() ? "on" : ""}">${LANG_NATIVE[LANG]}</span></button>` : ""}
-      </div>
       <div>
         <p class="muted small">${esc(d(API.today() + "T12:00").toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }).replace(",", ""))}</p>
         <h1>${t(titleKey, { name: first })}</h1>
@@ -233,9 +224,6 @@
       ${open ? "" : monthCard(all, fresh)}
       ${open || fresh ? "" : recentCard(all)}`;
 
-    $("#menu").onclick = menuSheet;
-    $("#demoBtn").onclick = demoPanel;
-    $("#langT")?.addEventListener("click", () => { store.set("showL2", !showL2()); screens.home(); });
     if (open && !forgot) bindOnShift(open);
   };
 
@@ -1432,12 +1420,29 @@
     },
   };
 
+  // ---------- app bar ----------
+  // Menu, data source pill and EN / own-language switch, kept at the top of every screen after sign-up.
+  function renderAppbar() {
+    const bar = $("#appbar"), toggle = LANG !== "en" && LANG_NATIVE[LANG];
+    bar.hidden = false;
+    bar.innerHTML = `
+      <button class="icon-btn" id="menu" aria-label="${t("menu")}">☰</button>
+      <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>
+      <span class="spacer"></span>
+      ${toggle ? `<button class="lang-toggle" id="langT" aria-label="${t("lang_toggle")}"><span class="${showL2() ? "" : "on"}">EN</span> / <span class="${showL2() ? "on" : ""}">${LANG_NATIVE[LANG]}</span></button>` : ""}`;
+    $("#menu", bar).onclick = menuSheet;
+    $("#demoBtn", bar).onclick = demoPanel;
+    $("#langT", bar)?.addEventListener("click", () => { store.set("showL2", !showL2()); route(); });
+  }
+
   // ---------- router ----------
   function route() {
     // Sign-up first, then the PIN lock, then the screens.
+    $("#appbar").hidden = true;
     if (!store.get("profile", null)) { Onboarding.start(); return; }
     if (store.get("profile").pin_hash && !sessionStorage.getItem("saksi.unlocked")) { Onboarding.lock(); return; }
     $("#topbar").hidden = false;
+    renderAppbar();
     const name = (location.hash || "#home").slice(1).split("?")[0];
     (screens[name] || screens.home)();
     window.scrollTo(0, 0);

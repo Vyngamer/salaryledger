@@ -32,10 +32,11 @@ p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 
 .app { max-width: 480px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; }
-.topbar {
-  display: flex; align-items: center; gap: 12px; padding: 14px 18px 8px;
-  position: sticky; top: 0; background: var(--ground); z-index: 5;
-}
+.heads { position: sticky; top: 0; z-index: 20; background: var(--ground); }
+.appbar { display: flex; align-items: center; gap: 10px; padding: 12px 18px 6px; }
+.appbar[hidden] { display: none; }
+.appbar .spacer { flex: 1; }
+.topbar { display: flex; align-items: center; gap: 12px; padding: 6px 18px 8px; }
 .topbar[hidden] { display: none; }
 .topbar .brand { font-family: var(--head); font-weight: 700; font-size: 20px; }
 .topbar .brand b { color: var(--orange); }
@@ -264,8 +265,6 @@ main:has(.ob-foot), main:has(.keypad) { padding-bottom: calc(18px + var(--safe-b
 .co-code[hidden] { display: none; }
 
 /* ---------- Today (dashboard) ---------- */
-.dash-top { display: flex; align-items: center; gap: 10px; padding-top: 12px; }
-.dash-top .spacer { flex: 1; }
 .icon-btn { width: 44px; height: 44px; border-radius: 14px; border: 0; background: var(--card); font-size: 20px; cursor: pointer; box-shadow: 0 1px 2px rgba(15,26,23,.06); }
 .lang-toggle { border: 0; background: var(--card); border-radius: 999px; padding: 9px 14px; font-weight: 600; color: var(--ink-3); cursor: pointer; box-shadow: 0 1px 2px rgba(15,26,23,.06); }
 .lang-toggle .on { color: var(--ink); }

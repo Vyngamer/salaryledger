@@ -93,3 +93,62 @@
   src: url(SpaceGrotesk-latin-4ecc7e.woff2) format('woff2');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+/* Tamil, Burmese and Chinese, added 8 Dec. Chinese is cut down to the characters in zh.json (Google Fonts text= subset). */
+/* Noto Sans Myanmar myanmar */
+@font-face {
+  font-family: 'Noto Sans Myanmar';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(NotoSansMyanmar-myanmar-649642.woff2) format('woff2');
+  unicode-range: U+1000-109F, U+200C-200D, U+25CC, U+A92E, U+A9E0-A9FE, U+AA60-AA7F, U+116D0-116E3;
+}
+/* Noto Sans Myanmar myanmar */
+@font-face {
+  font-family: 'Noto Sans Myanmar';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(NotoSansMyanmar-myanmar-649642.woff2) format('woff2');
+  unicode-range: U+1000-109F, U+200C-200D, U+25CC, U+A92E, U+A9E0-A9FE, U+AA60-AA7F, U+116D0-116E3;
+}
+/* Noto Sans Tamil tamil */
+@font-face {
+  font-family: 'Noto Sans Tamil';
+  font-style: normal;
+  font-weight: 400;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(NotoSansTamil-tamil-c02305.woff2) format('woff2');
+  unicode-range: U+0964-0965, U+0B82-0BFA, U+200C-200D, U+20B9, U+25CC;
+}
+/* Noto Sans Tamil tamil */
+@font-face {
+  font-family: 'Noto Sans Tamil';
+  font-style: normal;
+  font-weight: 600;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url(NotoSansTamil-tamil-c02305.woff2) format('woff2');
+  unicode-range: U+0964-0965, U+0B82-0BFA, U+200C-200D, U+20B9, U+25CC;
+}
+/* Noto Sans SC subset */
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(NotoSansSC-subset-8d9918.woff2) format('woff2');
+  unicode-range: U+3002, U+4e00, U+4e0a-4e0b, U+4e0d, U+4e2a, U+4e2d, U+4e4b, U+4e8e, U+4eca, U+4f5c, U+4f60, U+4f7f, U+4fe1, U+5165, U+516c, U+518d, U+524d, U+5361, U+53d1, U+53d6, U+53f7-53f8, U+540c-540d, U+5417, U+5427, U+5468, U+548c, U+5728, U+57fa, U+591a, U+5929-592a, U+59cb, U+5b57, U+5c0f, U+5c5e, U+5de5, U+5df2, U+5f00, U+5f55, U+610f, U+6211, U+624b, U+6253, U+62e9, U+6570, U+6587, U+65b0, U+65e5, U+65f6, U+6708-6709, U+671f, U+672c, U+673a, U+6837, U+6b21, U+6b63, U+6bcf, U+73ed, U+7528, U+7684, U+77ed, U+7801, U+786e, U+7ee7, U+7eed, U+7f6e, U+81f4, U+83b7, U+85aa, U+8981, U+8a00, U+8ba4, U+8bb0, U+8bbe, U+8bc1, U+8bd5, U+8bed, U+8bef, U+8bf7, U+8d44, U+8f93, U+8fc7, U+9001, U+9009, U+90fd, U+91cd, U+9519, U+95f4, U+9700, U+9a8c, U+ff0c, U+ff1f;
+}
+/* Noto Sans SC subset */
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url(NotoSansSC-subset-8d9918.woff2) format('woff2');
+  unicode-range: U+3002, U+4e00, U+4e0a-4e0b, U+4e0d, U+4e2a, U+4e2d, U+4e4b, U+4e8e, U+4eca, U+4f5c, U+4f60, U+4f7f, U+4fe1, U+5165, U+516c, U+518d, U+524d, U+5361, U+53d1, U+53d6, U+53f7-53f8, U+540c-540d, U+5417, U+5427, U+5468, U+548c, U+5728, U+57fa, U+591a, U+5929-592a, U+59cb, U+5b57, U+5c0f, U+5c5e, U+5de5, U+5df2, U+5f00, U+5f55, U+610f, U+6211, U+624b, U+6253, U+62e9, U+6570, U+6587, U+65b0, U+65e5, U+65f6, U+6708-6709, U+671f, U+672c, U+673a, U+6837, U+6b21, U+6b63, U+6bcf, U+73ed, U+7528, U+7684, U+77ed, U+7801, U+786e, U+7ee7, U+7eed, U+7f6e, U+81f4, U+83b7, U+85aa, U+8981, U+8a00, U+8ba4, U+8bb0, U+8bbe, U+8bc1, U+8bd5, U+8bed, U+8bef, U+8bf7, U+8d44, U+8f93, U+8fc7, U+9001, U+9009, U+90fd, U+91cd, U+9519, U+95f4, U+9700, U+9a8c, U+ff0c, U+ff1f;
+}

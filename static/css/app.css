@@ -648,6 +648,10 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .sk-pin.day { background: #1F6FA8; }
 .tm-map-pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .tm-map-chip { font: inherit; font-size: 12px; font-weight: 600; border: 1px solid #D5DAD7; background: #fff; color: #2D3B37; border-radius: 999px; padding: 5px 11px; cursor: pointer; }
+.tm-map-tools { justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; }
+.tm-map-tools p { margin: 0; }
+#emapLive { cursor: crosshair; }
+#llRow[hidden], #noMap[hidden], #radRow[hidden] { display: none; } /* .row would show them */
 .tm-map-chip.on { background: #2F4BE0; border-color: #2F4BE0; color: #fff; }
 .tm-x { border: 0; background: none; font-size: 24px; cursor: pointer; color: var(--ink-3); }
 .tm-who-card { display: flex; gap: 10px; align-items: center; background: var(--ground); border-radius: 12px; padding: 10px 12px; }

@@ -154,10 +154,51 @@ window.SaksiMap = (function () {
     return { show };
   }
 
+  // Add / edit a work site: the same OneMap street + land-lot map. Tapping the map calls onTap(lat, lng)
+  // (the caller moves the centre, or adds a corner); draw(state, how) redraws the circle or boundary.
+  // how: "fit" frames the site, "tap" zooms in on a first rough tap, anything else keeps the view.
+  // Returns { draw } or null when there is no map.
+  function editor(id, opts) {
+    try { return makeEditor(id, opts); } catch (e) { console.error("[saksi] map", e); drop(id); return null; }
+  }
+  function makeEditor(id, { onTap, onFail }) {
+    const map = base(id, onFail);
+    if (!map) return null;
+    L.tileLayer(LOTS, { detectRetina: true, maxZoom: 19, minZoom: 11, opacity: 0.45 }).addTo(map);
+    map.setView([1.3521, 103.8198], 11); // all of Singapore until there is a site
+    const layer = L.layerGroup().addTo(map);
+    map.on("click", (e) => onTap(+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)));
+    const style = { color: COLOR.site, weight: 3, fillColor: COLOR.site, fillOpacity: 0.18, interactive: false };
+    function draw({ lat, lng, radius_m, shape, boundary, name }, how) {
+      layer.clearLayers();
+      const have = num(lat) && num(lng);
+      let bounds = null;
+      if (shape === "polygon") {
+        if (boundary.length >= 3) L.polygon(boundary, style).addTo(layer);
+        else if (boundary.length === 2) L.polyline(boundary, style).addTo(layer);
+        boundary.forEach((p) => dot(p, COLOR.site).setRadius(5).addTo(layer));
+        if (boundary.length) bounds = L.latLngBounds(boundary);
+      } else if (have) {
+        L.circle([lat, lng], { ...style, radius: radius_m }).addTo(layer);
+        dot([lat, lng], COLOR.site).addTo(layer);
+        bounds = L.latLng(lat, lng).toBounds(radius_m * 2);
+      }
+      if (bounds && name) {
+        L.marker([bounds.getNorth(), bounds.getCenter().lng], { icon: L.divIcon({ className: "sk-site", html: `<span>${name}</span>`, iconSize: [0, 0] }),
+          interactive: false, keyboard: false }).addTo(layer);
+      }
+      if (!bounds) return;
+      if (how === "fit") map.fitBounds(bounds, { paddingTopLeft: [30, 46], paddingBottomRight: [30, 24], maxZoom: 18 });
+      else if (how === "tap" && map.getZoom() < 15) map.setView(bounds.getCenter(), 16);
+      else if (!map.getBounds().contains(bounds)) map.fitBounds(bounds, { paddingTopLeft: [30, 46], paddingBottomRight: [30, 24], maxZoom: map.getZoom() });
+    }
+    return { draw };
+  }
+
   function drop(id) { maps.get(id)?.remove(); maps.delete(id); }
 
   // Remove any map still drawn (called when the screen changes).
   function clear() { maps.forEach((m) => m.remove()); maps.clear(); }
 
-  return { usable, checkin, live, sites, clear };
+  return { usable, checkin, live, sites, editor, clear };
 })();

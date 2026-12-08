@@ -337,7 +337,10 @@ window.Team = (function () {
   const M_PER_PX = 2; // the editor map shows 600 m x 440 m around the centre
   function siteEditor(site, W) {
     const s = site ? JSON.parse(JSON.stringify(site)) : { name: "", lat: "", lng: "", radius_m: 150, shape: "circle", boundary: [], workers: [] };
+    s.boundary = Array.isArray(s.boundary) ? s.boundary : []; // a circle site has none (null broke the edit screen)
     const ref = W.sites[0];
+    // The real map (OneMap): tap where the site is. The latitude/longitude boxes are only for when it can't load.
+    let real = !!window.SaksiMap?.usable(), live = null;
     S().main.innerHTML = `
       <div class="ob-head"><button class="ob-back" id="back" aria-label="${t("back")}">‹</button><div><h2>${t(site ? "tm_edit_site" : "tm_add_site")}</h2></div></div>
       <div class="tm-seg"><button data-sh="circle">${t("tm_circle")}</button><button data-sh="polygon">${t("tm_draw")}</button></div>
@@ -346,14 +349,48 @@ window.Team = (function () {
       <p class="tiny" id="polyHint" hidden>${t("tm_draw_hint")} <button class="link-btn" id="undo">${t("tm_undo")}</button></p>
       <form class="stack ob-form" id="f" novalidate>
         <label>${t("tm_site_name")}<input id="nm" value="${esc(s.name)}" placeholder="Punggol grass cutting"></label>
-        <div class="row" style="gap:10px"><label style="flex:1">${t("tm_lat")}<input id="lat" inputmode="decimal" value="${s.lat}" placeholder="1.4103"></label>
+        <label>${t("tm_site_address")}<input id="addr" value="${esc(s.address && !/^-?[\d.]+, -?[\d.]+$/.test(s.address) ? s.address : "")}" placeholder="Sentul Crescent, by Punggol Waterway" maxlength="120"></label>
+        <div class="row" id="llRow" style="gap:10px" ${real ? "hidden" : ""}><label style="flex:1">${t("tm_lat")}<input id="lat" inputmode="decimal" value="${s.lat}" placeholder="1.4103"></label>
           <label style="flex:1">${t("tm_lng")}<input id="lng" inputmode="decimal" value="${s.lng}" placeholder="103.9026"></label></div>
-        <p class="tiny">${t("tm_no_map")} <button type="button" class="link-btn" id="useRef">${t("tm_use_site", { site: esc(ref.name) })}</button></p>
+        <p class="tiny" id="noMap" ${real ? "hidden" : ""}>${t("tm_no_map")} <button type="button" class="link-btn" id="useRef">${t("tm_use_site", { site: esc(ref.name) })}</button></p>
         <div><div class="lbl">${t("tm_assign")}</div><div class="tm-checks">${W.workers.map((w) => `<label><input type="checkbox" value="${w.id}" ${s.workers.includes(w.id) ? "checked" : ""}> ${esc(w.name)}</label>`).join("")}</div></div>
       </form>
       <div class="ob-foot sticky"><button class="btn primary" id="save">${t("tm_save_site")}</button></div>`;
     $(".tabbar").hidden = true; window.scrollTo(0, 0);
-    const drawMap = () => {
+    const num = (v) => (v === "" || v == null || !isFinite(Number(v)) ? null : Number(v));
+    const setCentre = (la, ln) => { $("#lat").value = la; $("#lng").value = ln; };
+    // Polygon on the real map: the centre (saved with the site) is the middle of the corners.
+    const middle = () => { if (!s.boundary.length) return;
+      setCentre(+(s.boundary.reduce((a, p) => a + p[0], 0) / s.boundary.length).toFixed(6), +(s.boundary.reduce((a, p) => a + p[1], 0) / s.boundary.length).toFixed(6)); };
+    const hint = () => (s.shape === "polygon" ? "" : t("tm_tap_centre")); // the polygon hint (with Undo) is under the map already
+    const toDrawn = () => { // the real map failed: back to the drawn map and the number boxes
+      real = false; live = null; $("#llRow").hidden = false; $("#noMap").hidden = false; drawMap();
+    };
+    const drawMap = (how) => {
+      if (real) return drawReal(how);
+      drawn();
+    };
+    const drawReal = (how) => {
+      if (!live) {
+        $("#emap").innerHTML = `<div class="tm-map-live" id="emapLive" role="application" aria-label="${t("tm_sites")}"></div>
+          <div class="row tm-map-tools"><p class="tiny muted" id="mapHint"></p><button type="button" class="tm-map-chip" id="here">${t("tm_my_location")}</button></div>`;
+        live = SaksiMap.editor("emapLive", { onFail: toDrawn, onTap: (la, ln) => {
+          if (s.shape === "polygon") { s.boundary.push([la, ln]); middle(); } else setCentre(la, ln);
+          drawMap("tap");
+        } });
+        if (!live) return toDrawn();
+        $("#here").onclick = () => {
+          if (!navigator.geolocation) return S().toast(t("tm_no_location"));
+          navigator.geolocation.getCurrentPosition((p) => { setCentre(+p.coords.latitude.toFixed(6), +p.coords.longitude.toFixed(6)); drawMap("fit"); },
+            () => S().toast(t("tm_no_location")), { enableHighAccuracy: true, timeout: 10000 });
+        };
+        how = "fit";
+      }
+      $("#mapHint").textContent = hint();
+      live.draw({ lat: num($("#lat").value), lng: num($("#lng").value), radius_m: s.radius_m, shape: s.shape, boundary: s.boundary,
+        name: esc($("#nm")?.value || s.name || "") }, how);
+    };
+    const drawn = () => {
       const r = s.radius_m / M_PER_PX, pts = s.boundary.map(([la, ln]) => toXY(la, ln));
       $("#emap").innerHTML = `<svg viewBox="0 0 300 220" id="esvg"><rect width="300" height="220" fill="#EEF0EE"/><path d="M0 170 C80 150 150 190 300 160" stroke="#BFD7E8" stroke-width="14" fill="none"/><path d="M0 40 L300 52 M90 0 L104 220" stroke="#fff" stroke-width="9"/>
         ${s.shape === "circle" ? `<circle cx="150" cy="110" r="${Math.min(r, 140)}" fill="rgba(255,106,43,.12)" stroke="#C2362B" stroke-width="1.6" stroke-dasharray="5 4"/>`
@@ -377,18 +414,19 @@ window.Team = (function () {
     };
     document.querySelectorAll("[data-sh]").forEach((b) => b.onclick = () => setShape(b.dataset.sh));
     $("#rad").oninput = () => { s.radius_m = Number($("#rad").value); $("#radV").textContent = `${s.radius_m} m`; drawMap(); };
-    $("#undo").onclick = () => { s.boundary.pop(); drawMap(); };
+    $("#undo").onclick = () => { s.boundary.pop(); if (real) middle(); drawMap(); };
     $("#nm").oninput = drawMap;
     $("#useRef").onclick = () => { $("#lat").value = ref.lat; $("#lng").value = ref.lng; drawMap(); };
+    ["#lat", "#lng"].forEach((k) => ($(k).oninput = () => drawMap()));
     $("#back").onclick = () => S().route();
     $("#save").onclick = async () => {
       const name = $("#nm").value.trim(), c = centre();
       $("#nm").classList.toggle("bad", !name);
       const okLL = c && Math.abs(c.la - 1.35) < 0.3 && Math.abs(c.ln - 103.82) < 0.4; // inside Singapore
       $("#lat").classList.toggle("bad", !okLL); $("#lng").classList.toggle("bad", !okLL);
-      if (!name || !okLL) return S().toast(t(!name ? "tm_need_name" : "tm_need_sg"));
+      if (!name || !okLL) return S().toast(t(!name ? "tm_need_name" : real ? "tm_need_tap" : "tm_need_sg"));
       if (s.shape === "polygon" && s.boundary.length < 3) return S().toast(t("tm_need_3"));
-      const data = { name, lat: c.la, lng: c.ln, shape: s.shape, radius_m: s.radius_m, boundary: s.shape === "polygon" ? s.boundary : null,
+      const data = { name, address: $("#addr").value.trim() || null, lot: s.lot || null, area: s.area || null, lat: c.la, lng: c.ln, shape: s.shape, radius_m: s.radius_m, boundary: s.shape === "polygon" ? s.boundary : null,
         workers: [...document.querySelectorAll(".tm-checks input:checked")].map((i) => Number(i.value)) };
       $("#save").innerHTML = `<div class="spinner"></div>`;
       try { await API.teamSaveSite(site?.id, data); S().toast(t("tm_site_saved", { site: name })); S().route(); }
@@ -596,8 +634,9 @@ window.TeamMock = (function () {
   function sites() { const s = get(); return { today: s.day, sites: s.sites, workers: s.workers.map(({ id, name }) => ({ id, name })) }; }
   function saveSite(id, data) {
     const s = get();
+    data = { ...data, address: data.address || `${data.lat.toFixed(4)}, ${data.lng.toFixed(4)}` }; // as the server does
     if (id) Object.assign(s.sites.find((x) => x.id === id), data);
-    else s.sites.push({ id: Math.max(...s.sites.map((x) => x.id)) + 1, address: `${data.lat.toFixed(4)}, ${data.lng.toFixed(4)}`, passes: [], ...data });
+    else s.sites.push({ id: Math.max(...s.sites.map((x) => x.id)) + 1, passes: [], ...data });
     put(s); return { ok: true };
   }
   function dayPass(p) {

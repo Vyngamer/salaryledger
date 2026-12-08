@@ -83,6 +83,23 @@ SMS code (wrong code shows red boxes and tries left; resend timer; "call me inst
 (mismatch shows "Start over with a new PIN") → before you start (who sees what, company code) → Home.
 Labels show English with the chosen language underneath (`static/i18n/bn.json`, `ta.json`, `my.json`, `zh.json`; machine translations of the sign-up and check-in labels, each needs a native reader's check). After that the app opens on a PIN lock, with "Forgot your PIN?" going through an SMS code.
 In mock mode the SMS code is `123456`. Settings → **Start sign-up again** clears the profile.
+## Payslip check (design of 8 Dec)
+
+- **Check your payslip** (`#payslip`): last month's banner ("November pay is ready to check · Paid on 7 Dec ·
+  22 shifts recorded"), **Take a photo** (`#payphoto`, rear camera with corner guides, falls back to the phone's
+  camera app) or **Upload a file** (`#payfile`, PDF or picture, up to 10 MB, a guess), and Past checks.
+- **Reading your payslip…**: a scan animation and 4 steps. The ticks run on a timer because the API answers once;
+  the last step waits for the real answer (up to ~30 s, "taking a bit longer" after 15 s).
+- **Is this right?** lists what the AI read. "No, something is wrong" opens **Fix the details**: lines the AI was
+  unsure about (confidence under 0.8) or couldn't read open ready to type; "Save and check again" calls the recheck.
+- **Your pay is $146.43 short**: payslip vs Saksi record, differing lines in red, and how the overtime adds up.
+  **You were paid right** shows how the pay adds up and the hourly rate.
+- **Raise this**: project director or a free caseworker (TWC2 or MWC), the message we send, what's attached, an
+  optional voice note; then **Sent** with a timeline (sent, waiting 7 days, decision).
+- Mock mode: Settings → Payslip result switches between money owed, paid correctly and unreadable. Checks done on
+  the phone show in Past checks; "Reset phone data" clears them.
+- Not built: real corner detection (the camera chip only asks for all 4 corners), and the one-tap "send to a
+  caseworker" after 7 days with no reply.
 
 ## Screens
 
@@ -91,14 +108,14 @@ In mock mode the SMS code is `123456`. Settings → **Start sign-up again** clea
 | Home | `#home` | Off shift (big check-in), on shift (timer, big check-out), today, hours this month, saved check-ins waiting |
 | Check-in | `#checkin` | Selfie (`capture="user"`), one-off location, then: verified on site, away from site, no internet (saved for later, time sealed), photo unclear, location blocked |
 | My record | `#record` | Month list with badges: waiting for manager, confirmed, manager did not respond (seeded 3 Dec), disputed with manager report (4 Dec) |
-| Payslip | `#payslip` | Photo, editable figures with confidence (low and unread highlighted), result: money owed, paid correctly, photo unreadable, no payslip |
+| Payslip | `#payslip`, `#payphoto`, `#payfile` | See "Payslip check" above; also photo unreadable, no payslip, taking too long |
 | Share case | `#share` | Case total, choose TWC2 or MWC, choose what to share, confirm, sent with case number and status |
 
 Simple check-out is on Home. The forgot-check-out flow, voice notes, dispute reply, co-worker confirm,
 language switch and Bengali text come in Day 2 and Day 3. Screen text is already in `static/i18n/en.json`,
 so Bengali is a new `bn.json` file.
 
-Slow AI replies (v2 brief): voice and payslip calls wait up to 60 s. The payslip screen shows a spinner, a seconds counter and changing messages, and a "try again" screen if it times out. `API.voice()` and `static/mock/voice.json` (with `facts`) are ready for the Day 2 voice screen; `facts.end` can pre-fill the forgot-check-out time.
+Slow AI replies (v2 brief): voice and payslip calls wait up to 60 s. The payslip screen shows the reading steps, a "taking a bit longer" line after 15 s, and a "try again" screen if it times out. `API.voice()` and `static/mock/voice.json` (with `facts`) are ready for the Day 2 voice screen; `facts.end` can pre-fill the forgot-check-out time.
 
 Fonts (Inter, Space Grotesk, Noto Sans Bengali) are served from `static/fonts/`, not Google, so the app looks right on the demo laptop with Wi-Fi off. Tamil, Myanmar and Chinese (Noto Sans SC, cut down to only the characters in zh.json) are there too. If you add Chinese text, download a new SC file from Google Fonts with text=&lt;all the Chinese characters&gt; and update fonts.css and sw.js.
 

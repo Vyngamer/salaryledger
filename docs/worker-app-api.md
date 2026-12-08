@@ -24,8 +24,10 @@ Target: app switches to the real API by **Tue 8 Dec midday SGT**.
 | `POST /api/shifts/{id}/checkout` | JSON: `end`, **`set_by_worker`** (bool), **`reason`** (`battery`/`no_signal`/`forgot`/`company_transport`/`other`, when the worker adds the finish time), **`note`**, `lat`, `lng`. **Multipart** with the same fields plus **`selfie`** when checking out at the site (GUESS, new 8 Dec) | sealed Shift + **`end_set_by`** (`device`/`worker`), `reason`, **`hash`** | checkout.json |
 | `GET /api/workers/{id}/shifts?month=YYYY-MM` | | list of Shifts | shifts.json |
 | `POST /api/shifts/{id}/voice` | multipart: `audio` (webm), `language` (`bn`, `ta`, `my`, `zh`, `en`) | `{text, english, facts: {start, end, break_min, issue}}` | voice.json |
-| `POST /api/payslips` | multipart: `photo` (jpg), `month` | `{payslip_id, month, figures: [{key, label, value, confidence, unit}], missing, check}` | payslip.json |
-| **`POST /api/payslips/{id}/check`** | JSON: `{figures}` after the worker edits | Pay check result | payslip.json `check` |
+| `POST /api/payslips` | multipart: `photo` (jpg, **or a PDF in the same field**, GUESS), `month` | `{payslip_id, month, **employer**, figures: [{key, label, value, confidence, unit}], missing, check}`. **`check.status`** (`short`/`paid_right`), `check.owed`, **`check.record`** = what Saksi's record says the payslip should show: `{basic_pay, ot_hours, ot_pay, rest_day_pay, allowances, deductions, total, shifts, hourly, ot_rate}` (GUESS, new 8 Dec) | payslip.json `owed` / `correct` |
+| **`POST /api/payslips/{id}/check`** | JSON: `{figures}` after the worker fixes a line | Same `check` shape, recomputed | payslip.json `check` |
+| **`GET /api/workers/{id}/payslips`** | | Past checks: `[{month, status, owed}]` (GUESS, new 8 Dec) | payslip.json `history` |
+| **`POST /api/payslips/{id}/raise`** | JSON `{to: "director"/"caseworker", ngo (TWC2/MWC when caseworker), month, owed, message, attachments: ["payslip","shifts","breakdown"], lang}`; **multipart** with the same fields plus `voice` (audio) when the worker records a voice note. The server knows who the project director is and sends it (GUESS, new 8 Dec) | `{status: "waiting", sent_at, reply_due}` (`reply_due` = `YYYY-MM-DD`, 7 days) | |
 | `POST /api/cases` | JSON: `worker_id`, `ngo` (`TWC2`/`MWC`), **`shared`** (list of `shifts`, `voice_notes`, `payslips`, `pay_check`) | `{case_id, ngo, status, created}` | case.json |
 | **`GET /api/workers/{id}`** | | `{id, name, site: {name, lat, lng, radius_m}}` | worker.json |
 | **`GET /api/workers/{id}/case-summary`** | | totals for the Share screen (`months`, `total_owed`, OT and rest-day amounts, counts) | summary.json |
@@ -53,8 +55,9 @@ Mock mode: the SMS code is always `123456`.
 - Shift `status`: **`pending`, `confirmed`, `no_response`, `disputed`** (and `open` while on shift).
   Disputed shifts carry **`manager_end`** and **`manager_report`**; rest days carry **`rest_day: true`**.
 - Times are local Singapore time, `YYYY-MM-DDTHH:MM`, no time zone suffix.
-- Payslip figure keys: `basic_pay`, `ot_hours`, `ot_pay`, `rest_days_worked`, `rest_day_pay`,
-  `deductions`, `net_pay`. Unread values are `null` and listed in `missing`.
+- Payslip figure keys: `basic_pay`, `ot_hours`, `ot_pay`, `allowances`, `deductions`, `total_paid` (the payslip
+  check screens compare these with `check.record`). Unread values are `null` and listed in `missing`; a
+  `confidence` under 0.8 makes the app ask the worker to check that line.
 - Pay check `items[].type`: `ot_underpaid`, `rest_day_unpaid` (others show their raw name).
   `flags`: `ot_cap_exceeded`, `over_12h_day`.
 - Seeded demo data: worker 3 = Rahim Uddin; the 3 Dec shift must be `no_response`.

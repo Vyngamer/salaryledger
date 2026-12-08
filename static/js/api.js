@@ -179,23 +179,50 @@
       () => http("GET", `/api/workers/${workerId}/shifts?month=${month}`),
       async () => { await sleep(250); return sampleEmpty() ? [] : (await mockFile("shifts"))[month] || []; }),
 
-    // POST /api/payslips (photo, month) -> figures + missing + pay check
-    payslip: (photo, month) => call("POST /api/payslips", () => {
+    // POST /api/payslips (photo or PDF, month) -> employer, figures + missing + pay check (check.status, check.record)
+    payslip: (file, month) => call("POST /api/payslips", () => {
       const f = new FormData();
-      f.append("photo", photo, "payslip.jpg");
+      const pdf = file.type === "application/pdf";
+      f.append("photo", file, file.name || (pdf ? "payslip.pdf" : "payslip.jpg")); // GUESS: a PDF goes in the same field
       f.append("month", month);
       return http("POST", "/api/payslips", f, 60000);
     }, async () => {
-      await sleep(1600);
+      await sleep(5200); // long enough to see the reading steps
       const all = await mockFile("payslip"), scenario = demo().payslip || "owed";
       if (scenario === "unreadable") throw apiError("photo_unreadable");
-      return { ...all[scenario], month };
+      return { ...all[scenario], month, check: { ...all[scenario].check, month } };
     }),
 
-    // GUESS: re-run the check after the worker edits figures. Not in the API list yet.
+    // GUESS: re-run the check after the worker fixes figures. Not in the API list yet.
     recheck: (payslip, figures) => call("POST /api/payslips/{id}/check",
       () => http("POST", `/api/payslips/${payslip.payslip_id}/check`, { figures }),
-      async () => { await sleep(700); return payslip.check; }),
+      async () => {
+        await sleep(900);
+        const rec = payslip.check.record, v = (k) => Number(figures.find((x) => x.key === k)?.value ?? 0);
+        const paid = v("total_paid") || v("basic_pay") + v("ot_pay") + v("allowances") - v("deductions");
+        const owed = Math.max(0, Math.round((rec.total - paid) * 100) / 100);
+        return { ...payslip.check, owed, status: owed > 0.009 ? "short" : "paid_right" };
+      }),
+
+    // GUESS: GET /api/workers/{id}/payslips -> [{month, status, owed}] for "Past checks"
+    payslipHistory: (workerId) => call("GET /api/workers/{id}/payslips",
+      () => http("GET", `/api/workers/${workerId}/payslips`),
+      async () => (await mockFile("payslip")).history),
+
+    // GUESS: POST /api/payslips/{id}/raise {to: "director"|"caseworker", ngo?, message, attachments[]} (+ voice file,
+    // multipart) -> {sent_at, reply_due, status}
+    raise: (payslipId, data, voice) => call("POST /api/payslips/{id}/raise", () => {
+      if (!voice) return http("POST", `/api/payslips/${payslipId}/raise`, data);
+      const f = new FormData();
+      Object.entries(data).forEach(([k, val]) => f.append(k, Array.isArray(val) ? val.join(",") : val ?? ""));
+      f.append("voice", voice, "voice" + (voice.type.includes("mp4") ? ".m4a" : voice.type.includes("ogg") ? ".ogg" : ".webm"));
+      return http("POST", `/api/payslips/${payslipId}/raise`, f);
+    }, async () => {
+      await sleep(900);
+      if (!navigator.onLine) throw apiError("offline");
+      const sent = now(), due = new Date(sent + ":00"); due.setDate(due.getDate() + 7);
+      return { status: "waiting", sent_at: sent, reply_due: due.toISOString().slice(0, 10) };
+    }),
 
     // POST /api/shifts/{id}/voice (audio, language) -> { text, english, facts }. Screen comes on Day 2.
     voice: (shiftId, audio, language) => call("POST /api/shifts/{id}/voice", () => {

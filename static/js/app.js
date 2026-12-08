@@ -77,11 +77,12 @@
   }
   function setTop({ title, back, sub } = {}) {
     $("#topbar").innerHTML = `
-      ${back ? `<button class="back" aria-label="${t("back")}" data-go="${back}">←</button>` : ""}
+      ${back ? `<button class="back" aria-label="${t("back")}" ${typeof back === "string" ? `data-go="${back}"` : ""}>←</button>` : ""}
       ${title ? `<div><h2>${esc(title)}</h2>${sub ? `<div class="bi">${sub}</div>` : ""}</div>` : `<div class="brand">Saks<b>i</b></div>`}
       <div class="spacer"></div>
       <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>`;
     $("#demoBtn")?.addEventListener("click", demoPanel);
+    if (typeof back === "function") $("#topbar .back").onclick = back;
   }
   function setTab(name) {
     document.querySelectorAll(".tabbar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === name));
@@ -89,7 +90,7 @@
   }
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
-    if (go) { e.preventDefault(); location.hash = go.dataset.go; }
+    if (go) { e.preventDefault(); if (location.hash === go.dataset.go) route(); else location.hash = go.dataset.go; }
   });
 
   // Shrink a photo to a JPEG blob (for upload) and a small data URL (for preview/offline queue).
@@ -884,66 +885,199 @@
       </div></div>`;
   }
 
+  // ---------- Payslip check (designs P1 to P7) ----------
+  // P1 home -> P2 photo / P2b file -> P3 AI reading -> P4 "Is this right?" (P4b fix) -> P5 short / P5b paid right
+  // -> P6 raise it -> P7 sent. The AI only reads the payslip; the pay maths (check.record) comes from the rules engine.
+  let pay = null; // { month, src, file, preview, isPdf, name, res, figs, check, run }
+  const PI = {
+    camera: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+    file: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>`,
+    alert: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17v.5"/></svg>`,
+    send: `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 3 3 10l7 3 3 7z"/><path d="m10 13 4-4"/></svg>`,
+    people: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 5.5a3 3 0 0 1 0 5.5M18 14c2 .6 3 2.3 3 5"/></svg>`,
+    heart: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 20s-8-4.8-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.2 12 20 12 20z"/></svg>`,
+    lock: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`,
+    clip: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11 12 19a5 5 0 0 1-7-7l8-8a3.5 3.5 0 0 1 5 5l-8 8a2 2 0 0 1-3-3l7-7"/></svg>`,
+  };
+  // The month to check: last month (pay for a month is paid by the 7th of the next one).
+  const payMonth = () => { const td = d(API.today() + "T00:00"), p = new Date(td.getFullYear(), td.getMonth() - 1, 1); return `${p.getFullYear()}-${String(p.getMonth() + 1).padStart(2, "0")}`; };
+  const monthOnly = (ym) => d(ym + "-01T00:00").toLocaleDateString("en-SG", { month: "long" });
+  const dayMon = (dt) => dt.toLocaleDateString("en-SG", { day: "numeric", month: "short" });
+  // Checks done on this phone, by month: { status, owed, raised, sent_at, reply_due }
+  const payChecks = () => store.get("payChecks", {}) || {};
+  const saveCheck = (m, v) => store.set("payChecks", { ...payChecks(), [m]: { ...(payChecks()[m] || {}), ...v } });
+  const figLabel = (f) => (t("fig_" + f.key) === "fig_" + f.key ? f.label : t("fig_" + f.key));
+  const fmtFig = (f) => f.value == null ? "—" : f.unit === "h" ? `${f.value}h` : money(f.value);
+  const figVal = (key) => pay.figs.find((f) => f.key === key)?.value;
+  const isShort = (c) => c.status === "short" || (c.status == null && Number(c.owed) > 0.009);
+  const checkTag = (c) => isShort(c) ? `<span class="tag red">${t("ps_tag_short", { amount: money(c.owed) })}</span>` : `<span class="tag green">${t("ps_paid_right")}</span>`;
+
+  // P1: Check your payslip
   screens.payslip = async () => {
-    setTop({ title: t("payslip") }); setTab("payslip");
-    const prev = new Date(); prev.setDate(1); prev.setMonth(prev.getMonth() - 1);
-    const defMonth = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+    stopCam(); $("#topbar").hidden = true; setTab("payslip");
+    const month = payMonth(), td = d(API.today() + "T00:00");
+    const paidOn = new Date(td.getFullYear(), td.getMonth(), profile().pay_day || 7);
+    const mine = payChecks()[month];
     main.innerHTML = `
-      <div class="card stack">
-        <h2>${t("payslip_title")}</h2>
-        <p class="muted">${t("payslip_intro")}</p>
-        <label class="small"><b>${t("which_month")}</b>
-          <input type="month" id="month" value="${defMonth}" style="display:block;width:100%;margin-top:6px;padding:12px;border-radius:10px;border:1.5px solid var(--line)">
-        </label>
+      <div class="ps-head"><h1>${t("ps_title")}</h1>${biLine("ps_title")}<p class="muted small">${t("ps_intro")}</p></div>
+      <button class="ps-banner ${mine?.raised ? "sent" : ""}" id="psBanner" ${mine?.raised ? "" : "disabled"}>${ICON.cash}<div>
+        <b>${mine?.raised ? t("ps_banner_sent", { month: monthOnly(month), amount: money(mine.owed) }) : mine ? t("ps_banner_done", { month: monthOnly(month) }) : td >= paidOn ? t("ps_banner_ready", { month: monthOnly(month) }) : t("ps_banner_due", { month: monthOnly(month), date: dayMon(paidOn) })}</b>
+        <div class="tiny" id="psSub">${mine?.raised ? t("ps_waiting_until", { date: dayMon(d(mine.reply_due + "T00:00")) }) : ""}</div></div></button>
+      <div class="ps-tiles">
+        <button class="ps-tile dark" data-go="#payphoto"><span class="ti">${PI.camera}</span><b>${t("ps_take")}</b><span class="tiny">${t("ps_take_sub")}</span></button>
+        <button class="ps-tile" data-go="#payfile"><span class="ti">${PI.file}</span><b>${t("ps_upload")}</b><span class="tiny">${t("ps_upload_sub")}</span></button>
       </div>
-      <label class="btn primary" style="cursor:pointer">📄 ${t("photo_payslip")}
-        <input type="file" accept="image/*" capture="environment" id="photo" hidden>
-      </label>
-      <button class="btn ghost" id="none">${t("no_payslip")}</button>`;
+      <div class="card ps-past" id="psPast"><b>${t("ps_past")}</b><div class="spinner dark"></div></div>
+      <button class="btn link" id="none">${t("no_payslip")}</button>`;
     $("#none").onclick = noPayslip;
-    $("#photo").addEventListener("change", async (e) => {
+    if (mine?.raised) $("#psBanner").onclick = () => sentScreen({ month, ...mine });
+    // Shift count for the banner, and past checks (server history + checks on this phone).
+    API.shifts(WORKER_ID, month).then((list) => {
+      const n = mergeLocal(list, month).filter((s) => s.end).length, sub = $("#psSub");
+      if (!sub || mine?.raised) return;
+      const shifts = n ? t("ps_n_shifts", { n, month: monthOnly(month) }) : t("ps_no_shifts", { month: monthOnly(month) });
+      sub.textContent = !mine && td >= paidOn ? `${t("ps_paid_on", { date: dayMon(paidOn) })} · ${shifts}` : shifts;
+    }).catch(() => {});
+    let hist = [];
+    try { hist = await API.payslipHistory(WORKER_ID); } catch { /* offline: local only */ }
+    const byMonth = {};
+    hist.forEach((h) => (byMonth[h.month] = h));
+    Object.entries(payChecks()).forEach(([m, c]) => (byMonth[m] = { month: m, ...byMonth[m], ...c }));
+    const rows = Object.values(byMonth).filter((h) => h.status).sort((a, b) => b.month.localeCompare(a.month));
+    const past = $("#psPast"); if (!past) return;
+    past.innerHTML = `<b>${t("ps_past")}</b>` + (rows.length
+      ? rows.map((h) => `<div class="r"><span>${esc(monthLabel(h.month))}${h.raised ? ` <span class="tiny">· ${t("ps_sent_short")}</span>` : ""}</span>${checkTag(h)}</div>`).join("")
+      : `<p class="tiny">${t("ps_no_past")}</p>`);
+  };
+
+  // P2: Take a photo (rear camera with corner guides; falls back to the phone's camera app)
+  screens.payphoto = async () => {
+    stopCam(); setTab(null);
+    setTop({ title: t("ps_take"), back: "#payslip", sub: l2("ps_take") });
+    main.innerHTML = `
+      <div class="cam doc">
+        <span class="cam-chip doc-chip" id="docChip">${t("ps_fit_corners")}</span>
+        <video id="vid" playsinline muted autoplay></video>
+        <div class="corners"><i></i><i></i><i></i><i></i></div>
+        <span class="cam-hint" id="camHint"></span>
+      </div>
+      <p class="tiny ps-tips"><span>✓ ${t("ps_tip_flat")}</span><span>✓ ${t("ps_tip_light")}</span><span>✓ ${t("ps_tip_whole")}</span></p>
+      <input type="file" accept="image/*" capture="environment" id="docFile" hidden>
+      <button class="shutter" id="snap" aria-label="${t("ps_take")}"></button>`;
+    const vid = $("#vid"), here = location.hash;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera api");
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 } }, audio: false });
+      if (location.hash !== here || !$("#vid")) return stopCam();
+      vid.srcObject = camStream;
+    } catch { vid.hidden = true; $("#camHint").textContent = t("ps_cam_fallback"); }
+    $("#snap").onclick = async () => {
+      if (!camStream) return $("#docFile").click();
+      const c = document.createElement("canvas"); c.width = vid.videoWidth || 1280; c.height = vid.videoHeight || 960;
+      c.getContext("2d").drawImage(vid, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+      stopCam();
+      const photo = await prepPhoto(blob, 1600);
+      readPayslip({ file: photo.blob, preview: photo.dataUrl, isPdf: false, src: "#payphoto" });
+    };
+    $("#docFile").addEventListener("change", async (e) => {
       const f = e.target.files[0]; if (!f) return;
-      const month = $("#month").value || defMonth;
       const photo = await prepPhoto(f, 1600);
-      main.innerHTML = `
-        <img src="${photo.dataUrl}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:16px">
-        <div class="card row"><div class="spinner dark"></div><div><b id="procMsg">${t("reading")}</b><div class="tiny">${t("reading_sub")} · <span id="procSec">0</span> s</div></div></div>`;
-      const stop = processing(["reading", "reading_2", "reading_3"]);
-      try {
-        const p = await API.payslip(photo.blob, month);
-        stop(); figures(p, photo);
-      } catch (err) {
-        stop();
-        if (err.code === "timeout") {
-          main.innerHTML = `<div class="status-banner bad"><div class="icon">⏱</div><div><h2>${t("slow_title")}</h2><p>${t("slow_body")}</p></div></div>
-            <button class="btn primary" data-go="#payslip">${t("try_again")}</button>`;
-          return;
-        }
-        if (err.code === "photo_unreadable" || (err.code === "photo_unclear")) return unreadable();
-        main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2>${API.SOURCE !== "mock" ? `<p class="small">${esc(err.message)}</p>` : ""}</div></div>
-          <button class="btn primary" data-go="#payslip">${t("try_again")}</button>`;
-      }
+      readPayslip({ file: photo.blob, preview: photo.dataUrl, isPdf: false, src: "#payphoto" });
     });
   };
-  // Keeps a slow AI step visibly alive: counts seconds and changes the message as time passes.
-  function processing(keys) {
-    const t0 = Date.now();
+
+  // P2b: Upload a file (PDF, photo or screenshot)
+  const MAX_FILE_MB = 10; // GUESS: ask Yisan what the server accepts
+  screens.payfile = () => {
+    stopCam(); setTab(null);
+    setTop({ title: t("ps_upload"), back: "#payslip", sub: l2("ps_upload") });
+    main.innerHTML = `
+      <label class="ps-drop" for="pf">
+        <span class="ti">${PI.file}</span><b>${t("ps_choose")}</b><span class="tiny">${t("ps_choose_sub")}</span>
+        <span class="src"><span>${t("ps_src_files")}</span><span>${t("ps_src_photos")}</span><span>WhatsApp</span></span>
+      </label>
+      <input type="file" id="pf" accept="application/pdf,image/*" hidden>
+      <div id="sel"></div>
+      <div class="ob-foot sticky"><button class="btn primary" id="go" disabled>${t("ps_check_this")}</button></div>`;
+    let file = null;
+    $("#pf").addEventListener("change", (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      const pdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name), img = f.type.startsWith("image/");
+      const tooBig = f.size > MAX_FILE_MB * 1048576, bad = !pdf && !img;
+      file = bad || tooBig ? null : f;
+      const kb = f.size < 1048576 ? `${Math.max(1, Math.round(f.size / 1024))} KB` : `${(f.size / 1048576).toFixed(1)} MB`;
+      $("#sel").innerHTML = `<p class="tiny lbl">${t("ps_selected")}</p>
+        <div class="ps-file ${file ? "on" : "bad"}"><span class="thumb">${PI.file}</span>
+          <div style="flex:1;min-width:0"><b class="ell">${esc(f.name)}</b><div class="tiny">${pdf ? "PDF" : t("ps_image")} · ${kb}</div>
+          ${bad ? `<div class="tiny err-txt">${t("ps_bad_type")}</div>` : tooBig ? `<div class="tiny err-txt">${t("ps_too_big", { mb: MAX_FILE_MB })}</div>` : ""}</div>
+          ${file ? `<span class="okc">✓</span>` : ""}</div>`;
+      $("#go").disabled = !file;
+    });
+    $("#go").onclick = async () => {
+      if (!file) return;
+      const pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+      if (pdf) return readPayslip({ file, preview: null, isPdf: true, name: file.name, src: "#payfile" });
+      const photo = await prepPhoto(file, 1600);
+      readPayslip({ file: photo.blob, preview: photo.dataUrl, isPdf: false, name: file.name, src: "#payfile" });
+    };
+  };
+
+  // P3: Reading your payslip. The ticks are paced on a timer (the API answers once, at the end), so they
+  // only show the AI is still working; the last step waits for the real answer (up to ~30 s).
+  const READ_STEPS = ["ps_step_1", "ps_step_2", "ps_step_3", "ps_step_4"];
+  async function readPayslip(input) {
+    const run = Date.now();
+    pay = { ...input, month: payMonth(), run, hash: location.hash };
+    window.scrollTo(0, 0);
+    $("#topbar").hidden = true; setTab(null);
+    main.innerHTML = `
+      <div class="ps-read">
+        <div class="doc-scan">${input.preview ? `<img src="${input.preview}" alt="">` : `<i class="l h"></i><i class="l"></i><i class="l"></i><i class="l s"></i><i class="l"></i><i class="l s"></i>`}<span class="scan"></span></div>
+        <div><h2>${t("ps_reading")}</h2>${biLine("ps_reading")}</div>
+        <div class="card ps-steps" id="steps">${READ_STEPS.map((k, i) => `<div class="st" data-i="${i}"><span class="dot"></span>${t(k)}</div>`).join("")}</div>
+        <p class="tiny">${t("ps_ai_only")}</p>
+        <p class="tiny amber-txt" id="slow" hidden>${t("ps_slow")}</p>
+      </div>`;
+    const live = () => pay?.run === run && location.hash === pay.hash && $("#steps");
+    let step = 0;
+    const paint = (n, done) => document.querySelectorAll("#steps .st").forEach((el, i) => { el.className = "st " + (i < n || done ? "done" : i === n ? "now" : ""); });
+    paint(0);
     const iv = setInterval(() => {
-      const sec = Math.round((Date.now() - t0) / 1000);
-      const el = $("#procSec"), msg = $("#procMsg");
-      if (!el) return clearInterval(iv);
-      el.textContent = sec;
-      msg.textContent = t(keys[Math.min(keys.length - 1, Math.floor(sec / 8))]);
-    }, 1000);
-    return () => clearInterval(iv);
+      if (!live()) return clearInterval(iv);
+      if (step < READ_STEPS.length - 1) paint(++step);
+      if (Date.now() - run > 15000) $("#slow").hidden = false;
+    }, 1300);
+    try {
+      const res = await API.payslip(input.file, pay.month);
+      clearInterval(iv);
+      if (!live()) return;
+      paint(0, true);
+      pay.res = res; pay.month = res.month || pay.month;
+      pay.figs = (res.figures || []).map((f) => ({ ...f }));
+      pay.check = res.check;
+      await sleep(450);
+      if (live()) confirmScreen();
+    } catch (err) {
+      clearInterval(iv);
+      if (!live()) return;
+      if (err.code === "photo_unreadable" || err.code === "photo_unclear") return unreadable();
+      $("#topbar").hidden = false; setTop({ title: t("ps_title"), back: "#payslip" });
+      const slow = err.code === "timeout";
+      main.innerHTML = `<div class="status-banner bad"><div class="icon">${slow ? "⏱" : "⚠"}</div><div><h2>${t(slow ? "slow_title" : "error_generic")}</h2>
+          ${slow ? `<p>${t("slow_body")}</p>` : API.SOURCE !== "mock" ? `<p class="small">${esc(err.message)}</p>` : ""}</div></div>
+        <button class="btn primary" data-go="${input.src}">${t("try_again")}</button>`;
+    }
   }
 
   function unreadable() {
+    window.scrollTo(0, 0);
+    $("#topbar").hidden = false; setTop({ title: t("ps_title"), back: "#payslip" });
     main.innerHTML = `
       <div class="status-banner bad"><div class="icon">📄</div><div><h2>${t("unreadable_title")}</h2><p>${t("unreadable_body")}</p></div></div>
       <div class="card small stack"><b>${t("tips")}</b><div>• ${t("tip1")}</div><div>• ${t("tip2")}</div><div>• ${t("tip3")}</div></div>
-      <button class="btn primary" id="again">${t("retake")}</button>`;
-    $("#again").onclick = () => screens.payslip();
+      <button class="btn primary" data-go="#payphoto">${PI.camera} ${t("ps_retake")}</button>
+      <button class="btn white" data-go="#payfile">${PI.file} ${t("ps_upload_again")}</button>`;
   }
   function noPayslip() {
     main.innerHTML = `
@@ -952,56 +1086,220 @@
       <button class="btn primary" data-go="#share">${t("get_help")}</button>
       <button class="btn link" data-go="#payslip">${t("back")}</button>`;
   }
-  function figures(p, photo) {
-    const confText = (f) => (f.value == null || (p.missing || []).includes(f.key)) ? t("conf_missing") : f.confidence < 0.8 ? t("conf_low", { p: Math.round(f.confidence * 100) }) : t("conf_ok", { p: Math.round(f.confidence * 100) });
-    const missing = new Set([...(p.missing || []), ...p.figures.filter((f) => f.value == null).map((f) => f.key)]);
-    const cls = (f) => missing.has(f.key) ? "missing" : f.confidence < 0.8 ? "low" : "";
-    const unread = missing.size;
+
+  // Show what was read: an image in a sheet, a PDF in a new tab.
+  function viewPayslip() {
+    if (pay.isPdf) { window.open(URL.createObjectURL(pay.file), "_blank"); return; }
+    sheet(`<img src="${pay.preview}" alt="" style="width:100%;border-radius:12px"><button class="btn white" id="x">${t("close")}</button>`, (el, close) => { $("#x", el).onclick = close; });
+  }
+  const unreadKeys = () => new Set([...(pay.res.missing || []), ...pay.figs.filter((f) => f.value == null).map((f) => f.key)]);
+
+  // P4: Is this right?
+  function confirmScreen() {
+    window.scrollTo(0, 0);
+    $("#topbar").hidden = false; setTab(null);
+    setTop({ title: t("ps_is_right"), back: pay.src, sub: l2("ps_is_right") });
+    const unread = unreadKeys().size;
     main.innerHTML = `
-      <div class="row"><img src="${photo.dataUrl}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:12px"><div><h2>${t("check_numbers")}</h2><p class="small muted">${t("check_numbers_sub", { month: esc(monthLabel(p.month)) })}</p></div></div>
+      <div class="card ps-view"><span class="thumb">${pay.preview ? `<img src="${pay.preview}" alt="">` : PI.file}</span>
+        <p class="small muted">${t("ps_we_read")}</p><button class="link-btn u" id="view">${t("ps_view")}</button></div>
       ${unread ? `<div class="status-banner warn" style="padding:12px 14px"><div class="icon" style="font-size:20px">✎</div><p class="small">${t("unread_n", { n: unread })}</p></div>` : ""}
+      <div class="card sum">
+        <div class="r"><span>${t("ps_employer")}</span><b>${esc(pay.res.employer || "—")}</b></div>
+        <div class="r"><span>${t("ps_pay_month")}</span><b>${esc(monthLabel(pay.month))}</b></div>
+        ${pay.figs.map((f) => `<div class="r"><span>${esc(figLabel(f))}</span><b class="${f.value == null ? "amber" : ""}">${fmtFig(f)}</b></div>`).join("")}
+      </div>
       <p class="tiny">✨ ${t("read_by_ai")}</p>
-      <form class="card" id="figs">
-        ${p.figures.map((f) => `
-          <div class="fig ${cls(f)}" data-key="${esc(f.key)}">
-            <label for="f_${esc(f.key)}">${esc(t("fig_" + f.key) === "fig_" + f.key ? f.label : t("fig_" + f.key))}${f.unit && f.unit !== "$" ? ` <span class="tiny">(${esc(f.unit)})</span>` : ""}</label>
-            <input id="f_${esc(f.key)}" inputmode="decimal" value="${f.value ?? ""}" placeholder="${f.value == null ? t("type_it") : ""}">
-            <div class="conf">${confText(f)}</div>
-          </div>`).join("")}
+      <div class="ob-foot sticky">
+        ${unread ? `<button class="btn primary" id="no">✎ ${t("ps_fill_missing")}</button>` : `<button class="btn primary" id="yes">✓ ${t("ps_yes")}</button><button class="btn white" id="no">${t("ps_no")}</button>`}
+      </div>`;
+    $("#view").onclick = viewPayslip;
+    $("#no").onclick = fixScreen;
+    $("#yes")?.addEventListener("click", () => showResult());
+  }
+
+  // P4b: Fix the details. Lines the AI wasn't sure about (or couldn't read) open ready to type.
+  function fixScreen() {
+    window.scrollTo(0, 0);
+    setTop({ title: t("ps_fix_title"), back: confirmScreen, sub: l2("ps_fix_title") });
+    const unread = unreadKeys();
+    main.innerHTML = `
+      <p class="small muted">${t("ps_fix_intro")}</p>
+      <form class="card ps-fix" id="figs">
+        ${pay.figs.map((f) => {
+          const missing = unread.has(f.key), unsure = missing || f.confidence < 0.8;
+          return `<div class="pf ${unsure ? "open unsure" : ""}" data-key="${esc(f.key)}">
+            <button type="button" class="r"><span>${esc(figLabel(f))}</span><b>${fmtFig(f)}</b></button>
+            <label class="in" for="f_${esc(f.key)}"><span class="lb">${esc(figLabel(f))}</span>
+              <span class="box">${f.unit === "h" ? "" : `<span class="u">$</span>`}<input id="f_${esc(f.key)}" inputmode="decimal" autocomplete="off" value="${f.value ?? ""}" placeholder="${t("type_it")}">${f.unit === "h" ? `<span class="u">${t("ps_hours")}</span>` : ""}</span></label>
+            <div class="tiny note">${missing ? t("ps_not_found") : unsure ? t("ps_unsure") : ""}</div>
+          </div>`;
+        }).join("")}
       </form>
-      <button class="btn primary" id="run">${t("check_my_pay")}</button>
-      <button class="btn link" id="retake">${t("retake")}</button>`;
-    let edited = false;
-    $("#figs").addEventListener("input", (e) => { edited = true; e.target.closest(".fig").classList.add("edited"); e.target.closest(".fig").classList.remove("missing", "low"); });
+      <div class="ps-two"><button class="btn white" data-go="#payphoto">${PI.camera} ${t("ps_retake")}</button><button class="btn white" data-go="#payfile">${PI.file} ${t("ps_upload_again")}</button></div>
+      <div class="ob-foot sticky"><button class="btn primary" id="save">${t("ps_save_check")}</button></div>`;
+    document.querySelectorAll(".pf > .r").forEach((b) => b.addEventListener("click", () => { const pf = b.parentElement; pf.classList.add("open"); $("input", pf).focus(); }));
     $("#figs").addEventListener("submit", (e) => e.preventDefault());
-    $("#retake").onclick = () => screens.payslip();
-    $("#run").onclick = async () => {
-      $("#run").innerHTML = `<div class="spinner"></div>`;
-      const figs = p.figures.map((f) => { const v = $("#f_" + f.key).value.trim(); return { ...f, value: v === "" ? null : Number(v.replace(/[$,]/g, "")) }; });
+    $("#figs").addEventListener("input", (e) => { const pf = e.target.closest(".pf"); pf.classList.remove("bad"); $(".note", pf).textContent = ""; });
+    $("#figs").addEventListener("keydown", (e) => { if (e.key === "-" || e.key === "e") e.preventDefault(); });
+    $("#save").onclick = async () => {
+      let ok = true;
+      const figs = pay.figs.map((f) => {
+        const raw = $("#f_" + f.key).value.trim().replace(/[$,\s]/g, ""), v = Number(raw);
+        const good = raw !== "" && Number.isFinite(v) && v >= 0 && v < 1e6;
+        if (!good) { ok = false; const pf = $(`.pf[data-key="${f.key}"]`); pf.classList.add("open", "bad"); $(".note", pf).textContent = t("ps_need_number"); }
+        return { ...f, value: good ? v : f.value, confidence: good && v !== f.value ? 1 : f.confidence };
+      });
+      if (!ok) return $(".pf.bad input")?.focus();
+      $("#save").innerHTML = `<div class="spinner"></div>`;
       try {
-        const check = edited ? await API.recheck(p, figs) : p.check;
-        payResult(check);
-      } catch (e) { toast(errText(e)); $("#run").textContent = t("check_my_pay"); }
+        pay.check = await API.recheck(pay.res, figs);
+        pay.figs = figs; pay.res.missing = [];
+        showResult();
+      } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); $("#save").textContent = t("ps_save_check"); }
     };
   }
-  function payResult(c) {
-    const owed = Number(c.owed) > 0;
-    const flagText = (f) => t("flag_" + f) === "flag_" + f ? f : t("flag_" + f);
-    main.innerHTML = owed ? `
-      <div class="status-banner bad"><div class="icon">⚠</div><div>
-        <h2>${t("owed_title", { amount: "$" + Math.round(c.owed).toLocaleString("en-SG") })}</h2>
-        <p>${t("owed_body", { month: esc(monthLabel(c.month)) })}</p></div></div>
-      <div class="card">
-        ${c.items.map((it) => `<div class="owed-item"><div><b>${esc(t("item_" + it.type) === "item_" + it.type ? it.type : t("item_" + it.type))}</b><div class="tiny">${esc(it.detail || "")}</div><div class="tiny">${t("rule")}: ${esc(it.rule)}</div></div><div class="money">${money(it.amount)}</div></div>`).join("")}
-        <div class="owed-item"><b>${t("total")}</b><div class="money" style="color:var(--red)">${money(c.owed)}</div></div>
+
+  // P5 short / P5b paid right
+  function showResult() {
+    window.scrollTo(0, 0);
+    const c = pay.check, r = c.record || {}, m = esc(monthLabel(pay.month));
+    $("#topbar").hidden = true; setTab(null);
+    saveCheck(pay.month, { status: isShort(c) ? "short" : "paid_right", owed: Number(c.owed) || 0 });
+    if (!isShort(c)) {
+      main.innerHTML = `
+        <div class="done-ic">✓</div>
+        <div><h1>${t("ps_right_title")}</h1>${biLine("ps_right_title")}<p class="muted small">${m} · ${t("ps_right_sub")}</p></div>
+        <div class="card sum">
+          <div class="r head"><b>${t("ps_adds_up")}</b></div>
+          <div class="r"><span>${t("fig_basic_pay")}</span><b>${money(r.basic_pay ?? figVal("basic_pay"))}</b></div>
+          <div class="r"><span>${t("overtime")} · ${r.ot_hours}h × ${money(r.ot_rate)}</span><b>${money(r.ot_pay)}</b></div>
+          <div class="r"><span>${t("ps_rest_pay")}</span><b>${money(r.rest_day_pay || 0)}</b></div>
+          ${r.allowances ? `<div class="r"><span>${t("fig_allowances")}</span><b>${money(r.allowances)}</b></div>` : ""}
+          <div class="r"><span>${t("fig_deductions")}</span><b>−${money(r.deductions || 0)}</b></div>
+          <div class="r total"><b>${t("ps_should_get")}</b><b>${money(r.total)}</b></div>
+          <div class="r paid"><span>${t("ps_payslip_says")}</span><b>${money(figVal("total_paid"))} ✓</b></div>
+        </div>
+        <p class="tiny">${t("ps_rate_note", { hourly: money(r.hourly), basic: roundDollars(r.basic_pay ?? figVal("basic_pay")) })}</p>
+        <div class="ob-foot sticky"><button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button></div>`;
+      return;
+    }
+    const rows = [
+      ["fig_basic_pay", figVal("basic_pay"), r.basic_pay, money],
+      ["fig_ot_hours", figVal("ot_hours"), r.ot_hours, (v) => `${v}h`],
+      ["fig_ot_pay", figVal("ot_pay"), r.ot_pay, money],
+      ...(r.rest_day_pay ? [["ps_rest_pay", null, r.rest_day_pay, money]] : []),
+      ...(r.allowances || figVal("allowances") ? [["fig_allowances", figVal("allowances"), r.allowances, money]] : []),
+      ["fig_deductions", figVal("deductions"), r.deductions, money],
+    ];
+    const otDiff = Math.abs((figVal("ot_hours") ?? 0) - (r.ot_hours ?? 0)) > 0.009;
+    main.innerHTML = `
+      <div class="ps-res"><span class="res-ic bad">${PI.alert}</span><div>
+        <h1>${t("ps_short_title", { amount: money(c.owed) })}</h1>${biLine("ps_short_title", { amount: money(c.owed) })}
+        <p class="muted small">${m} · ${t("ps_short_sub")}</p></div></div>
+      <div class="card ps-cmp">
+        <div class="r hd"><span></span><span>${t("ps_col_payslip")}</span><span>${t("ps_col_record")}</span></div>
+        ${rows.map(([k, a, b, f]) => { const diff = Math.abs((a ?? 0) - (b ?? 0)) > 0.009; return `<div class="r ${diff ? "diff" : ""}"><span>${t(k)}</span><span>${a == null ? "—" : f(a)}</span><b>${f(b ?? 0)}</b></div>`; }).join("")}
+        <div class="r total"><b>${t("total")}</b><b>${money(figVal("total_paid"))}</b><b>${money(r.total)}</b></div>
       </div>
-      ${c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(flagText(f))}</div>`).join("")}</div>` : ""}
-      <p class="tiny">✨ ${t("read_by_ai_check")} ${t("owed_disclaimer")}</p>
-      <button class="btn primary" data-go="#share">${t("share_with_ngo")}</button>
-      <button class="btn link" data-go="#home">${t("not_now")}</button>`
-    : `
-      <div class="status-banner ok"><div class="icon">✅</div><div><h2>${t("correct_title")}</h2><p>${t("correct_body", { month: esc(monthLabel(c.month)) })}</p></div></div>
-      <button class="btn primary" data-go="#home">${t("done")}</button>`;
+      <div class="ps-note">${otDiff ? t("ps_ot_note", { h: r.ot_hours, n: r.shifts, rate: money(r.ot_rate), pay: money(r.ot_pay) }) : t("ps_gen_note", { n: r.shifts })}</div>
+      ${c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(t("flag_" + f) === "flag_" + f ? f : t("flag_" + f))}</div>`).join("")}</div>` : ""}
+      <div class="row between ps-links"><button class="link-btn u" id="seeShifts">${t("ps_see_shifts", { month: monthOnly(pay.month) })}</button><button class="link-btn u" id="wrong">${t("ps_details_wrong")}</button></div>
+      <div class="ob-foot sticky"><button class="btn primary" id="raise">${withL2(t("ps_raise"), "ps_raise")}</button></div>`;
+    $("#seeShifts").onclick = () => { shiftsMonth = pay.month; location.hash = "#shifts"; };
+    $("#wrong").onclick = fixScreen;
+    $("#raise").onclick = () => raiseScreen();
+  }
+
+  // P6: Raise this. GUESS: the server knows who the project director is and delivers the message.
+  function raiseMessage() {
+    const c = pay.check, r = c.record || {};
+    const otDiff = Math.abs((figVal("ot_hours") ?? 0) - (r.ot_hours ?? 0)) > 0.009;
+    const body = otDiff
+      ? t("ps_msg_ot", { ph: figVal("ot_hours"), pp: money(figVal("ot_pay")), rh: r.ot_hours, rp: money(r.ot_pay) })
+      : t("ps_msg_total", { paid: money(figVal("total_paid")), rec: money(r.total) });
+    return { title: t("ps_msg_title", { month: monthLabel(pay.month), amount: money(c.owed) }), body: `${body} ${t("ps_msg_end")}` };
+  }
+  function raiseScreen() {
+    window.scrollTo(0, 0);
+    pay.to = pay.to || "director"; pay.ngo = pay.ngo || "TWC2"; pay.voice = null;
+    $("#topbar").hidden = false; setTab(null);
+    setTop({ title: t("ps_raise"), back: showResult, sub: l2("ps_raise") });
+    const msg = raiseMessage(), r = pay.check.record || {};
+    const opt = (k, ic, title, sub) => `<button class="ps-opt ${pay.to === k ? "on" : ""}" data-to="${k}"><span class="oi">${ic}</span><span style="flex:1"><b>${title}</b><span class="tiny">${sub}</span></span><span class="radio"></span></button>`;
+    main.innerHTML = `
+      <p class="small muted">${t("ps_who")}</p>
+      <div class="stack" id="opts">
+        ${opt("director", PI.people, t("ps_to_director"), t("ps_to_director_sub"))}
+        ${opt("caseworker", PI.heart, t("ps_to_caseworker"), t("ps_to_caseworker_sub"))}
+      </div>
+      <div class="chips" id="ngo" ${pay.to === "caseworker" ? "" : "hidden"}><button class="${pay.ngo === "TWC2" ? "on" : ""}" data-ngo="TWC2">TWC2</button><button class="${pay.ngo === "MWC" ? "on" : ""}" data-ngo="MWC">MWC</button></div>
+      <p class="small muted">${t("ps_we_send")}</p>
+      <div class="card ps-msg"><b>${esc(msg.title)}</b><p class="small">${esc(msg.body)}</p>
+        <div class="att"><span>${PI.clip} ${t(pay.isPdf ? "ps_att_file" : "ps_att_photo")}</span><span>${PI.clip} ${t("ps_att_shifts", { n: r.shifts ?? 0 })}</span><span>${PI.clip} ${t("ps_att_breakdown")}</span></div></div>
+      <div class="card ps-voice" id="pv"></div>
+      <div class="ob-foot sticky"><button class="btn primary" id="send"></button></div>`;
+    const paintSend = () => ($("#send").innerHTML = `${PI.send} ${pay.to === "director" ? t("ps_send_director") : t("ps_send_ngo", { ngo: pay.ngo })}`);
+    paintSend();
+    $("#opts").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-to]"); if (!b) return;
+      pay.to = b.dataset.to;
+      document.querySelectorAll("#opts .ps-opt").forEach((o) => o.classList.toggle("on", o === b));
+      $("#ngo").hidden = pay.to !== "caseworker"; paintSend();
+    });
+    $("#ngo").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-ngo]"); if (!b) return;
+      pay.ngo = b.dataset.ngo; document.querySelectorAll("#ngo button").forEach((o) => o.classList.toggle("on", o === b)); paintSend();
+    });
+    // Optional voice note in the worker's language, sent with the message as it is.
+    let rec = null;
+    const pv = $("#pv");
+    const paintVoice = (state, secs) => {
+      pv.innerHTML = `<div style="flex:1">${state === "rec" ? `<b>${t("voice_rec", { time: mmss(secs || 0) })}</b><div class="tiny">${t("voice_stop")}</div>`
+        : state === "ready" ? `<b>✓ ${t("ps_voice_ready", { time: mmss(pay.voice.secs) })}</b> <button class="link-btn" id="vDel">${t("ps_voice_remove")}</button>`
+        : `<span class="small muted">${t("ps_voice_ph")}</span>${state ? `<div class="tiny err-txt">${esc(state)}</div>` : ""}`}</div>
+        ${state === "ready" ? "" : `<button class="mic ${state === "rec" ? "rec" : ""}" id="vMic" aria-label="${t("voice_title")}">${state === "rec" ? ICON.stop : ICON.mic}</button>`}`;
+      $("#vDel", pv)?.addEventListener("click", () => { pay.voice = null; paintVoice(""); });
+      $("#vMic", pv)?.addEventListener("click", async () => {
+        if (rec) { const v = await rec.stop(); rec = null; pay.voice = v; return paintVoice("ready"); }
+        try { rec = await startRecording((s) => { if ($("#vMic")) paintVoiceTick(s); }); paintVoice("rec", 0); }
+        catch (e) { paintVoice(t(e.name === "NotAllowedError" ? "voice_blocked" : "voice_unsupported")); }
+      });
+    };
+    const paintVoiceTick = (s) => { const b = $("#pv b"); if (b) b.textContent = t("voice_rec", { time: mmss(s) }); };
+    paintVoice("");
+    window.addEventListener("hashchange", () => { rec?.stop(); rec = null; }, { once: true });
+    $("#send").onclick = async () => {
+      if (rec) { pay.voice = await rec.stop(); rec = null; }
+      $("#send").innerHTML = `<div class="spinner"></div>`;
+      const data = { to: pay.to, ngo: pay.to === "caseworker" ? pay.ngo : null, month: pay.month, owed: Number(pay.check.owed), message: `${msg.title}\n${msg.body}`, attachments: ["payslip", "shifts", "breakdown"], lang: LANG };
+      try {
+        const res = await API.raise(pay.res.payslip_id, data, pay.voice?.blob || null);
+        const done = { raised: pay.to, ngo: data.ngo, sent_at: res.sent_at || API.now(), reply_due: res.reply_due || null, status: "short", owed: data.owed };
+        saveCheck(pay.month, done);
+        sentScreen({ month: pay.month, ...done });
+      } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); paintSend(); }
+    };
+  }
+
+  // P7: Sent, with what happens next.
+  function sentScreen(s) {
+    window.scrollTo(0, 0);
+    $("#topbar").hidden = true; setTab(null);
+    const dir = s.raised === "director";
+    const sent = d(s.sent_at), when = `${sent.toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(s.sent_at)}`;
+    main.innerHTML = `
+      <span class="res-ic ok big">${PI.send}</span>
+      <div><h1>${dir ? t("ps_sent_director") : t("ps_sent_ngo", { ngo: esc(s.ngo || "TWC2") })}</h1>${dir ? biLine("ps_sent_director") : biLine("ps_sent_ngo", { ngo: esc(s.ngo || "TWC2") })}
+        <p class="muted small">${esc(monthLabel(s.month))} · ${t("ps_tag_short", { amount: money(s.owed) })}</p></div>
+      <div class="card ps-time">
+        <div class="tl done"><span class="dot"></span><div><b>${t("ps_tl_sent")}</b><div class="tiny">${esc(when)}</div></div></div>
+        <div class="tl now"><span class="dot"></span><div><b>${t("ps_tl_wait")}</b><div class="tiny">${s.reply_due ? t("ps_tl_wait_sub", { date: dayMon(d(s.reply_due + "T00:00")) }) : t("ps_tl_wait_7")}</div></div></div>
+        <div class="tl"><span class="dot"></span><div><b>${t("ps_tl_decision")}</b><div class="tiny">${t("ps_tl_decision_sub")}</div></div></div>
+      </div>
+      ${dir ? `<div class="ps-note">${t("ps_next_ngo")}</div>` : ""}
+      <p class="tiny lockline">${PI.lock} ${t("ps_stays")}</p>
+      <div class="ob-foot sticky"><button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button></div>`;
   }
 
   screens.share = async () => {
@@ -1084,7 +1382,7 @@
         <input id="dDate" type="date" value="${esc(dm.date || "")}" style="display:block;width:100%;margin-top:6px;padding:10px;border-radius:10px;border:1.5px solid var(--line)"></label>` : ""}
       <button class="btn primary" id="dSave">Save</button>
       ${API.SOURCE === "mock" ? `<button class="btn ghost" id="dForgot">Pretend I forgot to check out yesterday</button>` : ""}
-      <button class="btn ghost" id="dReset">Reset phone data (shifts, case, queue)</button>
+      <button class="btn ghost" id="dReset">Reset phone data (shifts, payslip checks, case, queue)</button>
       <button class="btn ghost" id="dSignup">Start sign-up again</button>`, (el, close) => {
       $("#dSignup", el).onclick = () => {
         ["profile", "token"].forEach((k) => localStorage.removeItem("saksi." + k));
@@ -1108,7 +1406,7 @@
         close(); location.hash = "#home"; route();
       });
       $("#dReset", el).onclick = () => {
-        ["openShift", "localShifts", "queue", "case"].forEach((k) => localStorage.removeItem("saksi." + k));
+        ["openShift", "localShifts", "queue", "case", "payChecks"].forEach((k) => localStorage.removeItem("saksi." + k));
         close(); toast("Phone data cleared"); route();
       };
     });

@@ -14,7 +14,7 @@ import json
 import math
 import os
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 
@@ -116,7 +116,23 @@ def add_fake_api(app):
     @app.post("/api/payslips/<int:pid>/check")
     def recheck(pid):
         need("figures")
-        return mock("payslip")["owed"]["check"]
+        # Same sum as the mock in api.js: owed = Saksi record total - what the payslip says was paid.
+        c = dict(mock("payslip")["owed"]["check"])
+        v = {f["key"]: f.get("value") or 0 for f in request.get_json()["figures"]}
+        paid = v.get("total_paid") or (v.get("basic_pay", 0) + v.get("ot_pay", 0) + v.get("allowances", 0) - v.get("deductions", 0))
+        c["owed"] = round(max(0, c["record"]["total"] - paid), 2)
+        c["status"] = "short" if c["owed"] > 0.009 else "paid_right"
+        return c
+
+    @app.get("/api/workers/<int:wid>/payslips")
+    def payslip_history(wid):
+        return jsonify(mock("payslip")["history"])
+
+    @app.post("/api/payslips/<int:pid>/raise")
+    def raise_payslip(pid):
+        need("to", "message")
+        due = (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d")
+        return {"status": "waiting", "sent_at": now(), "reply_due": due}
 
     @app.get("/api/workers/<int:wid>/case-summary")
     def case_summary(wid):

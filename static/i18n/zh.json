@@ -53,5 +53,16 @@
   "loc_off_title": "打开定位才能上班打卡",
   "loc_off_title_co": "打开定位才能下班打卡",
   "add_finish": "填写下班时间",
-  "forgot_title": "你昨天没有下班打卡"
+  "forgot_title": "你昨天没有下班打卡",
+  "ps_title": "检查你的工资单",
+  "ps_take": "拍照",
+  "ps_upload": "上传文件",
+  "ps_reading": "正在读取你的工资单…",
+  "ps_is_right": "这样对吗？",
+  "ps_fix_title": "修改信息",
+  "ps_short_title": "你的工资少了{amount}",
+  "ps_right_title": "你的工资发对了",
+  "ps_raise": "提出这个问题",
+  "ps_sent_director": "已发送给项目总监",
+  "ps_sent_ngo": "已发送给{ngo}"
 }

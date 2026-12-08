@@ -128,7 +128,7 @@ Vincent's dashboards may cover the same ground; these are here so the demo runs 
   worker never types figures in (every number comes from the payslip, so the employer can't say it was made up).
   It lists unsure or unread lines and offers **Retake photo** or **Upload again**; if a line couldn't be read,
   **Go on with what was read** runs the check with that line marked "not shown", never counted as $0.
-- **Your pay is $146.43 short**: payslip vs Saksi record, differing lines in red, and how the overtime adds up.
+- **Your pay is $360.14 short** (the demo's November): payslip vs Saksi record, differing lines in red, and how the overtime adds up.
   **You were paid right** shows how the pay adds up and the hourly rate.
 - **Raise this**: project director or a free caseworker (TWC2 or MWC), the message we send, what's attached, an
   optional voice note; then **Sent** with a timeline (sent, waiting 7 days, decision).

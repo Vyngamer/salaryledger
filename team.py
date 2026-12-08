@@ -230,6 +230,13 @@ def build_alerts(conn, employer, boss, now):
                 out.append(alert("selfie", "amber", w, f"{name} sent the same selfie photo as before",
                                  f"{r['start'][:10]} · ask to see them on site", None, {"date": r["start"][:10]},
                                  id=f"selfie-{r['id']}", shift_id=r["id"]))
+        # The very same GPS point as an earlier check-in, to every decimal: a fake-location app, most likely.
+        for r in conn.execute("SELECT * FROM shifts WHERE worker_id=? AND start>=? AND lat IS NOT NULL ORDER BY start",
+                              (w["id"], since)).fetchall():
+            if db.location_reused(conn, dict(r)):
+                out.append(alert("location", "amber", w, f"{name}'s location was exactly the same as before",
+                                 f"{r['start'][:10]} · a fake-location app? Ask to see them on site", None,
+                                 {"date": r["start"][:10]}, id=f"location-{r['id']}", shift_id=r["id"]))
         ot = month_ot(conn, w["id"], month)
         if ot >= cap - 8:
             out.append(alert("ot72", "amber", w, f"{name}'s overtime near the {cap:g} h limit", f"{ot:g}h this month",

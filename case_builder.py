@@ -102,7 +102,7 @@ def build(worker, shifts, checks):
             f"Total owed: {_money(total)}."
         )
         if needs_figures:
-            statement += " Some payslip figures could not be read and are left out until the worker types them in."
+            statement += " Some payslip figures could not be read and are left out (never counted as $0) until a clearer photo of the payslip is read."
 
     return {
         "worker": {k: worker.get(k) for k in ("id", "name", "language", "trade", "basic_salary", "employer", "site")},

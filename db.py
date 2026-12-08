@@ -549,6 +549,7 @@ def shift_out(conn, row) -> dict:
         "end_set_by": {"set_by_worker": "worker", "manager": "manager"}.get(s["end_source"], "device"),
         "start_set_by": "offline" if s.get("start_source") == "offline" else "device",
         "selfie_reused": selfie_reused(conn, s),
+        "location_reused": location_reused(conn, s),
         "rest_day": parse_time(s["start"]).weekday() == 6,  # Sunday
         "manager_end": dispute["manager_end"] if dispute else None,
         "manager_report": dispute["report"] if dispute else None,
@@ -572,6 +573,15 @@ def selfie_reused(conn, s) -> bool:
         f"SELECT 1 FROM shifts WHERE worker_id=? AND id<>? AND (selfie_sha256 IN ({marks}) "
         f"OR end_selfie_sha256 IN ({marks})) AND start<=? LIMIT 1",
         (s["worker_id"], s["id"], *shas, *shas, s["start"])).fetchone() is not None
+
+
+def location_reused(conn, s) -> bool:
+    """True when this check-in's position is exactly (every decimal) the position of an earlier check-in.
+    A real GPS fix moves a few metres every day; a fake-location app sends the same point again and again."""
+    if s.get("lat") is None or s.get("lng") is None:
+        return False
+    return conn.execute("SELECT 1 FROM shifts WHERE worker_id=? AND id<>? AND lat=? AND lng=? AND start<=? LIMIT 1",
+                        (s["worker_id"], s["id"], s["lat"], s["lng"], s["start"])).fetchone() is not None
 
 
 def worker_shifts(conn, worker_id: int, month: str = None) -> list:

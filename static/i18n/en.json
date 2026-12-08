@@ -717,6 +717,8 @@
   "tm_al_ot72_sub": "{h}h this month",
   "tm_al_selfie": "{name} sent the same selfie photo as before",
   "tm_al_selfie_sub": "{day} · ask to see them on site",
+  "tm_al_location": "{name}'s location was exactly the same as before",
+  "tm_al_location_sub": "{day} · a fake-location app? Ask to see them on site",
   "tm_al_notin": "{name} hasn't checked in today",
   "tm_al_dispute": "Open dispute: {name}, {day}",
   "tm_al_dispute_sub": "Report by {mgr} · worker replied · {n} co-workers confirmed",

@@ -188,3 +188,15 @@ def test_voice_note_read_by_gemini_first_trained_reader_as_fallback(monkeypatch)
     monkeypatch.setattr(ai, "call_saksi", lambda p: '{"english": "x", "issue": "made_up"}')
     with pytest.raises(ai.AIError):
         ai._read_note("TASK: note\nlang: bn\n...")
+
+
+def test_same_gps_point_again_is_flagged(client, t):
+    """A fake-location app sends the very same point every day; a real GPS fix moves a little."""
+    first = checkin(client, t["rahim"], "2026-12-09T07:00").get_json()
+    assert first["location_reused"] is False
+    client.post(f"/api/shifts/{first['id']}/checkout", json={"end": "2026-12-09T08:00", "set_by_worker": True},
+                headers=h(t["rahim"]))
+    again = checkin(client, t["rahim"], "2026-12-09T09:00").get_json()        # TUAS again, to every decimal
+    assert again["location_reused"] is True
+    A = client.get("/api/team/alerts", headers=h(t["manager"])).get_json()
+    assert [a["shift_id"] for a in A if a["kind"] == "location"] == [again["id"]]

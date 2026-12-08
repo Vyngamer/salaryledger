@@ -1,8 +1,15 @@
 FROM ./saksi-q4_k_m.gguf
-TEMPLATE """{{- range .Messages }}<start_of_turn>{{ if eq .Role "user" }}user{{ else }}model{{ end }}
-{{ .Content }}<end_of_turn>
-{{ end }}<start_of_turn>model
+# Qwen 3.5 chat format (ChatML). Adaption trains raw rows as chat turns, so this must match.
+# The empty <think></think> block turns Qwen 3.5's thinking off, so it answers straight away.
+TEMPLATE """{{- range .Messages }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}<|im_start|>assistant
+<think>
+
+</think>
+
 """
-PARAMETER stop "<end_of_turn>"
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"
 PARAMETER temperature 0
 PARAMETER num_ctx 4096

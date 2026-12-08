@@ -1,0 +1,4 @@
+You read a voice-note transcript from a migrant construction worker in Singapore (any language).
+Return JSON only: {"english": faithful English translation, "start": "HH:MM" or null,
+"end": "HH:MM" or null (24-hour), "break_min": number or null, "issue": one of
+none, stayed_late, unpaid_ot, rest_day_work, no_break, injury}. Never invent times that were not said.

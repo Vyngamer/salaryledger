@@ -10,19 +10,18 @@
   let worker = null;
 
   // ---------- text ----------
+  // A worker who picked Bengali, Tamil, Burmese or Chinese sees the whole app in that language (English only
+  // where a line has no translation yet). The EN / own-language switch in the app bar flips to English.
+  const native = () => LANG !== "en" && showL2();
   function t(key, vars = {}) {
-    let s = STR[key] ?? key;
+    let s = (native() && L2[key]) || STR[key] || key;
     for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
     return s;
   }
-  // Second-language line for bilingual labels ("" when the language is English or the text is missing).
-  function l2(key, vars = {}) {
-    if (LANG === "en" || !L2[key] || !showL2()) return "";
-    let s = L2[key];
-    for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
-    return s;
-  }
-  // EN / বাংলা switch on Today: show the worker's language under English, or English only.
+  // Second line under English labels. Not used any more: the whole app shows one language (t() above).
+  // Kept so screens can still call it; always "".
+  function l2() { return ""; }
+  // EN / বাংলা switch in the app bar: true = the worker's own language, false = English.
   function showL2() { try { return JSON.parse(localStorage.getItem("saksi.showL2") ?? "true"); } catch { return true; } }
   async function setLang(code) {
     LANG = code; store.set("lang", code);
@@ -30,11 +29,14 @@
     document.documentElement.lang = code;
   }
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  // Dates and times in the worker's language, with 0-9 digits so they match the dollar amounts.
+  const LOCALES = { bn: "bn-u-nu-latn", ta: "ta-u-nu-latn", my: "my-u-nu-latn", zh: "zh-SG" };
+  const loc = () => (native() && LOCALES[LANG]) || "en-SG";
   const money = (n) => "$" + Number(n).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const d = (iso) => new Date(iso);
-  const time = (iso) => iso ? d(iso).toLocaleTimeString("en-SG", { hour: "numeric", minute: "2-digit" }) : "—";
-  const dayLabel = (iso) => d(iso).toLocaleDateString("en-SG", { weekday: "long", day: "numeric", month: "short" });
-  const monthLabel = (ym) => new Date(ym + "-01T00:00").toLocaleDateString("en-SG", { month: "long", year: "numeric" });
+  const time = (iso) => iso ? d(iso).toLocaleTimeString("en-SG", { hour: "numeric", minute: "2-digit" }) /* short "8:02 am" in every language */ : "—";
+  const dayLabel = (iso) => d(iso).toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "short" });
+  const monthLabel = (ym) => new Date(ym + "-01T00:00").toLocaleDateString(loc(), { month: "long", year: "numeric" });
   const hours = (s) => s.end ? Math.max(0, (d(s.end) - d(s.start)) / 3.6e6 - (s.break_min || 0) / 60) : 0;
   const fmtH = (h) => (Math.round(h * 10) / 10).toString();
   const thisMonth = () => API.today().slice(0, 7);
@@ -190,9 +192,9 @@
     const day = profile().pay_day || 7, td = d(API.today() + "T00:00");
     let p = new Date(td.getFullYear(), td.getMonth(), day);
     if (p <= td) p = new Date(td.getFullYear(), td.getMonth() + 1, day);
-    return { date: p, label: p.toLocaleDateString("en-SG", { day: "numeric", month: "short" }), inDays: Math.round((p - td) / 864e5) };
+    return { date: p, label: p.toLocaleDateString(loc(), { day: "numeric", month: "short" }), inDays: Math.round((p - td) / 864e5) };
   }
-  const dayShort = (iso) => d(iso).toLocaleDateString("en-SG", { weekday: "short", day: "numeric" });
+  const dayShort = (iso) => d(iso).toLocaleDateString(loc(), { weekday: "short", day: "numeric" });
   const roundDollars = (n) => "$" + Math.round(n).toLocaleString("en-SG");
 
   screens.home = async () => {
@@ -213,7 +215,7 @@
 
     main.innerHTML = `
       <div>
-        <p class="muted small">${esc(d(API.today() + "T12:00").toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }).replace(",", ""))}</p>
+        <p class="muted small">${esc(d(API.today() + "T12:00").toLocaleDateString(loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", ""))}</p>
         <h1>${t(titleKey, { name: first })}</h1>
         ${biLine(titleKey, { name: first })}
       </div>
@@ -245,7 +247,7 @@
 
   function monthCard(all, fresh) {
     const p = profile(), tot = monthTotals(all), pay = nextPayday();
-    const monthName = d(thisMonth() + "-01T00:00").toLocaleDateString("en-SG", { month: "long" });
+    const monthName = d(thisMonth() + "-01T00:00").toLocaleDateString(loc(), { month: "long" });
     // GUESS: the hours bar is measured against a full month of normal days (hours a day x working days in the month).
     const [y, m] = thisMonth().split("-").map(Number);
     const dim = new Date(y, m, 0).getDate();
@@ -356,7 +358,7 @@
       const a = g.from.getDate(), b = g.to, sameMonth = true;
       // show the whole Mon–Sun week for the current week, as in the design ("7–13 Dec")
       const end = g.wk === ymd(thisMon) ? new Date(thisMon.getFullYear(), thisMon.getMonth(), thisMon.getDate() + 6) : b;
-      const endTxt = end.toLocaleDateString("en-SG", { day: "numeric", month: "short" });
+      const endTxt = end.toLocaleDateString(loc(), { day: "numeric", month: "short" });
       return `${a}–${endTxt}`;
     };
     return groups.filter((g) => g.rows.length).reverse().map((g) => {
@@ -481,7 +483,7 @@
   const yest = () => { const x = d(API.today() + "T12:00"); x.setDate(x.getDate() - 1); return ymd(x); };
   const nowMin = () => d(API.now());
   const elapsedMin = (start) => Math.max(0, Math.round((nowMin() - d(start)) / 60000));
-  const dateLine = (iso) => d(iso).toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+  const dateLine = (iso) => d(iso).toLocaleDateString(loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
   const tick = (txt) => `<span class="tickl">✓ ${txt}</span>`;
 
   // Is a point inside the site? Uses the boundary polygon (lat, lng corners) when the API gives one, else radius_m.
@@ -586,7 +588,7 @@
       </div>
       <div class="loc-sheet">
         <div class="row between"><b class="loc-title">${t("location")}</b><span class="loc-state ${label[1]}">${label[0]}</span></div>
-        <div><b>${esc(s.address || s.name || "")}</b><div class="tiny">${s.lot ? `Land lot ${esc(s.lot)} · ` : ""}${esc(s.area || "")}</div></div>
+        <div><b>${esc(s.address || s.name || "")}</b><div class="tiny">${s.lot ? `${t("land_lot", { lot: esc(s.lot) })} · ` : ""}${esc(s.area || "")}</div></div>
         ${msg}
         <div class="times"><div><span class="tiny">${t("check_in")}</span><b class="${ciT.startsWith("--") ? "dim" : ""}">${ciT}</b></div><div><span class="tiny">${t("check_out")}</span><b class="${coT.startsWith("--") ? "dim" : ""}">${coT}</b></div></div>
         ${btn}
@@ -862,7 +864,7 @@
   function shiftItem(s) {
     const dt = d(s.start);
     return `<div class="shift-item">
-      <div class="date"><div class="d">${dt.getDate()}</div><div class="w">${dt.toLocaleDateString("en-SG", { weekday: "short" })}</div></div>
+      <div class="date"><div class="d">${dt.getDate()}</div><div class="w">${dt.toLocaleDateString(loc(), { weekday: "short" })}</div></div>
       <div class="body">
         <div class="row between"><b>${time(s.start)} – ${s.end ? time(s.end) : t("now")}</b><span class="badge ${s.status}">${t("st_" + s.status)}</span></div>
         <div class="tiny">${s.end ? t("h_worked", { h: fmtH(hours(s)) }) + " · " : ""}${esc(s.site)}${s.rest_day ? " · " + t("rest_day") : ""}${s.end_set_by === "worker" ? " · " + t("set_by_you") : ""}</div>
@@ -889,8 +891,8 @@
   };
   // The month to check: last month (pay for a month is paid by the 7th of the next one).
   const payMonth = () => { const td = d(API.today() + "T00:00"), p = new Date(td.getFullYear(), td.getMonth() - 1, 1); return `${p.getFullYear()}-${String(p.getMonth() + 1).padStart(2, "0")}`; };
-  const monthOnly = (ym) => d(ym + "-01T00:00").toLocaleDateString("en-SG", { month: "long" });
-  const dayMon = (dt) => dt.toLocaleDateString("en-SG", { day: "numeric", month: "short" });
+  const monthOnly = (ym) => d(ym + "-01T00:00").toLocaleDateString(loc(), { month: "long" });
+  const dayMon = (dt) => dt.toLocaleDateString(loc(), { day: "numeric", month: "short" });
   // Checks done on this phone, by month: { status, owed, raised, sent_at, reply_due }
   const payChecks = () => store.get("payChecks", {}) || {};
   const saveCheck = (m, v) => store.set("payChecks", { ...payChecks(), [m]: { ...(payChecks()[m] || {}), ...v } });
@@ -1275,7 +1277,7 @@
     window.scrollTo(0, 0);
     $("#topbar").hidden = true; setTab(null);
     const dir = s.raised === "director";
-    const sent = d(s.sent_at), when = `${sent.toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(s.sent_at)}`;
+    const sent = d(s.sent_at), when = `${sent.toLocaleDateString(loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(s.sent_at)}`;
     main.innerHTML = `
       <span class="res-ic ok big">${PI.send}</span>
       <div><h1>${dir ? t("ps_sent_director") : t("ps_sent_ngo", { ngo: esc(s.ngo || "TWC2") })}</h1>${dir ? biLine("ps_sent_director") : biLine("ps_sent_ngo", { ngo: esc(s.ngo || "TWC2") })}
@@ -1430,6 +1432,7 @@
       <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>
       <span class="spacer"></span>
       ${toggle ? `<button class="lang-toggle" id="langT" aria-label="${t("lang_toggle")}"><span class="${showL2() ? "" : "on"}">EN</span> / <span class="${showL2() ? "on" : ""}">${LANG_NATIVE[LANG]}</span></button>` : ""}`;
+    document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t(el.dataset.t))); // tab bar, offline bar
     $("#menu", bar).onclick = menuSheet;
     $("#demoBtn", bar).onclick = demoPanel;
     $("#langT", bar)?.addEventListener("click", () => { store.set("showL2", !showL2()); route(); });

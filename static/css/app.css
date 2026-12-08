@@ -14,7 +14,7 @@
   --card: #FFFFFF;
   --line: #E1E4E2;
   --radius: 16px;
-  --head: "Space Grotesk", system-ui, sans-serif;
+  --head: "Space Grotesk", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Myanmar", "Noto Sans SC", system-ui, sans-serif;
   --body: "Inter", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Myanmar", "Noto Sans SC", system-ui, sans-serif;
   --safe-b: env(safe-area-inset-bottom, 0px);
 }
@@ -558,3 +558,9 @@ b.ok { color: var(--green); }
 .lockline { display: flex; gap: 6px; align-items: center; color: var(--ink-3); margin: 0; }
 .chips[hidden] { display: none; }
 .ob-foot.sticky { position: sticky; bottom: 0; z-index: 5; margin-left: -18px; margin-right: -18px; padding: 14px 18px calc(4px + var(--safe-b)); background: linear-gradient(rgba(242,243,242,0), var(--ground) 14px); }
+/* Longer text in Bengali, Tamil, Burmese: let the right-hand columns wrap instead of spilling out */
+.lang-toggle, .pill-mock { white-space: nowrap; }
+.srow .mid b { white-space: nowrap; }
+html:not([lang=en]) .srow .ot { white-space: normal; text-align: right; max-width: 34%; }
+html:not([lang=en]) .pay-row .right.nw { white-space: normal; max-width: 40%; flex: 0 1 auto; }
+html:not([lang=en]) h1, html:not([lang=en]) h2, html:not([lang=en]) h3 { letter-spacing: 0; }

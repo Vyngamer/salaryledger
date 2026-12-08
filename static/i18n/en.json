@@ -236,7 +236,7 @@
   "ob_pin_try_left": "1 try left.",
   "ob_pin_locked": "Too many wrong PINs. Reset your PIN with an SMS code.",
   "menu": "Menu",
-  "lang_toggle": "Show my language under English",
+  "lang_toggle": "Switch between English and my language",
   "start_shift": "Start today's shift",
   "on_shift_title": "You're on shift",
   "good_morning": "Good morning, {name}",
@@ -491,5 +491,6 @@
   "ps_tl_decision": "Decision",
   "ps_tl_decision_sub": "Paid, or explained",
   "ps_next_ngo": "No reply in 7 days, or you don't agree? You can send it to a free caseworker at TWC2 or MWC with one tap.",
-  "ps_stays": "Your record stays with you, even if you change jobs."
+  "ps_stays": "Your record stays with you, even if you change jobs.",
+  "land_lot": "Land lot {lot}"
 }

@@ -115,7 +115,7 @@ window.Onboarding = (function () {
   function details() {
     const { t, $ } = S();
     const d = { hours_per_day: 8, pay_day: 7, days_per_week: 6, ...draft.get() };
-    const ord = (n) => n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
+    const ord = (n) => S().lang !== "en" ? String(n) : n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
     frame(`
       <p class="muted small">${t("ob_details_intro")}</p>
       <form class="card stack ob-form" id="f" novalidate>

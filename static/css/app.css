@@ -388,6 +388,13 @@ main:has(.map-wrap) { padding: 0 0 calc(18px + var(--safe-b)); gap: 0; min-heigh
 .cam-hint { position: absolute; bottom: 14px; z-index: 2; color: #fff; font-size: 13px; }
 .shutter { align-self: center; width: 70px; height: 70px; border-radius: 50%; border: 4px solid var(--orange); background: #fff; cursor: pointer; box-shadow: inset 0 0 0 4px #fff, inset 0 0 0 40px #fff; }
 .shutter:active { background: #FFE3D6; }
+/* Camera screens (selfie, payslip photo) fit the visible screen: the camera takes the height that is
+   left, so the shutter never sits under Android's navigation bar or the browser's toolbar. dvh is the
+   height actually visible; vh on Android Chrome counts the toolbar as if it were hidden. */
+.app:has(main > .cam) { height: 100vh; height: 100dvh; min-height: 0; }
+main:has(> .cam) { min-height: 0; padding-bottom: calc(16px + var(--safe-b)); }
+main > .cam { flex: 1 1 0; height: auto; min-height: 200px; }
+main > .shutter { flex: none; }
 .done-ic { width: 52px; height: 52px; border-radius: 14px; background: var(--green-bg); color: var(--green); display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; margin-top: 14px; }
 .card.sum, .card.proof { padding: 8px 16px; }
 .card.sum .r, .card.proof .r { display: flex; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }

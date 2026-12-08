@@ -14,5 +14,6 @@ ai/logs/
 ai/*.tgz
 ai/*.gguf
 ai/saksi-adapter/
+ai/.bin/
 .DS_Store
 ai/data/train.jsonl

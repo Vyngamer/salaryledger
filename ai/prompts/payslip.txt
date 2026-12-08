@@ -3,3 +3,8 @@ month (YYYY-MM), basic, ot_hours, ot_pay, rest_days_worked, rest_day_pay, deduct
 Numbers are plain numbers (no $ or commas). If a value is unreadable (###, smudged, blank) or the line
 is not on the payslip, set it to null and put its key in "missing". Never guess or calculate a number.
 "deductions" is the total deductions line, not a single item. Allowances are not part of any key.
+"basic" is the month's basic pay amount. If the payslip shows a daily or hourly rate and the days or
+hours worked, use the basic pay amount printed for the month, not the rate. "net" is the amount paid
+after deductions (net pay, net total). "ot_hours" is the number of overtime hours worked, never the
+overtime rate per hour; "ot_pay" is the overtime amount paid. In a table with HOURS, RATE and AMOUNT
+columns, take ot_hours from the hours column and ot_pay from the amount column of the overtime row.

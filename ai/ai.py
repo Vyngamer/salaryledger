@@ -16,8 +16,8 @@ Who does what:
     SAKSI_MODEL=saksi-reader
     GEMINI_API_KEY=...        GEMINI_MODEL=gemini-3.5-flash-lite
     DEMO_MODE=false
-    AI_TIMEOUT=20             seconds for one HTTP call
-    AI_BUDGET=45              seconds for a whole public call, retries included
+    AI_TIMEOUT=35             seconds for one HTTP call
+    AI_BUDGET=60              seconds for a whole public call, retries included (the app waits 90 s)
 Standard library only (urllib). No google-genai.
 """
 import base64
@@ -26,7 +26,11 @@ import functools
 import json
 import mimetypes
 import os
+import platform
 import re
+import shutil
+import subprocess
+import threading
 import time
 import urllib.request
 
@@ -34,21 +38,30 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPTS = os.path.join(HERE, "prompts")
 DEMO = os.path.join(HERE, "demo_answers")
 LOG = os.path.join(HERE, "logs", "ai_errors.log")
+MAC_OCR_SRC = os.path.join(HERE, "ocr_mac.swift")
+MAC_OCR_BIN = os.path.join(HERE, ".bin", "ocr_mac")
 # Time limits, read at call time so a .env loaded after import still applies.
-#   AI_TIMEOUT: seconds for one HTTP call (default 20)
+#   AI_TIMEOUT: seconds for one HTTP call (default 35; reading a phone photo can take 15 s)
 #   AI_BUDGET : seconds for a whole extract_payslip / transcribe / summarise_case call,
-#               retries included (default 45, under the app's 60 s wait)
+#               retries included (default 60, under the app's 90 s wait)
 _deadline = contextvars.ContextVar("ai_deadline", default=None)
 
 PAYSLIP_KEYS = ["month", "basic", "ot_hours", "ot_pay", "rest_days_worked",
                 "rest_day_pay", "deductions", "net"]
-RANGES = {"basic": (300, 5000), "ot_hours": (0, 200), "ot_pay": (0, 5000), "rest_days_worked": (0, 10),
-          "rest_day_pay": (0, 3000), "deductions": (0, 3000), "net": (0, 10000)}
+# What a real monthly payslip can show. A value outside its range is not a reading of that line
+# (a "basic" of $20 is a daily rate, not the month's basic pay), so it is never kept as that line.
+RANGES = {"basic": (300, 50000), "ot_hours": (0, 300), "ot_pay": (0, 50000), "rest_days_worked": (0, 31),
+          "rest_day_pay": (0, 50000), "deductions": (0, 50000), "net": (0, 100000)}
 ISSUES = {"none", "stayed_late", "unpaid_ot", "rest_day_work", "no_break", "injury"}
 
 
 class AIError(Exception):
     pass
+
+
+class AIBusy(AIError):
+    """The photo may be fine, but an AI service needed to read it did not answer (busy, offline,
+    too slow). The worker should try again, not retake the photo."""
 
 
 def _env(key, default=""):
@@ -72,7 +85,7 @@ def _remaining():
 
 
 def _call_timeout():
-    per_call = float(_env("AI_TIMEOUT", "20"))
+    per_call = float(_env("AI_TIMEOUT", "35"))
     left = _remaining()
     if left is None:
         return per_call
@@ -85,7 +98,7 @@ def _budget(fn):
     """Give one public call AI_BUDGET seconds in total, then it falls back."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        token = _deadline.set(time.monotonic() + float(_env("AI_BUDGET", "45")))
+        token = _deadline.set(time.monotonic() + float(_env("AI_BUDGET", "60")))
         try:
             return fn(*args, **kwargs)
         finally:
@@ -161,9 +174,15 @@ def _nonempty(text):
 
 
 def _with_retry(where, fn, check):
-    """One try, one retry, then log and raise. check() raises AIError with a reason."""
+    """One try, one retry, then log and raise. check() raises AIError with a reason.
+    The retry waits a moment first: Gemini's 503 "busy" answers usually clear within a second or two."""
     last = None
-    for _ in range(2):
+    for attempt in range(2):
+        if attempt:
+            left = _remaining()
+            if left is not None and left < 8:
+                break
+            time.sleep(1.5)
         try:
             result = fn()
             check(result)
@@ -174,17 +193,173 @@ def _with_retry(where, fn, check):
     raise AIError(f"{where} failed: {last}")
 
 
+# ------------------------------------------------------------------ reading text off a photo
+# On a Mac (the demo laptop) the photo is read by Apple's own text recognition, on the laptop: about a
+# second, no network. Gemini was taking 3 to 80 seconds a photo when busy, or failing with 503.
+# Gemini still reads PDFs, photos the Mac finds no numbers on (handwriting), and everything off a Mac.
+_build_lock = threading.Lock()
+
+
+def _mac_ocr_ready():
+    """Path of the compiled reader, or None. The first call on a Mac starts compiling it in the
+    background (about a minute); prepare() does that when the app starts."""
+    if platform.system() != "Darwin" or _env("MAC_OCR", "true") != "true":
+        return None
+    if os.path.exists(MAC_OCR_BIN) and os.path.getmtime(MAC_OCR_BIN) >= os.path.getmtime(MAC_OCR_SRC):
+        return MAC_OCR_BIN
+    if shutil.which("swiftc") and _build_lock.acquire(blocking=False):
+        def build():
+            try:
+                os.makedirs(os.path.dirname(MAC_OCR_BIN), exist_ok=True)
+                tmp = MAC_OCR_BIN + ".tmp"
+                r = subprocess.run(["swiftc", "-O", MAC_OCR_SRC, "-o", tmp], capture_output=True, text=True, timeout=600)
+                if r.returncode == 0:
+                    os.replace(tmp, MAC_OCR_BIN)
+                else:
+                    _log("mac_ocr_build", r.stderr[-500:])
+            except Exception as e:  # noqa: BLE001
+                _log("mac_ocr_build", e)
+            finally:
+                _build_lock.release()
+        threading.Thread(target=build, daemon=True).start()
+    return None
+
+
+def prepare():
+    """Called once when the app starts: gets the Mac text reader compiled before the first payslip."""
+    _mac_ocr_ready()
+
+
+def _rows(pieces):
+    """Vision's pieces of text -> lines. Pieces whose middles sit at the same height form one row,
+    read left to right and joined with " | ", the way a person reads a payslip table."""
+    pieces = sorted(pieces, key=lambda p: p["y"] + p["h"] / 2)
+    rows = []
+    for p in pieces:
+        mid = p["y"] + p["h"] / 2
+        if rows:
+            row = rows[-1]
+            ref = sum(q["y"] + q["h"] / 2 for q in row) / len(row)
+            tol = 0.5 * min(min(q["h"] for q in row), p["h"])
+            if abs(mid - ref) <= tol:
+                row.append(p)
+                continue
+        rows.append([p])
+    return "\n".join(" | ".join(q["t"] for q in sorted(row, key=lambda q: q["x"])) for row in rows)
+
+
+def mac_ocr(image_path):
+    """Text on the photo, rows rebuilt, or None if the Mac reader isn't available or fails."""
+    exe = _mac_ocr_ready()
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, image_path], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise AIError(r.stderr.strip()[-300:] or "failed")
+        pieces = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+    except Exception as e:  # noqa: BLE001
+        _log("mac_ocr", e)
+        return None
+    return _rows(pieces)
+
+
+def _photo_text(image_path):
+    """Raw text of a payslip photo or PDF: the Mac's reader first, Gemini if that finds no numbers."""
+    if not image_path.lower().endswith(".pdf"):
+        text = mac_ocr(image_path)
+        if text and re.search(r"\d", text):
+            return text
+    return _with_retry("payslip_ocr", lambda: call_gemini(
+        ["Copy every line of text on this payslip exactly as printed, top to bottom. "
+         "Write ### for anything you cannot read. Do not add, fix or calculate anything.",
+         "file:" + image_path]), _nonempty)
+
+
 # ------------------------------------------------------------------ payslip
 def _check_payslip(fig):
+    """The reply has the right shape. Odd values are not checked here: see _odd_lines."""
+    if not isinstance(fig, dict):
+        raise AIError("reply is not an object")
     for k in PAYSLIP_KEYS + ["missing"]:
         if k not in fig:
             raise AIError(f"missing key {k}")
-    if fig["month"] is not None and not re.fullmatch(r"\d{4}-\d{2}", str(fig["month"])):
-        raise AIError("month not YYYY-MM")
+
+
+def _printed_numbers(text):
+    """Every number printed in the text, as floats: "$1,314.68" -> 1314.68, "26" -> 26.0."""
+    out = set()
+    for m in re.finditer(r"\d[\d,]*(?:\.\d+)?", text or ""):
+        try:
+            out.add(round(float(m.group(0).replace(",", "")), 2))
+        except ValueError:
+            pass
+    return out
+
+
+def _odd_lines(fig, raw_text=None):
+    """Keys whose value can't be that payslip line. An empty list means the reading makes sense.
+    A value is odd if it is not a number, is outside RANGES, is also listed as missing (the reader
+    wasn't sure), or is not printed anywhere on the payslip (the reader may never calculate or guess;
+    0 is allowed, since a blank or "-" line means nothing was paid). Overtime hours equal to the
+    overtime pay means one number was put in both lines."""
+    odd = []
+    if fig.get("month") is not None and not re.fullmatch(r"\d{4}-\d{2}", str(fig["month"])):
+        odd.append("month")
+    unsure = set(fig.get("missing") or [])
+    printed = _printed_numbers(raw_text) if raw_text is not None else None
     for k, (lo, hi) in RANGES.items():
-        v = fig[k]
-        if v is not None and not (isinstance(v, (int, float)) and lo <= v <= hi):
-            raise AIError(f"{k}={v} outside {lo}-{hi}")
+        v = fig.get(k)
+        if v is None:
+            continue
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo <= v <= hi or k in unsure:
+            odd.append(k)
+        elif printed is not None and v != 0 and round(float(v), 2) not in printed:
+            odd.append(k)
+    hours, pay = fig.get("ot_hours"), fig.get("ot_pay")
+    if "ot_hours" not in odd and hours and pay and hours == pay:
+        odd.append("ot_hours")
+    return odd
+
+
+SECOND_LOOK = ("The text below was copied from the photo by a machine. It can have misread numbers and "
+               "table rows broken apart. The photo is what counts: read every figure from the photo.")
+
+
+def _read_figures(raw_text, image_path):
+    """Raw payslip text -> figures. Saksi Reader (the trained model) reads the text first. It learned
+    from tidy payslips, so on an unusual layout it can take the wrong number (a daily rate as the basic
+    pay). When its reading has a line that can't be right, or it fails, Gemini looks at the photo itself
+    as a second opinion (the copied text can be wrong too). Whatever is still odd after that is set to
+    null and listed as missing: the worker sees "not found" for that line, never a wrong number."""
+    task = "TASK: payslip\n" + raw_text.strip()
+    # (where, ask, text the numbers must be printed in; None for a reader that looks at the photo)
+    readers = [("payslip_read", lambda: _understand(task, "payslip.txt"), raw_text)]
+    if _env("GEMINI_API_KEY"):
+        readers.append(("payslip_read_photo", lambda: call_gemini(
+            [_prompt_file("payslip.txt"), SECOND_LOOK, task, "file:" + image_path]), None))
+    photo_failed = False
+    for where, ask, printed_in in readers:
+        try:
+            fig = _with_retry(where, lambda: _json_from(ask()), _check_payslip)
+        except AIError:
+            photo_failed = printed_in is None
+            continue
+        odd = _odd_lines(fig, printed_in)
+        if not odd:
+            return fig
+        _log(where, f"odd lines {odd}: " + ", ".join(f"{k}={fig.get(k)}" for k in odd))
+        if printed_in is None:
+            # Gemini looked at the photo itself: its other lines stand, the odd ones become "not found".
+            for k in odd:
+                fig[k] = None
+            fig["missing"] = sorted(set(fig.get("missing") or []) | set(odd))
+            return fig
+    # Only a reading of the text that got a line impossible, or none at all. Such a reading misread the
+    # layout, so none of its numbers are shown.
+    if photo_failed:
+        raise AIBusy("the second look at the photo did not answer")
+    raise AIError("the payslip text could not be read")
 
 
 @_budget
@@ -192,16 +367,21 @@ def extract_payslip(image_path):
     if _env("DEMO_MODE") == "true":
         return _demo("payslip.json")
     try:
-        raw_text = _with_retry("payslip_ocr", lambda: call_gemini(
-            ["Copy every line of text on this payslip exactly as printed, top to bottom. "
-             "Write ### for anything you cannot read. Do not add, fix or calculate anything.",
-             "file:" + image_path]), _nonempty)
-        fig = _with_retry("payslip_read",
-                          lambda: _json_from(_understand("TASK: payslip\n" + raw_text.strip(), "payslip.txt")),
-                          _check_payslip)
+        raw_text = _photo_text(image_path)
+    except AIError as e:
+        # No text at all: the network or Gemini is down. Only then may the stage demo show the
+        # sample payslip's figures; a payslip that was read is never swapped for the sample.
+        if _env("DEMO_FALLBACK", "true") == "true":
+            return _demo("payslip.json")
+        raise AIBusy(str(e)) from e
+    try:
+        fig = _read_figures(raw_text, image_path)
+    except AIBusy:
+        raise
     except AIError:
-        return _demo("payslip.json") if _env("DEMO_FALLBACK", "true") == "true" else None
+        return None
     missing = sorted({k for k in PAYSLIP_KEYS if fig.get(k) is None} | set(fig.get("missing") or []))
+    missing = [k for k in missing if k in PAYSLIP_KEYS]
     fig["missing"] = missing
     # Confidence is decided by code, not by the model: fewer unreadable fields, higher confidence.
     fig["confidence"] = round(max(0.3, 0.95 - 0.12 * len(missing)), 2)

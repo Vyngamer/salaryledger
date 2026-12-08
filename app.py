@@ -661,9 +661,13 @@ def payslip_json(row, conn=None):
 
 
 def read_payslip(path):
-    """ai.extract_payslip(), or None if it fails in a way ai.py does not catch."""
+    """ai.extract_payslip(), or None if it fails in a way ai.py does not catch.
+    503 ai_busy when the AI service needed to read it did not answer: the photo may be fine, try again."""
     try:
         return ai.extract_payslip(path)
+    except ai.AIBusy:
+        app.logger.warning("payslip reading: AI service busy or offline")
+        fail(503, "The payslip reader is busy. Your photo was not lost. Please try again.", "ai_busy")
     except Exception:  # noqa: BLE001  an AI failure must not crash the route
         app.logger.exception("ai.extract_payslip failed")
         return None
@@ -694,7 +698,9 @@ def payslip_check():
             fail(400, "send a payslip photo, or month and payment_method when there is no payslip")
         figures = {"no_payslip": True, "payment_method": b.get("payment_method") or "cash",
                    "amount_paid": num(b.get("amount_paid"), "amount_paid"), "pay_date": b.get("pay_date")}
-    month = b.get("month") or figures.get("month") or db.now().strftime("%Y-%m")
+    # The month printed on the payslip wins over the month the worker picked in the app: a worker who
+    # uploads October's payslip while checking November gets October's check, not a false shortfall.
+    month = (figures.get("month") if photo else None) or b.get("month") or db.now().strftime("%Y-%m")
     figures.setdefault("month", month)
 
     shifts = db.worker_shifts(conn, worker["id"], month)
@@ -1050,6 +1056,7 @@ def ensure_db():
 if __name__ == "__main__":
     import sys
     ensure_db()
+    ai.prepare()  # on a Mac: compile the local payslip reader in the background (first run only)
     if "--https" in sys.argv:
         # Self-signed HTTPS for a phone on the same Wi-Fi (needs: pip install cryptography).
         # The phone warns about the certificate once. A cloudflared/ngrok tunnel is better for the demo.

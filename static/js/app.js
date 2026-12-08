@@ -1135,7 +1135,7 @@
   };
 
   // P3: Reading your payslip. The ticks are paced on a timer (the API answers once, at the end), so they
-  // only show the AI is still working; the last step waits for the real answer (up to ~30 s).
+  // only show the AI is still working; the last step waits for the real answer (up to 90 s).
   const READ_STEPS = ["ps_step_1", "ps_step_2", "ps_step_3", "ps_step_4"];
   async function readPayslip(input) {
     const run = Date.now();
@@ -1174,7 +1174,7 @@
       if (!live()) return;
       if (err.code === "photo_unreadable" || err.code === "photo_unclear") return unreadable();
       $("#topbar").hidden = false; setTop({ title: t("ps_title"), back: "#payslip" });
-      const slow = err.code === "timeout";
+      const slow = err.code === "timeout" || err.code === "ai_busy";
       main.innerHTML = `<div class="status-banner bad"><div class="icon">${slow ? "⏱" : "⚠"}</div><div><h2>${t(slow ? "slow_title" : "error_generic")}</h2>
           ${slow ? `<p>${t("slow_body")}</p>` : API.SOURCE !== "mock" ? `<p class="small">${esc(err.message)}</p>` : ""}</div></div>
         <button class="btn primary" data-go="${input.src}">${t("try_again")}</button>`;

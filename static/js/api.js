@@ -323,7 +323,7 @@
       const pdf = file.type === "application/pdf";
       f.append("photo", file, file.name || (pdf ? "payslip.pdf" : "payslip.jpg")); // a PDF goes in the same field
       f.append("month", month);
-      return toPayslip(await http("POST", "/api/payslips", f, 60000));
+      return toPayslip(await http("POST", "/api/payslips", f, 90000));
     }, async () => {
       await sleep(5200); // long enough to see the reading steps
       const all = await mockFile("payslip"), scenario = demo().payslip || "owed";

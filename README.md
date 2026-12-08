@@ -118,8 +118,10 @@ Vincent's dashboards may cover the same ground; these are here so the demo runs 
   camera app) or **Upload a file** (`#payfile`, PDF or picture, up to 10 MB, a guess), and Past checks.
 - **Reading your payslip…**: a scan animation and 4 steps. The ticks run on a timer because the API answers once;
   the last step waits for the real answer (up to ~30 s, "taking a bit longer" after 15 s).
-- **Is this right?** lists what the AI read. "No, something is wrong" opens **Fix the details**: lines the AI was
-  unsure about (confidence under 0.8) or couldn't read open ready to type; "Save and check again" calls the recheck.
+- **Is this right?** lists what the AI read. "No, something is wrong" opens **Something wrong or missing?**: the
+  worker never types figures in (every number comes from the payslip, so the employer can't say it was made up).
+  It lists unsure or unread lines and offers **Retake photo** or **Upload again**; if a line couldn't be read,
+  **Go on with what was read** runs the check with that line marked "not shown", never counted as $0.
 - **Your pay is $146.43 short**: payslip vs Saksi record, differing lines in red, and how the overtime adds up.
   **You were paid right** shows how the pay adds up and the hourly rate.
 - **Raise this**: project director or a free caseworker (TWC2 or MWC), the message we send, what's attached, an

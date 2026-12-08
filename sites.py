@@ -97,7 +97,11 @@ def worker_site(conn, worker):
 def day_pass_site(conn, worker_id, date):
     row = conn.execute("SELECT s.* FROM day_passes p JOIN sites s ON s.id=p.site_id "
                        "WHERE p.worker_id=? AND p.date=?", (worker_id, date)).fetchone()
-    return dict(row) if row else None
+    if row is None:
+        return None
+    s = dict(row)
+    s["boundary"] = _boundary(s)  # a list, as worker_site gives it (the phone checks it too)
+    return s
 
 
 def check(conn, worker, lat, lng, date):

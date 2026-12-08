@@ -268,6 +268,10 @@ def test_sites_and_day_pass(client, t):
                        headers=h(t["manager"])).status_code == 201
     w = client.get("/api/workers/4", headers=h(t["suresh"])).get_json()
     assert w["day_pass"]["name"] == "Punggol grass cutting" and w["site_info"]["name"] == "Tuas Block C"
+    assert w["day_pass"]["lat"] == 1.4103 and w["day_pass"]["radius_m"] == 150  # the phone checks this site too
+    # a day pass to a boundary site comes with its corners as a list, like the permanent site
+    client.post(f"/api/team/sites/{new['id']}/day-pass", json={"worker_id": 5, "date": "2026-12-09"}, headers=h(t["manager"]))
+    assert client.get("/api/workers/5", headers=h(t["manager"])).get_json()["day_pass"]["boundary"] == poly["boundary"]
     L = {x["id"]: x for x in client.get("/api/team/live", headers=h(t["manager"])).get_json()["workers"]}
     assert L[4]["state"] == "away"  # this morning's check-in was 1.2 km from Tuas, not at Punggol
     sid = suresh_shift(client)

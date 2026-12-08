@@ -101,7 +101,11 @@
     return { ...w, basic_monthly: w.basic_salary,
       site: { id: si.id ?? null, name: si.name || w.site, address: si.address || null, lot: si.lot || null, area: si.area || null,
         lat: si.lat ?? w.site_lat ?? null, lng: si.lng ?? w.site_lng ?? null,
-        radius_m: si.radius_m ?? w.site_radius_m ?? 300, shape: si.shape || "circle", boundary: si.boundary || null } };
+        radius_m: si.radius_m ?? w.site_radius_m ?? 300, shape: si.shape || "circle", boundary: si.boundary || null },
+      // Today's day pass: the manager sent the worker to another site for today (they may check in there too).
+      day_pass: w.day_pass ? { id: w.day_pass.id, name: w.day_pass.name, address: w.day_pass.address || null, lot: w.day_pass.lot || null,
+        area: w.day_pass.area || null, lat: w.day_pass.lat, lng: w.day_pass.lng, radius_m: w.day_pass.radius_m ?? 300,
+        shape: w.day_pass.shape || "circle", boundary: Array.isArray(w.day_pass.boundary) ? w.day_pass.boundary : null } : null };
   }
   // Pay check: the rules engine's names (owed_total, items[].kind, flags[].kind, status) -> the screen's.
   const ITEM = { unpaid_overtime: ["ot_underpaid", "OT at 1.5x hourly rate"],

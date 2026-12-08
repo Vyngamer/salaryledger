@@ -505,9 +505,17 @@
   const dateLine = (iso) => d(iso).toLocaleDateString(loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
   const tick = (txt) => `<span class="tickl">✓ ${txt}</span>`;
 
-  // Is a point inside the site? Uses the boundary polygon (lat, lng corners) when the API gives one, else radius_m.
+  // Is a point inside the work site, or inside the site the manager sent the worker to for today (day pass)?
+  // pass: the day-pass site when that is where the worker is.
   function siteCheck(loc) {
-    const s = site(), b = s.boundary;
+    const home = inSite(site(), loc), dp = worker.day_pass;
+    if (home.inside || !loc || !dp || dp.lat == null || dp.lng == null) return home;
+    const there = inSite(dp, loc);
+    return there.inside ? { ...there, pass: dp } : home;
+  }
+  // Is a point inside one site? Uses the boundary polygon (lat, lng corners) when the API gives one, else radius_m.
+  function inSite(s, loc) {
+    const b = s.boundary;
     if (!loc) return { inside: false, distance_m: null };
     // No work site set yet (e.g. "Register anyway"): nothing to compare with, so don't block; the location is still saved.
     if ((!Array.isArray(b) || b.length < 3) && (s.lat == null || s.lng == null)) return { inside: true, distance_m: null, nosite: true };
@@ -584,7 +592,7 @@
   }
 
   function paintLoc() {
-    const f = flow, s = site(), open = state.openShift;
+    const f = flow, s = f.check?.pass || site(), open = state.openShift;
     if (f.err === "denied" || f.err === "unsupported" || f.err === "insecure") return locOff();
     const st = !f.check && !f.err ? "checking" : f.err ? "err" : f.check.inside ? "in" : "out";
     const label = { checking: [t("loc_checking"), ""], in: [t(f.kind === "in" ? "loc_inside" : "loc_inside"), "ok"], out: [t("loc_not_in"), "bad"], err: [t("loc_no_fix"), "bad"] }[st];
@@ -613,9 +621,11 @@
         <div class="row between"><b class="loc-title">${t("location")}</b><span class="loc-state ${label[1]}">${label[0]}</span></div>
         <div><b>${esc(s.address || s.name || "")}</b><div class="tiny">${s.lot ? `${t("land_lot", { lot: esc(s.lot) })} · ` : ""}${esc(s.area || "")}</div></div>
         ${msg}
+        ${f.kind === "out" && st !== "checking" && open && !open.queued && !open.note_text ? `<div class="voice-row" id="coVoice"></div><p class="tiny">${t("co_voice_hint")}</p>`: ""}
         <div class="times"><div><span class="tiny">${t("check_in")}</span><b class="${ciT.startsWith("--") ? "dim" : ""}">${ciT}</b></div><div><span class="tiny">${t("check_out")}</span><b class="${coT.startsWith("--") ? "dim" : ""}">${coT}</b></div></div>
         ${btn}
         ${st === "out" || st === "err" ? `<button class="btn link" id="again">${t("check_loc_again")}</button>` : ""}
+        ${st === "out" ? `<button class="btn link" id="other">${t(f.kind === "in" ? "other_site_in" : "other_site_out")}</button>` : ""}
       </div>`;
     // Real OneMap map; if it can't load (offline, blocked), put the drawn map back in its place.
     if (real) {
@@ -625,8 +635,25 @@
       if (!shown) { const el = $("#locMap"); if (el) el.outerHTML = drawn + `<span class="map-attr">${t("map_drawn")}</span>`; }
     }
     $("#again")?.addEventListener("click", () => locScreen(f.kind));
+    $("#other")?.addEventListener("click", otherSite);
+    // Voice note at check-out: it must be sent before the shift is sealed (sealed shifts take no more notes).
+    if ($("#coVoice")) { if (ci.voice.state === "done") ci.voice = { state: "idle" }; renderVoice($("#coVoice"), { shift: open }); }
     $("#left")?.addEventListener("click", () => { location.hash = "#finish"; });
     $("#go")?.addEventListener("click", () => { flow.at = API.now(); selfieScreen(); });
+  }
+
+  // Working at another site today, and the manager hasn't added it (no day pass): the worker can still
+  // check in or out where they are. The location is saved as "not at the usual site" and the manager sees it.
+  function otherSite() {
+    const k = flow.kind, name = esc(site().name || "");
+    sheet(`<h2>${t(k === "in" ? "other_title_in" : "other_title_out")}</h2>
+      <p class="small">${t("other_best", { site: name })}</p>
+      <p class="small muted">${t(k === "in" ? "other_body_in" : "other_body_out", { site: name })}</p>
+      <button class="btn primary" id="oGo">${t(k === "in" ? "other_go_in" : "other_go_out")}</button>
+      <button class="btn white" id="oNo">${t("cancel")}</button>`, (el, close) => {
+      $("#oNo", el).onclick = close;
+      $("#oGo", el).onclick = () => { close(); flow.at = API.now(); selfieScreen(); };
+    });
   }
 
   function locOff() {
@@ -961,7 +988,7 @@
       <div class="date"><div class="d">${dt.getDate()}</div><div class="w">${dt.toLocaleDateString(loc(), { weekday: "short" })}</div></div>
       <div class="body">
         <div class="row between"><b>${time(s.start)} – ${s.end ? time(s.end) : t("now")}</b><span class="badge ${s.status}">${t("st_" + s.status)}</span></div>
-        <div class="tiny">${s.end ? t("h_worked", { h: fmtH(hours(s)) }) + " · " : ""}${esc(s.site)}${s.rest_day ? " · " + t("rest_day") : ""}${s.end_set_by === "worker" ? " · " + t("set_by_you") : ""}</div>
+        <div class="tiny">${s.end ? t("h_worked", { h: fmtH(hours(s)) }) + " · " : ""}${esc(s.site)}${s.rest_day ? " · " + t("rest_day") : ""}${s.end_set_by === "worker" ? " · " + t("set_by_you") : s.end_set_by === "manager" ? " · " + t("set_by_manager") : ""}</div>
         ${s.coworker_confirms ? `<div class="tiny">👥 ${t("cw_confirmed", { n: s.coworker_confirms })}</div>` : ""}
         ${s.note_text ? `<div class="note">🎙 “${esc(s.note_text)}”</div>` : ""}
         ${s.status === "disputed" && s.manager_report ? `<div class="dispute"><b>${t("manager_says", { time: time(s.manager_end) })}</b><br>${esc(s.manager_report)}<br><button class="btn link" style="padding:6px 0 0;justify-content:flex-start;color:var(--red)" data-reply="${s.id}">${t("reply")} →</button></div>` : ""}
@@ -1187,7 +1214,7 @@
     main.innerHTML = `
       <div class="card ps-view"><span class="thumb">${pay.preview ? `<img src="${pay.preview}" alt="">` : PI.file}</span>
         <p class="small muted">${t("ps_we_read")}</p><button class="link-btn u" id="view">${t("ps_view")}</button></div>
-      ${unread ? `<div class="status-banner warn" style="padding:12px 14px"><div class="icon" style="font-size:20px">✎</div><p class="small">${t("unread_n", { n: unread })}</p></div>` : ""}
+      ${unread ? `<div class="status-banner warn" style="padding:12px 14px"><div class="icon" style="font-size:20px">!</div><p class="small">${t("unread_n", { n: unread })}</p></div>` : ""}
       <div class="card sum">
         <div class="r"><span>${t("ps_employer")}</span><b>${esc(pay.res.employer || "—")}</b></div>
         <div class="r"><span>${t("ps_pay_month")}</span><b>${esc(monthLabel(pay.month))}</b></div>
@@ -1195,53 +1222,30 @@
       </div>
       <p class="tiny">✨ ${t("read_by_ai")}</p>
       <div class="ob-foot sticky">
-        ${unread ? `<button class="btn primary" id="no">✎ ${t("ps_fill_missing")}</button>` : `<button class="btn primary" id="yes">✓ ${t("ps_yes")}</button><button class="btn white" id="no">${t("ps_no")}</button>`}
+        ${unread ? `<button class="btn primary" id="no">${PI.camera} ${t("ps_fill_missing")}</button>` : `<button class="btn primary" id="yes">✓ ${t("ps_yes")}</button><button class="btn white" id="no">${t("ps_no")}</button>`}
       </div>`;
     $("#view").onclick = viewPayslip;
     $("#no").onclick = fixScreen;
     $("#yes")?.addEventListener("click", () => showResult());
   }
 
-  // P4b: Fix the details. Lines the AI wasn't sure about (or couldn't read) open ready to type.
+  // P4b: Something is wrong or missing. Workers don't type figures in: every number must come from the
+  // payslip itself, so the employer can't say the worker made it up. They retake the photo or upload the
+  // file again; lines the AI couldn't read stay empty, and the pay check counts them as "not shown"
+  // (never as $0), so the worker can still go on with what was read.
   function fixScreen() {
     window.scrollTo(0, 0);
     setTop({ title: t("ps_fix_title"), back: confirmScreen, sub: l2("ps_fix_title") });
     const unread = unreadKeys();
+    const flagged = pay.figs.filter((f) => unread.has(f.key) || f.confidence < 0.8);
     main.innerHTML = `
-      <p class="small muted">${t("ps_fix_intro")}</p>
-      <form class="card ps-fix" id="figs">
-        ${pay.figs.map((f) => {
-          const missing = unread.has(f.key), unsure = missing || f.confidence < 0.8;
-          return `<div class="pf ${unsure ? "open unsure" : ""}" data-key="${esc(f.key)}">
-            <button type="button" class="r"><span>${esc(figLabel(f))}</span><b>${fmtFig(f)}</b></button>
-            <label class="in" for="f_${esc(f.key)}"><span class="lb">${esc(figLabel(f))}</span>
-              <span class="box">${f.unit === "h" ? "" : `<span class="u">$</span>`}<input id="f_${esc(f.key)}" inputmode="decimal" autocomplete="off" value="${f.value ?? ""}" placeholder="${t("type_it")}">${f.unit === "h" ? `<span class="u">${t("ps_hours")}</span>` : ""}</span></label>
-            <div class="tiny note">${missing ? t("ps_not_found") : unsure ? t("ps_unsure") : ""}</div>
-          </div>`;
-        }).join("")}
-      </form>
-      <div class="ps-two"><button class="btn white" data-go="#payphoto">${PI.camera} ${t("ps_retake")}</button><button class="btn white" data-go="#payfile">${PI.file} ${t("ps_upload_again")}</button></div>
-      <div class="ob-foot sticky"><button class="btn primary" id="save">${t("ps_save_check")}</button></div>`;
-    document.querySelectorAll(".pf > .r").forEach((b) => b.addEventListener("click", () => { const pf = b.parentElement; pf.classList.add("open"); $("input", pf).focus(); }));
-    $("#figs").addEventListener("submit", (e) => e.preventDefault());
-    $("#figs").addEventListener("input", (e) => { const pf = e.target.closest(".pf"); pf.classList.remove("bad"); $(".note", pf).textContent = ""; });
-    $("#figs").addEventListener("keydown", (e) => { if (e.key === "-" || e.key === "e") e.preventDefault(); });
-    $("#save").onclick = async () => {
-      let ok = true;
-      const figs = pay.figs.map((f) => {
-        const raw = $("#f_" + f.key).value.trim().replace(/[$,\s]/g, ""), v = Number(raw);
-        const good = raw !== "" && Number.isFinite(v) && v >= 0 && v < 1e6;
-        if (!good) { ok = false; const pf = $(`.pf[data-key="${f.key}"]`); pf.classList.add("open", "bad"); $(".note", pf).textContent = t("ps_need_number"); }
-        return { ...f, value: good ? v : f.value, confidence: good && v !== f.value ? 1 : f.confidence };
-      });
-      if (!ok) return $(".pf.bad input")?.focus();
-      $("#save").innerHTML = `<div class="spinner"></div>`;
-      try {
-        pay.check = await API.recheck(pay.res, figs);
-        pay.figs = figs; pay.res.missing = [];
-        showResult();
-      } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); $("#save").textContent = t("ps_save_check"); }
-    };
+      <p class="small muted">${t("ps_fix_photo_only")}</p>
+      ${flagged.length ? `<div class="card sum">${flagged.map((f) => `<div class="r"><span>${esc(figLabel(f))}</span><b class="amber">${unread.has(f.key) ? t("ps_not_found_short") : fmtFig(f) + " ?"}</b></div>`).join("")}</div>` : ""}
+      <div class="card small stack"><b>${t("tips")}</b><div>• ${t("tip1")}</div><div>• ${t("tip2")}</div><div>• ${t("tip3")}</div></div>
+      <button class="btn primary" data-go="#payphoto">${PI.camera} ${t("ps_retake")}</button>
+      <button class="btn white" data-go="#payfile">${PI.file} ${t("ps_upload_again")}</button>
+      ${unread.size ? `<button class="btn link" id="goOn">${t("ps_go_on_read")}</button><p class="tiny">${t("ps_go_on_hint")}</p>` : ""}`;
+    $("#goOn")?.addEventListener("click", () => showResult());
   }
 
   // P5 short / P5b paid right

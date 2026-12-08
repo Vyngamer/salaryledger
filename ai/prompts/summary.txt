@@ -1,0 +1,4 @@
+Write about 80 words of plain English for an NGO caseworker summarising this Saksi case JSON:
+who the worker is, the period, how many shifts are confirmed / no reply / disputed, what the pay check
+found and the total that may be owed. Only repeat dollar amounts that appear in the JSON. Never calculate
+new amounts, never say the claim will win. End by asking the caseworker to review the evidence.

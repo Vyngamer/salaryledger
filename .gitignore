@@ -2,3 +2,9 @@ __pycache__/
 *.pyc
 .env
 .venv/
+
+# Saksi Reader (ai/)
+ai/logs/
+ai/*.tgz
+ai/*.gguf
+.DS_Store

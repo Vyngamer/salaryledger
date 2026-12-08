@@ -14,7 +14,7 @@ Who does what:
     AI_BACKEND=saksi          saksi | gemini   (gemini = original plan, no trained model)
     SAKSI_URL=http://localhost:11434/v1/chat/completions
     SAKSI_MODEL=saksi-reader
-    GEMINI_API_KEY=...        GEMINI_MODEL=gemini-2.5-flash
+    GEMINI_API_KEY=...        GEMINI_MODEL=gemini-3.5-flash-lite
     DEMO_MODE=false
 Standard library only (urllib). No google-genai.
 """
@@ -76,7 +76,7 @@ def _json_from(text):
 # ------------------------------------------------------------------ model calls
 def call_gemini(parts):
     """parts: list of str (text) or file paths prefixed with 'file:' (image/audio)."""
-    model = _env("GEMINI_MODEL", "gemini-2.5-flash")
+    model = _env("GEMINI_MODEL", "gemini-3.5-flash-lite")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     out = []
     for p in parts:
@@ -89,7 +89,8 @@ def call_gemini(parts):
             out.append({"text": p})
     res = _post(url, {"contents": [{"parts": out}], "generationConfig": {"temperature": 0}},
                 {"x-goog-api-key": _env("GEMINI_API_KEY")})
-    return res["candidates"][0]["content"]["parts"][0]["text"]
+    parts_out = res["candidates"][0]["content"].get("parts", [])
+    return "".join(p.get("text", "") for p in parts_out if not p.get("thought"))
 
 
 def call_saksi(prompt):
@@ -99,7 +100,9 @@ def call_saksi(prompt):
                 {"model": _env("SAKSI_MODEL", "saksi-reader"), "temperature": 0, "max_tokens": 400,
                  "messages": [{"role": "user", "content": prompt}]},
                 {"Authorization": "Bearer " + _env("SAKSI_API_KEY", "ollama")})
-    return res["choices"][0]["message"]["content"]
+    text = res["choices"][0]["message"]["content"] or ""
+    # Qwen 3.5 can wrap reasoning in <think>...</think>; keep only the answer after it.
+    return re.sub(r"^\s*<think>.*?</think>\s*", "", text, flags=re.S)
 
 
 def _prompt_file(name):

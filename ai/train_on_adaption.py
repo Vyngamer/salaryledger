@@ -21,7 +21,7 @@ from adaption import Adaption
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 client = Adaption()  # reads ADAPTION_API_KEY
-DEFAULT_MODEL = "google/gemma-3-4b-it"
+DEFAULT_MODEL = "Qwen/Qwen3.5-4B"
 
 
 def models():
@@ -51,8 +51,9 @@ def upload():
 def train(dataset_id, model=DEFAULT_MODEL):
     run = client.autoscientist.create(
         dataset_id=dataset_id,
-        model=model,                    # Gemma 3 4B: knows bn/ta/my/zh, small enough for a laptop
+        model=model,                    # Qwen 3.5 4B: multilingual chat model, small enough for a laptop
         training_method="instruction",  # SFT; DPO would need 12,000 preference pairs
+        data_format="chat",             # rows become user/assistant chat turns (the default, set explicitly)
         max_iterations=2,               # 1-5; fewer iterations = fewer credits
         target_win_rate=0.7,            # stop early once the trained model wins 70% vs base
         idempotency_key="saksi-reader-run-1",   # change to -run-2 for a second run

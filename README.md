@@ -51,23 +51,81 @@ open shift, offline queue and shared case; a worker who no longer exists is sent
 
 What the app needs from the back end, route by route: [docs/worker-app-api.md](docs/worker-app-api.md).
 
-## Today screen (Figma dashboard)
+## Today screen and My shifts (design of 8 Dec)
 
-Home is the "7 · Dashboard" design: greeting, "Start today's shift", one card with the selfie frame (step 1),
-an optional voice note (recorded with MediaRecorder, sent after check-in, then shown with its English translation)
-and the on-site row (location checked once when the selfie is taken), then "Check in at 7:58 am". Below it:
-hours this month, overtime out of 72h and confirmed days. The overtime tile is a rough guide (hours past the
-worker's normal day, plus rest days); the rules engine decides real overtime. The EN / বাংলা pill turns the second
-language on or off. The menu (☰) has Get help, Lock Saksi and Settings. On shift, the card shows the timer,
-a voice note and Check out.
+**New user (no shifts yet):** "Welcome, Rahim", a dark card with the site and **Check in**, "How Saksi works"
+(3 steps), and "December so far" at 0h with "Payday 7 Jan" and "We'll estimate your pay after your first shift".
+"I agree, start" at the end of sign-up lands here.
 
-## Sign-up and PIN
+**After a few weeks:** greeting, the same check-in card, "December so far" with bars for hours worked and overtime
+out of the legal 72h, "Payday 7 Jan · in 26 days" and "You should get about $1,176" ($1,000 basic + $176 OT), and
+the last 3 shifts with "See all", which opens **My shifts** (`#shifts`): month switcher, totals (102h worked,
+22h overtime, 10 days) and shifts grouped by week with times, hours worked, overtime and rest days. With no
+shifts it shows "No shifts yet" and **Check in now**.
 
-First launch runs the sign-up from the Figma: choose language → your details (with the hourly rate preview) →
-SMS code (wrong code shows red boxes and tries left; resend timer; "call me instead") → set PIN → confirm PIN
-(mismatch shows "Start over with a new PIN") → before you start (who sees what, company code) → Home.
-Labels show English with the chosen language underneath (`static/i18n/bn.json`, `ta.json`, `my.json`, `zh.json`; machine translations of the sign-up and check-in labels, each needs a native reader's check). After that the app opens on a PIN lock, with "Forgot your PIN?" going through an SMS code.
-In mock mode the SMS code is `123456`. Settings → **Start sign-up again** clears the profile.
+**Check in** opens `#checkin`: selfie (step 1), optional voice note and the on-site check, then "Check in at 7:58 am".
+On shift, Today shows the timer, voice note and Check out. The old **Record** tab (statuses, disputes) is unchanged.
+
+Rough rules until the rules engine answers (GUESSES): overtime = hours past the worker's normal day (60 min break
+taken off), plus every hour on a rest day; pay estimate = basic + overtime hours × 1.5 × (12 × basic / 2288); the
+hours bar is out of a full month of normal days.
+
+Mock data: `static/mock/shifts.json` December matches the design (10 days, 102h, 22h OT, rest day Sun 6 Dec).
+In mock mode a fresh sign-up starts with no shifts; Settings → **Shifts** switches between "New user" and
+"After a few weeks". With the sample shifts, "today" is Sat 12 Dec 2026 (the day after the last sample shift)
+unless Settings → **Demo date** says otherwise. Live mode always uses the real date and the API's shifts.
+
+## Check in and check out (design of 8 Dec)
+
+- **Check in** (`#checkin`): a drawn map of the site boundary and your location. Only **inside the site** can you tap
+  "Check in now"; then a selfie with the front camera (falls back to the phone's camera app). Not at the site: red
+  boundary, "You're 1.2 km outside the site". Location off: "Turn on location to check in".
+- **Checked in**: Today shows the timer, a bar to the end of normal hours (hours a day + 1h lunch, a guess), Check out
+  and "Today's proof" (check-in time, selfie, location, lunch break, optional voice note).
+- **Check out** (`#checkout`): still inside → "Check out now" → selfie → **Shift done** with time worked, overtime and
+  overtime pay. Outside → "I already left · add my finish time".
+- **Forgot to check out**: the next day Today asks for the finish time; `#finish` takes the time, a reason (chips),
+  and a typed or spoken note, then shows **Shift saved** with "finish time added by you".
+- Mock mode pretends you're inside the site (a laptop isn't in Tuas). Settings → **Check-in location** can use your
+  real location, pretend you're 1.2 km away, or pretend location is off. Settings → **Pretend I forgot to check out
+  yesterday** shows the next-day screen.
+
+## Sign-up and PIN (design of 8 Dec, v3)
+
+First launch: Welcome (pick a language at the top; "I'm a worker" or "I'm a manager"; "Already signed up? Log in").
+Workers: company code + employee number (looked up on the company staff list; "Register anyway" if not found) →
+6-digit SMS code to the number on file → your pay and work (from the list, editable) → PIN, with "Use fingerprint too" →
+confirm PIN → your record (who sees what) → Home. Managers: company code + employee number → SMS code → Live tracking
+(no PIN, a guess). The whole app shows only the chosen language; the EN / language button in the top bar flips it.
+Translations in `static/i18n/*.json` are machine or Claude translations and need a native reader's check.
+Mock: company `SBPL`, worker `E10427`, manager `M00012`, director `D00001`, SMS code `123456`.
+Settings → **Start sign-up again** clears the profile.
+
+## Manager and project director screens (design of 8 Dec)
+
+After a manager signs up, the app shows their screens (the top switch flips Boss / Manager / Caseworker for the demo):
+Live tracking (list or map, help a worker check out), Alerts, Confirm hours (48 h, or file a report), Work sites
+(add a site as a circle or drawn boundary, send a worker to another site for one day). Boss: Team overview, alerts for
+all teams, dispute review (evidence, pick worker or manager). Caseworker is a placeholder (not designed yet).
+Vincent's dashboards may cover the same ground; these are here so the demo runs on one phone. Mock team time is 21:05.
+
+## Payslip check (design of 8 Dec)
+
+- **Check your payslip** (`#payslip`): last month's banner ("November pay is ready to check · Paid on 7 Dec ·
+  22 shifts recorded"), **Take a photo** (`#payphoto`, rear camera with corner guides, falls back to the phone's
+  camera app) or **Upload a file** (`#payfile`, PDF or picture, up to 10 MB, a guess), and Past checks.
+- **Reading your payslip…**: a scan animation and 4 steps. The ticks run on a timer because the API answers once;
+  the last step waits for the real answer (up to ~30 s, "taking a bit longer" after 15 s).
+- **Is this right?** lists what the AI read. "No, something is wrong" opens **Fix the details**: lines the AI was
+  unsure about (confidence under 0.8) or couldn't read open ready to type; "Save and check again" calls the recheck.
+- **Your pay is $146.43 short**: payslip vs Saksi record, differing lines in red, and how the overtime adds up.
+  **You were paid right** shows how the pay adds up and the hourly rate.
+- **Raise this**: project director or a free caseworker (TWC2 or MWC), the message we send, what's attached, an
+  optional voice note; then **Sent** with a timeline (sent, waiting 7 days, decision).
+- Mock mode: Settings → Payslip result switches between money owed, paid correctly and unreadable. Checks done on
+  the phone show in Past checks; "Reset phone data" clears them.
+- Not built: real corner detection (the camera chip only asks for all 4 corners), and the one-tap "send to a
+  caseworker" after 7 days with no reply.
 
 ## Screens
 
@@ -76,14 +134,16 @@ In mock mode the SMS code is `123456`. Settings → **Start sign-up again** clea
 | Home | `#home` | Off shift (big check-in), on shift (timer, big check-out), today, hours this month, saved check-ins waiting |
 | Check-in | `#checkin` | Selfie (`capture="user"`), one-off location, then: verified on site, away from site, no internet (saved for later, time sealed), photo unclear, location blocked |
 | My record | `#record` | Month list with badges: waiting for manager, confirmed, manager did not respond (seeded 3 Dec), disputed with manager report (4 Dec) |
-| Payslip | `#payslip` | Photo, editable figures with confidence (low and unread highlighted), result: money owed, paid correctly, photo unreadable, no payslip |
+| Payslip | `#payslip`, `#payphoto`, `#payfile` | See "Payslip check" above; also photo unreadable, no payslip, taking too long |
+| Manager | `#live`, `#alerts`, `#confirm`, `#sites` | See above |
+| Boss | `#team`, `#balerts`, `#disputes`, `#dispute` | See above |
 | Share case | `#share` | Case total, choose TWC2 or MWC, choose what to share, confirm, sent with case number and status |
 
 Simple check-out is on Home. The forgot-check-out flow, voice notes, dispute reply, co-worker confirm,
 language switch and Bengali text come in Day 2 and Day 3. Screen text is already in `static/i18n/en.json`,
 so Bengali is a new `bn.json` file.
 
-Slow AI replies (v2 brief): voice and payslip calls wait up to 60 s. The payslip screen shows a spinner, a seconds counter and changing messages, and a "try again" screen if it times out. `API.voice()` and `static/mock/voice.json` (with `facts`) are ready for the Day 2 voice screen; `facts.end` can pre-fill the forgot-check-out time.
+Slow AI replies (v2 brief): voice and payslip calls wait up to 60 s. The payslip screen shows the reading steps, a "taking a bit longer" line after 15 s, and a "try again" screen if it times out. `API.voice()` and `static/mock/voice.json` (with `facts`) are ready for the Day 2 voice screen; `facts.end` can pre-fill the forgot-check-out time.
 
 Fonts (Inter, Space Grotesk, Noto Sans Bengali) are served from `static/fonts/`, not Google, so the app looks right on the demo laptop with Wi-Fi off. Tamil, Myanmar and Chinese (Noto Sans SC, cut down to only the characters in zh.json) are there too. If you add Chinese text, download a new SC file from Google Fonts with text=&lt;all the Chinese characters&gt; and update fonts.css and sw.js.
 

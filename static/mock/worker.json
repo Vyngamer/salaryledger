@@ -4,12 +4,41 @@
   "trade": "Rebar worker",
   "employer": "Sample Builders Pte Ltd",
   "site": {
-    "name": "Tuas Block C",
+    "name": "Tuas South Ave 2",
     "lat": 1.3204,
     "lng": 103.6366,
-    "radius_m": 300
+    "radius_m": 300,
+    "address": "Tuas South Ave 2 · Site A",
+    "lot": "MK07-01234X",
+    "area": "Tuas, Singapore",
+    "boundary": [
+      [
+        1.3216,
+        103.6353
+      ],
+      [
+        1.3219,
+        103.6372
+      ],
+      [
+        1.3207,
+        103.6384
+      ],
+      [
+        1.3192,
+        103.6378
+      ],
+      [
+        1.3189,
+        103.6358
+      ],
+      [
+        1.3201,
+        103.6347
+      ]
+    ]
   },
   "basic_monthly": 1000.0,
   "language": "en",
-  "_note": "Sample data. Site coordinates are a guess near Tuas."
+  "_note": "Sample data. Site coordinates, land lot and boundary polygon (lat, lng corners) are guesses near Tuas. GUESS: the API returns site.boundary; without it the app falls back to radius_m around lat/lng."
 }

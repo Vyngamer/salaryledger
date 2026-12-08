@@ -1,8 +1,9 @@
 {
-  "_note": "POST /api/payslips (photo, month) returns figures + a pay check. The figures shape (value + confidence, null when unread) is a guess; the check shape follows the brief. Scenarios let the demo panel show each outcome. v2: 'missing' lists the keys the AI left null (top-level placement is a guess). Replies can take up to ~30 s.",
+  "_note": "POST /api/payslips (photo or PDF, month) -> what the AI read + the pay check from the rules engine. GUESSES for Yisan/Fahim: figures (value + confidence, null when unread), top-level employer, check.status ('short'/'paid_right'), check.record = what Saksi's record says the payslip should show. 'missing' lists keys the AI left null. Replies can take ~30 s. history = GET /api/workers/{id}/payslips (GUESS).",
   "owed": {
     "payslip_id": 41,
     "month": "2026-11",
+    "employer": "Sample M&E Pte Ltd",
     "figures": [
       {
         "key": "basic_pay",
@@ -15,134 +16,154 @@
         "key": "ot_hours",
         "label": "Overtime hours",
         "value": 60,
+        "confidence": 0.62,
+        "unit": "h"
+      },
+      {
+        "key": "ot_pay",
+        "label": "Overtime pay",
+        "value": 420.0,
+        "confidence": 0.91,
+        "unit": "$"
+      },
+      {
+        "key": "allowances",
+        "label": "Allowances",
+        "value": 0.0,
+        "confidence": 0.9,
+        "unit": "$"
+      },
+      {
+        "key": "deductions",
+        "label": "Deductions",
+        "value": 0.0,
         "confidence": 0.88,
+        "unit": "$"
+      },
+      {
+        "key": "total_paid",
+        "label": "Total paid",
+        "value": 1420.0,
+        "confidence": 0.95,
+        "unit": "$"
+      }
+    ],
+    "missing": [],
+    "check": {
+      "month": "2026-11",
+      "status": "short",
+      "owed": 146.43,
+      "record": {
+        "basic_pay": 1000.0,
+        "ot_hours": 72,
+        "ot_pay": 566.43,
+        "rest_day_pay": 0.0,
+        "allowances": 0.0,
+        "deductions": 0.0,
+        "total": 1566.43,
+        "shifts": 22,
+        "hourly": 5.24,
+        "ot_rate": 7.87
+      },
+      "items": [
+        {
+          "type": "ot_underpaid",
+          "amount": 146.43,
+          "rule": "OT at 1.5x hourly rate",
+          "detail": "72 recorded overtime hours at $7.8671/h = $566.43; payslip pays $420.00"
+        }
+      ],
+      "flags": []
+    }
+  },
+  "correct": {
+    "payslip_id": 42,
+    "month": "2026-11",
+    "employer": "Sample M&E Pte Ltd",
+    "figures": [
+      {
+        "key": "basic_pay",
+        "label": "Basic pay",
+        "value": 1000.0,
+        "confidence": 0.97,
+        "unit": "$"
+      },
+      {
+        "key": "ot_hours",
+        "label": "Overtime hours",
+        "value": 60,
+        "confidence": 0.93,
         "unit": "h"
       },
       {
         "key": "ot_pay",
         "label": "Overtime pay",
         "value": 472.03,
-        "confidence": 0.91,
-        "unit": "$"
-      },
-      {
-        "key": "rest_days_worked",
-        "label": "Rest days worked",
-        "value": 0,
-        "confidence": 0.74,
-        "unit": "days"
-      },
-      {
-        "key": "rest_day_pay",
-        "label": "Rest day pay",
-        "value": null,
-        "confidence": 0.0,
-        "unit": "$"
-      },
-      {
-        "key": "deductions",
-        "label": "Deductions",
-        "value": 50.0,
-        "confidence": 0.62,
-        "unit": "$"
-      },
-      {
-        "key": "net_pay",
-        "label": "Net pay",
-        "value": 1422.03,
-        "confidence": 0.93,
-        "unit": "$"
-      }
-    ],
-    "check": {
-      "month": "2026-11",
-      "owed": 360.14,
-      "items": [
-        {
-          "type": "ot_underpaid",
-          "amount": 283.22,
-          "rule": "OT at 1.5x hourly rate",
-          "detail": "36 logged overtime hours not on the payslip, at $7.8671/h"
-        },
-        {
-          "type": "rest_day_unpaid",
-          "amount": 76.92,
-          "rule": "Rest day worked at employer's request = 2 days' pay",
-          "detail": "Sunday 22 Nov worked, not paid"
-        }
-      ],
-      "flags": [
-        "ot_cap_exceeded"
-      ]
-    },
-    "missing": [
-      "rest_day_pay"
-    ]
-  },
-  "correct": {
-    "payslip_id": 42,
-    "month": "2026-10",
-    "figures": [
-      {
-        "key": "basic_pay",
-        "label": "Basic pay",
-        "value": 1000.0,
-        "confidence": 0.98,
-        "unit": "$"
-      },
-      {
-        "key": "ot_hours",
-        "label": "Overtime hours",
-        "value": 52,
-        "confidence": 0.95,
-        "unit": "h"
-      },
-      {
-        "key": "ot_pay",
-        "label": "Overtime pay",
-        "value": 409.09,
         "confidence": 0.94,
         "unit": "$"
       },
       {
-        "key": "rest_days_worked",
-        "label": "Rest days worked",
-        "value": 0,
-        "confidence": 0.9,
-        "unit": "days"
-      },
-      {
-        "key": "rest_day_pay",
-        "label": "Rest day pay",
-        "value": 0,
+        "key": "allowances",
+        "label": "Allowances",
+        "value": 0.0,
         "confidence": 0.9,
         "unit": "$"
       },
       {
         "key": "deductions",
         "label": "Deductions",
-        "value": 50.0,
+        "value": 0.0,
         "confidence": 0.9,
         "unit": "$"
       },
       {
-        "key": "net_pay",
-        "label": "Net pay",
-        "value": 1359.09,
+        "key": "total_paid",
+        "label": "Total paid",
+        "value": 1472.03,
         "confidence": 0.96,
         "unit": "$"
       }
     ],
+    "missing": [],
     "check": {
-      "month": "2026-10",
-      "owed": 0,
+      "month": "2026-11",
+      "status": "paid_right",
+      "owed": 0.0,
+      "record": {
+        "basic_pay": 1000.0,
+        "ot_hours": 60,
+        "ot_pay": 472.03,
+        "rest_day_pay": 0.0,
+        "allowances": 0.0,
+        "deductions": 0.0,
+        "total": 1472.03,
+        "shifts": 22,
+        "hourly": 5.24,
+        "ot_rate": 7.87
+      },
       "items": [],
       "flags": []
-    },
-    "missing": []
+    }
   },
   "unreadable": {
     "error": "photo_unreadable",
     "message": "The photo is too blurry to read."
-  }
+  },
+  "history": [
+    {
+      "month": "2026-10",
+      "status": "paid_right",
+      "owed": 0
+    },
+    {
+      "month": "2026-09",
+      "status": "short",
+      "owed": 88.4
+    },
+    {
+      "month": "2026-08",
+      "status": "paid_right",
+      "owed": 0
+    }
+  ]
 }

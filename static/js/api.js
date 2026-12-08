@@ -75,6 +75,19 @@
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
     return Math.round(2 * R * Math.asin(Math.sqrt(h)));
   }
+  // Mock only: a new sign-up starts with no shifts ("empty"); Settings can switch to the "after a few weeks" sample.
+  const sampleEmpty = () => localStorage.getItem("saksi.sample") === "empty";
+  // The date the screens treat as today. In mock mode with the sample shifts it is Sat 12 Dec 2026 (the day after the
+  // last sample shift, as in the design) unless the real date is later, or Settings sets another demo date.
+  const today = () => {
+    const real = nowLocal().slice(0, 10);
+    const dd = demo().date;
+    if (SOURCE === "mock" && dd) return dd;
+    if (SOURCE === "mock" && !sampleEmpty()) return real > "2026-12-12" ? real : "2026-12-12";
+    return real;
+  };
+  // Date and time for new check-ins and check-outs: today() plus the real clock (same as nowLocal outside a demo date).
+  const now = () => today() + nowLocal().slice(10);
   const nowLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
   // ---------- live API reply -> the shapes the screens use (the mock files' shapes) ----------
@@ -82,14 +95,19 @@
   function toShift(s) {
     return { ...s, status: !s.end ? "open" : s.status === "no_reply" ? "no_response" : s.status };
   }
+  // site_info is the work site from the sites table (boundary, address); the worker's own site columns are the fallback.
   function toWorker(w) {
+    const si = w.site_info || {};
     return { ...w, basic_monthly: w.basic_salary,
-      site: { name: w.site, lat: w.site_lat ?? null, lng: w.site_lng ?? null, radius_m: w.site_radius_m ?? 300 } };
+      site: { id: si.id ?? null, name: si.name || w.site, address: si.address || null, lot: si.lot || null, area: si.area || null,
+        lat: si.lat ?? w.site_lat ?? null, lng: si.lng ?? w.site_lng ?? null,
+        radius_m: si.radius_m ?? w.site_radius_m ?? 300, shape: si.shape || "circle", boundary: si.boundary || null } };
   }
-  // Pay check: the rules engine's names (owed_total, items[].kind, flags[].kind) -> the screen's.
+  // Pay check: the rules engine's names (owed_total, items[].kind, flags[].kind, status) -> the screen's.
   const ITEM = { unpaid_overtime: ["ot_underpaid", "OT at 1.5x hourly rate"],
     unpaid_rest_day: ["rest_day_unpaid", "Rest day worked at employer's request = 2 days' pay"] };
   const FLAG = { ot_over_monthly_cap: "ot_cap_exceeded", day_over_limit: "over_12h_day" };
+  const STATUS = { underpaid: "short", paid_correctly: "paid_right" };
   function toCheck(c, month) {
     c = c || {};
     const items = (c.items || []).map((i) => {
@@ -100,19 +118,49 @@
       return { type, amount: i.amount, rule: i.rule || rule, detail: detail || "" };
     });
     const flags = [...new Set((c.flags || []).map((f) => (typeof f === "string" ? f : FLAG[f.kind] || f.kind)))];
-    return { month: c.month || month, owed: c.owed ?? c.owed_total ?? 0, items, flags };
+    const owed = c.owed ?? c.owed_total ?? 0;
+    return { month: c.month || month, owed, status: STATUS[c.status] || c.status || (owed > 0.009 ? "short" : "paid_right"),
+      record: c.record || null, items, flags };
   }
   // The API already returns the payslip figures as the screen's list (payslip_id, figures, missing).
   function toPayslip(p) {
-    return { payslip_id: p.payslip_id, month: p.month, figures: p.figures, missing: p.missing,
+    return { payslip_id: p.payslip_id, month: p.month, employer: p.employer || null, figures: p.figures, missing: p.missing,
       check: toCheck(p.check, p.month) };
+  }
+  // GET /api/workers/{id}/payslips lists every payslip; "Past checks" wants the newest check per month.
+  function toHistory(list) {
+    const byMonth = {};
+    (list || []).forEach((p) => { const c = toCheck(p.check, p.month); byMonth[p.month] = { month: p.month, status: c.status, owed: c.owed }; });
+    return Object.values(byMonth).sort((a, b) => b.month.localeCompare(a.month));
   }
   // Case number shown to the worker, e.g. SK-2026-0004 (the API's case id is a plain number).
   function toCase(c) {
     return { id: c.id, case_id: `SK-${(c.created_at || "").slice(0, 4) || new Date().getFullYear()}-${String(c.id).padStart(4, "0")}`,
       ngo: c.ngo, status: c.status, created: c.created_at, shared: c.case?.shared || [] };
   }
+  // A dispute as the boss's review screen reads it (the API keeps full times; the screen shows HH:MM).
+  function toDispute(x) {
+    const hm = (iso) => (iso ? iso.slice(11, 16) : "—");
+    const sh = x.shift || {};
+    return { id: x.id, worker_id: sh.worker_id, worker_name: x.worker?.name || "", manager_name: x.manager_name || "",
+      date: (sh.start || x.created_at || "").slice(0, 10), opened: (x.created_at || "").slice(0, 10), status: x.status,
+      open_days: x.open_days ?? 0, worker_end: hm(sh.end), manager_end: hm(x.manager_end), manager_report: x.report || "",
+      worker_reply: x.worker_reply || "", voice: (sh.note_text || "").split("\n").filter(Boolean),
+      evidence: { checkout_m: x.checkout_m ?? null, coworkers_yes: x.coworkers_yes ?? 0, coworkers_of: x.coworkers_of ?? 0 },
+      decision: x.decision ? { side: x.decision, note: x.decision_note || null } : null };
+  }
 
+  // Mock staff list (GUESS at what the company uploads): company code -> people by employee number.
+  const MOCK_STAFF = {
+    SBPL: { company: "Sample Builders Pte Ltd", short: "Sample Builders", people: {
+      E10427: { id: 3, role: "worker", name: "Rahim Uddin", site: "Tuas Block C", phone: "81234567" },
+      E10431: { id: 4, role: "worker", name: "Karim Hossain", site: "Tuas Block C", phone: "82345671" },
+      E10433: { id: 5, role: "worker", name: "Suresh Kumar", site: "Tuas Block C", phone: "83456712" },
+      E10440: { id: 6, role: "worker", name: "Hossain Mia", site: "Tuas Block C", phone: "84567123" },
+      M00012: { id: 12, role: "manager", name: "Tan Wei Ming", site: "Tuas Block C", phone: "91235678" },
+      D00001: { id: 1, role: "boss", name: "Lim Hui Ling", site: "All sites", phone: "92340001" },
+    } },
+  };
   // Mock SMS: the code is always 123456, 3 tries per code, 60 s before a new code can be sent.
   const MOCK_CODE = "123456";
   let mockTries = 3;
@@ -121,9 +169,23 @@
     MOCK_CODE,
 
     // ----- sign-up (all GUESSES: not in the API list yet; see docs/worker-app-api.md) -----
-    // POST /api/auth/sms/send {phone} -> {resend_in, tries}
-    smsSend: (phone) => call("POST /api/auth/sms/send",
-      () => http("POST", "/api/auth/sms/send", { phone }),
+    // POST /api/auth/staff-lookup {company_code, employee_no} -> {found: true, role: "worker"/"manager"/"boss",
+    //   name_masked, company, company_short, site, phone_last4}. Errors: not_found, company_not_found (404).
+    staffLookup: (company_code, employee_no) => call("POST /api/auth/staff-lookup",
+      () => http("POST", "/api/auth/staff-lookup", { company_code, employee_no }),
+      async () => {
+        await sleep(450);
+        const s = MOCK_STAFF[company_code];
+        if (!s) throw apiError("company_not_found", "No company with this code", 404);
+        const m = s.people[employee_no];
+        if (!m) throw apiError("not_found", "Not on the staff list", 404);
+        const mask = m.name.split(" ").map((w) => w[0] + "•".repeat(Math.max(2, w.length - 1))).join(" ");
+        return { found: true, role: m.role, name_masked: mask, company: s.company, company_short: s.short, site: m.site, phone_last4: m.phone.slice(-4) };
+      }),
+
+    // POST /api/auth/sms/send {phone} or {company_code, employee_no} (code goes to the number on the staff list) -> {resend_in, tries}
+    smsSend: (who) => call("POST /api/auth/sms/send",
+      () => http("POST", "/api/auth/sms/send", typeof who === "string" ? { phone: who } : who),
       async () => { await sleep(700); mockTries = 3; return { resend_in: 60, tries: 3 }; }),
 
     // POST /api/auth/sms/call {phone} -> {ok}: a voice call that reads the code out
@@ -131,15 +193,19 @@
       () => http("POST", "/api/auth/sms/call", { phone }),
       async () => { await sleep(500); return { ok: true }; }),
 
-    // POST /api/auth/sms/verify {phone, code} -> {verify_token}
+    // POST /api/auth/sms/verify {phone or company_code + employee_no, code} -> {verify_token, me?}
+    //   me (staff-list sign-ups): {id, role, name, employee_no, company, site, worker_id}; managers also get a token.
     //   errors: wrong_code {tries_left}, too_many_tries, code_expired
-    smsVerify: (phone, code) => call("POST /api/auth/sms/verify",
-      () => http("POST", "/api/auth/sms/verify", { phone, code }),
+    smsVerify: (who, code) => call("POST /api/auth/sms/verify",
+      () => http("POST", "/api/auth/sms/verify", { ...(typeof who === "string" ? { phone: who } : who), code }),
       async () => {
         await sleep(600);
         if (mockTries <= 0) throw apiError("too_many_tries", "Too many tries", 429);
         if (code !== MOCK_CODE) { mockTries -= 1; const e = apiError(mockTries ? "wrong_code" : "too_many_tries", "Wrong code", 400); e.data = { tries_left: mockTries }; throw e; }
-        return { verify_token: "mock-verify-token" };
+        if (typeof who === "string") return { verify_token: "mock-verify-token" };
+        const s = MOCK_STAFF[who.company_code], m = s?.people[who.employee_no] || {};
+        return { verify_token: "mock-verify-token", token: m.role !== "worker" ? "mock-token" : undefined,
+          me: { id: m.id, role: m.role, name: m.name, employee_no: who.employee_no, company: s?.company, site: m.site, worker_id: m.role === "worker" ? m.id : undefined } };
       }),
 
     // POST /api/workers {verify_token, name, phone, basic_monthly, hours_per_day, pay_day, days_per_week,
@@ -148,14 +214,52 @@
       () => http("POST", "/api/workers", data),
       async () => { await sleep(800); return { worker: { id: 3, name: data.name, phone: data.phone }, token: "mock-token" }; }),
 
+    // POST /api/auth/login {verify_token, pin} -> {worker: {...saved profile}, token}: same person on a new phone
+    login: (data) => call("POST /api/auth/login",
+      () => http("POST", "/api/auth/login", data),
+      async () => { await sleep(700); return { worker: { id: 3, name: "Rahim Uddin", basic_monthly: 1000, hours_per_day: 8, pay_day: 7, days_per_week: 6 }, token: "mock-token" }; }),
+
     // POST /api/auth/pin-reset {verify_token, pin} -> {ok}: new PIN after a "forgot PIN" SMS check
     pinReset: (verifyToken, pin) => call("POST /api/auth/pin-reset",
       () => http("POST", "/api/auth/pin-reset", { verify_token: verifyToken, pin }),
       async () => { await sleep(500); return { ok: true }; }),
 
-    SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, demo,
+    SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, now, today, sampleEmpty, demo,
 
-    // GET /api/workers/{id} -> name, site {name, lat, lng, radius_m}
+    // ----- team screens (manager / project director). All GUESSES, see docs/worker-app-api.md -----
+    // GET /api/team/summary?as=manager|boss -> {now, me: {name, title}, alert_count}
+    teamSummary: (as) => call("GET /api/team/summary", () => http("GET", `/api/team/summary?as=${as}`), async () => TeamMock.summary(as)),
+    // GET /api/team/live -> {now, site: {id, name, radius_m}, workers: [{id, name, shift_id, start, end, state: on_site|away|out|not_in,
+    //   distance_m | distance_km, voice, selfie, normal_end, worked_min, end_set_by, day_pass}]}
+    teamLive: () => call("GET /api/team/live", () => http("GET", "/api/team/live"), async () => { await sleep(200); return TeamMock.live(); }),
+    // GET /api/team/alerts?as=manager|boss -> [{id, level: red|amber|grey, kind, worker_id, worker_name, shift_id?, title, sub, action, dispute_id?}]
+    teamAlerts: (as) => call("GET /api/team/alerts", () => http("GET", `/api/team/alerts?as=${as}`), async () => { await sleep(200); return TeamMock.alerts(as); }),
+    // POST /api/team/alerts/{id}/dismiss
+    teamDismiss: (id) => call("POST /api/team/alerts/{id}/dismiss", () => http("POST", `/api/team/alerts/${id}/dismiss`, {}), async () => TeamMock.dismiss(id)),
+    // GET /api/team/workers/{id} -> {site, ot_month, to_confirm}
+    teamWorker: (id) => call("GET /api/team/workers/{id}", () => http("GET", `/api/team/workers/${id}`), async () => TeamMock.worker(id)),
+    // POST /api/shifts/{id}/manager-checkout {end, reason, note, spoke_to_worker} -> shift stays pending; the worker sees "finish time added by your manager"
+    teamCheckout: (shiftId, data) => call("POST /api/shifts/{id}/manager-checkout", () => http("POST", `/api/shifts/${shiftId}/manager-checkout`, data), async () => { await sleep(500); return TeamMock.checkout(shiftId, data); }),
+    // GET /api/team/to-confirm -> [{shift_id, worker_id, name, start, end, worked_min, hours_left, tag?, reason?, lapsed?, reported?}]
+    teamToConfirm: () => call("GET /api/team/to-confirm", () => http("GET", "/api/team/to-confirm"), async () => { await sleep(200); return TeamMock.toConfirm(); }),
+    // POST /api/shifts/{id}/confirm
+    teamConfirm: (shiftId) => call("POST /api/shifts/{id}/confirm", () => http("POST", `/api/shifts/${shiftId}/confirm`, {}), async () => { await sleep(300); return TeamMock.confirmShift(shiftId); }),
+    // POST /api/shifts/{id}/report {manager_end, report} -> opens a dispute the worker can reply to
+    teamReport: (shiftId, data) => call("POST /api/shifts/{id}/report", () => http("POST", `/api/shifts/${shiftId}/report`, data), async () => { await sleep(400); return TeamMock.report(shiftId, data); }),
+    // GET /api/team/sites -> {today, sites: [{id, name, address, lat, lng, shape: circle|polygon, radius_m, boundary, workers: [ids], passes: [{worker_id, date}]}], workers: [{id, name}]}
+    teamSites: () => call("GET /api/team/sites", () => http("GET", "/api/team/sites"), async () => TeamMock.sites()),
+    // POST /api/team/sites or PUT /api/team/sites/{id} {name, lat, lng, shape, radius_m, boundary, workers}
+    teamSaveSite: (id, data) => call("POST /api/team/sites", () => http(id ? "PUT" : "POST", id ? `/api/team/sites/${id}` : "/api/team/sites", data), async () => { await sleep(400); return TeamMock.saveSite(id, data); }),
+    // POST /api/team/sites/{id}/day-pass {worker_id, date}: the worker may check in there on that day only
+    teamDayPass: (p) => call("POST /api/team/sites/{id}/day-pass", () => http("POST", `/api/team/sites/${p.site_id}/day-pass`, p), async () => { await sleep(300); return TeamMock.dayPass(p); }),
+    // GET /api/team/overview (project director) -> {managers: [{id, name, site, workers, red, amber, on_site, to_confirm, no_reply, disputes}], workers_total, on_site, red, disputes, ngo_cases, open_dispute}
+    teamOverview: () => call("GET /api/team/overview", () => http("GET", "/api/team/overview"), async () => { await sleep(200); return TeamMock.overview(); }),
+    // GET /api/disputes, GET /api/disputes/{id}, POST /api/disputes/{id}/decision {side: worker|manager, note}
+    teamDisputes: () => call("GET /api/disputes", async () => (await http("GET", "/api/disputes")).map(toDispute), async () => TeamMock.disputes()),
+    teamDispute: (id) => call("GET /api/disputes/{id}", async () => toDispute(await http("GET", `/api/disputes/${id}`)), async () => TeamMock.dispute(id)),
+    teamDecide: (id, data) => call("POST /api/disputes/{id}/decision", () => http("POST", `/api/disputes/${id}/decision`, data), async () => { await sleep(400); return TeamMock.decide(id, data); }),
+
+    // GET /api/workers/{id} -> name, site {name, address, lat, lng, radius_m, shape, boundary}, open_shift_id
     worker: (id) => call("GET /api/workers/{id}",
       async () => toWorker(await http("GET", `/api/workers/${id}`)),
       () => mockFile("worker")),
@@ -190,37 +294,72 @@
       });
     },
 
-    // POST /api/shifts/{id}/checkout (end time) -> sealed Shift
-    checkout: (shift, end, setByWorker) => call("POST /api/shifts/{id}/checkout",
-      () => http("POST", `/api/shifts/${shift.id}/checkout`, { end, set_by_worker: !!setByWorker }).then(toShift),
-      async () => { await sleep(700); const s = await mockFile("checkout");
-        return { ...s, id: shift.id, start: shift.start, end, end_set_by: setByWorker ? "worker" : "device" }; }),
+    // POST /api/shifts/{id}/checkout -> sealed Shift.
+    // JSON {end, set_by_worker, reason?, note?, lat?, lng?}; with a check-out selfie it is multipart with the same
+    // fields plus selfie.
+    checkout: (shift, end, setByWorker, extra = {}) => call("POST /api/shifts/{id}/checkout", () => {
+      const fields = { end, set_by_worker: !!setByWorker, reason: extra.reason ?? null, note: extra.note ?? null, lat: extra.lat ?? null, lng: extra.lng ?? null };
+      if (!extra.selfie) return http("POST", `/api/shifts/${shift.id}/checkout`, fields).then(toShift);
+      const f = new FormData();
+      Object.entries(fields).forEach(([k, v]) => v != null && f.append(k, v));
+      f.append("selfie", extra.selfie, "selfie.jpg");
+      return http("POST", `/api/shifts/${shift.id}/checkout`, f).then(toShift);
+    }, async () => { await sleep(700); const s = await mockFile("checkout");
+        return { ...s, id: shift.id, site: shift.site || s.site, start: shift.start, end, end_set_by: setByWorker ? "worker" : "device", reason: extra.reason ?? null, note_text: extra.note || shift.note_text || null }; }),
 
     // GET /api/workers/{id}/shifts?month=YYYY-MM -> [Shift]
     shifts: (workerId, month) => call("GET /api/workers/{id}/shifts",
       async () => (await http("GET", `/api/workers/${workerId}/shifts?month=${month}`)).map(toShift),
-      async () => { await sleep(250); return (await mockFile("shifts"))[month] || []; }),
+      async () => { await sleep(250); return sampleEmpty() ? [] : (await mockFile("shifts"))[month] || []; }),
 
-    // POST /api/payslips (worker id, photo, month) -> figures + missing + pay check
-    payslip: (photo, month, workerId) => call("POST /api/payslips", async () => {
+    // POST /api/payslips (photo or PDF, month, worker id) -> employer, figures + missing + pay check (check.status, check.record)
+    payslip: (file, month, workerId) => call("POST /api/payslips", async () => {
       const f = new FormData();
       if (workerId != null) f.append("worker_id", workerId);
-      f.append("photo", photo, "payslip.jpg");
+      const pdf = file.type === "application/pdf";
+      f.append("photo", file, file.name || (pdf ? "payslip.pdf" : "payslip.jpg")); // a PDF goes in the same field
       f.append("month", month);
       return toPayslip(await http("POST", "/api/payslips", f, 60000));
     }, async () => {
-      await sleep(1600);
+      await sleep(5200); // long enough to see the reading steps
       const all = await mockFile("payslip"), scenario = demo().payslip || "owed";
       if (scenario === "unreadable") throw apiError("photo_unreadable");
-      return { ...all[scenario], month };
+      return { ...all[scenario], month, check: { ...all[scenario].check, month } };
     }),
 
-    // POST /api/payslips/{id}/check {figures: [{key, value}]} after the worker edits -> pay check
+    // POST /api/payslips/{id}/check {figures: [{key, value}]} after the worker fixes figures -> pay check
     recheck: (payslip, figures) => call("POST /api/payslips/{id}/check", async () => {
       const list = figures.map((f) => ({ key: f.key, value: Number.isFinite(f.value) ? f.value : null }));
       const p = await http("POST", `/api/payslips/${payslip.payslip_id}/check`, { figures: list });
       return toCheck(p.check, p.month);
-    }, async () => { await sleep(700); return payslip.check; }),
+    },
+      async () => {
+        await sleep(900);
+        const rec = payslip.check.record, v = (k) => Number(figures.find((x) => x.key === k)?.value ?? 0);
+        const paid = v("total_paid") || v("basic_pay") + v("ot_pay") + v("allowances") - v("deductions");
+        const owed = Math.max(0, Math.round((rec.total - paid) * 100) / 100);
+        return { ...payslip.check, owed, status: owed > 0.009 ? "short" : "paid_right" };
+      }),
+
+    // GET /api/workers/{id}/payslips -> [{month, status, owed}] for "Past checks" (newest check per month)
+    payslipHistory: (workerId) => call("GET /api/workers/{id}/payslips",
+      async () => toHistory(await http("GET", `/api/workers/${workerId}/payslips`)),
+      async () => (await mockFile("payslip")).history),
+
+    // POST /api/payslips/{id}/raise {to: "director"|"caseworker", ngo?, message, attachments[]} (+ voice file,
+    // multipart) -> {sent_at, reply_due, status}
+    raise: (payslipId, data, voice) => call("POST /api/payslips/{id}/raise", () => {
+      if (!voice) return http("POST", `/api/payslips/${payslipId}/raise`, data);
+      const f = new FormData();
+      Object.entries(data).forEach(([k, val]) => f.append(k, Array.isArray(val) ? val.join(",") : val ?? ""));
+      f.append("voice", voice, "voice" + (voice.type.includes("mp4") ? ".m4a" : voice.type.includes("ogg") ? ".ogg" : ".webm"));
+      return http("POST", `/api/payslips/${payslipId}/raise`, f);
+    }, async () => {
+      await sleep(900);
+      if (!navigator.onLine) throw apiError("offline");
+      const sent = now(), due = new Date(sent + ":00"); due.setDate(due.getDate() + 7);
+      return { status: "waiting", sent_at: sent, reply_due: due.toISOString().slice(0, 10) };
+    }),
 
     // POST /api/shifts/{id}/voice (audio, language) -> { text, english, facts }. Screen comes on Day 2.
     voice: (shiftId, audio, language) => call("POST /api/shifts/{id}/voice", () => {

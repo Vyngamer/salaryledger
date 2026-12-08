@@ -316,6 +316,21 @@ def seed_today(conn, suresh):
                   round(suresh["site_lng"] + 0.0004, 6), "Sent to Punggol by the supervisor"))  # his own voice note
 
 
+def seed_to_confirm(conn, hossain):
+    """Hossain's last working day (yesterday, or Saturday after a Sunday): checked out at the site and
+    sealed, still waiting for the manager. Gives the demo's Confirm hours screen a shift inside its
+    48 hours."""
+    day = db.now().date() - timedelta(days=1)
+    if day.weekday() == 6:
+        day -= timedelta(days=1)
+    start = datetime(day.year, day.month, day.day, 8, 0)
+    end = start + timedelta(hours=11, minutes=30)
+    lat, lng = hossain["site_lat"] + 0.0004, hossain["site_lng"] - 0.0003
+    sid = conn.execute("INSERT INTO shifts (worker_id, start, break_min, lat, lng, status) "
+                       "VALUES (?, ?, 60, ?, ?, 'pending')", (hossain["id"], db.iso(start), lat, lng)).lastrowid
+    db.seal_shift(conn, sid, end=db.iso(end), end_lat=lat, end_lng=lng, sealed_at=db.iso(end))
+
+
 def seed_murugan(conn, rng, worker):
     """Second case for the caseworker inbox: paid in cash, no payslips."""
     for d in range(2, 29):
@@ -362,6 +377,7 @@ def main(full=False):
 
     seed_murugan(conn, rng, murugan)
     seed_today(conn, suresh)
+    seed_to_confirm(conn, hossain)
 
     if full:
         dest = config.UPLOAD_DIR / "payslips" / "seed_payslip_2026-11.png"

@@ -261,7 +261,7 @@ window.Team = (function () {
     document.querySelectorAll("[data-ok]").forEach((b) => b.onclick = async () => {
       b.innerHTML = `<div class="spinner"></div>`;
       try { await API.teamConfirm(b.dataset.ok); S().toast(t("tm_confirmed", { name: first(C.find((c) => String(c.shift_id) === b.dataset.ok).name) })); confirm(); }
-      catch (e) { S().toast(S().errText(e)); }
+      catch (e) { if (e.code === "confirm_window_closed") { S().toast(t("tm_window_closed")); confirm(); } else S().toast(S().errText(e)); }
     });
     document.querySelectorAll("[data-rep]").forEach((b) => b.onclick = () => fileReport(C.find((c) => String(c.shift_id) === b.dataset.rep)));
   }
@@ -276,7 +276,8 @@ window.Team = (function () {
       $("#send", el).onclick = async () => {
         const text = $("#mr", el).value.trim();
         if (!text) { $("#mr", el).classList.add("bad"); return; }
-        await API.teamReport(c.shift_id, { manager_end: `${c.start.slice(0, 10)}T${$("#me", el).value}`, report: text });
+        try { await API.teamReport(c.shift_id, { manager_end: `${c.start.slice(0, 10)}T${$("#me", el).value}`, report: text }); }
+        catch (e) { close(); S().toast(e.code === "confirm_window_closed" ? t("tm_window_closed") : S().errText(e)); confirm(); return; }
         close(); S().toast(t("tm_report_sent")); confirm();
       };
     });

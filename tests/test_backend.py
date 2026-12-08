@@ -149,8 +149,28 @@ def test_48_hour_rule(client, monkeypatch):
     real_now = db.now
     monkeypatch.setattr(db, "now", lambda: real_now() + timedelta(hours=config.CONFIRM_HOURS + 1))
     assert client.get("/api/workers/2/shifts").get_json()[-1]["status"] == "no_reply"
-    # late manager confirmation still allowed
-    assert client.post(f"/api/shifts/{sid}/confirm", json={"decision": "confirm"}).get_json()["status"] == "confirmed"
+    # after 48 hours the manager can no longer confirm or report: the worker's record stands
+    late = client.post(f"/api/shifts/{sid}/confirm", json={"decision": "confirm"})
+    assert late.status_code == 409 and late.get_json()["error"] == "confirm_window_closed"
+    late = client.post(f"/api/shifts/{sid}/report", json={"manager_end": start, "report": "Left early"})
+    assert late.status_code == 409 and late.get_json()["error"] == "confirm_window_closed"
+    assert client.get(f"/api/shifts/{sid}").get_json()["status"] == "no_reply"
+
+
+def test_48_hour_window_counts_from_the_shift_end(client, monkeypatch):
+    """No one read the shifts in between (status still 'pending' in the table): the window is by time."""
+    start = db.iso(db.now() - timedelta(hours=3))
+    sid = client.post("/api/shifts/checkin", json={"worker_id": 2, "start": start}).get_json()["id"]
+    end = client.post(f"/api/shifts/{sid}/checkout", json={}).get_json()["end"]
+    assert client.get(f"/api/shifts/{sid}").get_json()["confirm_by"] == db.iso(db.parse_time(end) + timedelta(hours=48))
+    real_now = db.now
+    monkeypatch.setattr(db, "now", lambda: real_now() + timedelta(hours=47))
+    assert client.post(f"/api/shifts/{sid}/confirm", json={}).get_json()["status"] == "confirmed"  # 47 h: in time
+    sid2 = client.post("/api/shifts/checkin", json={"worker_id": 2, "start": db.iso(real_now())}).get_json()["id"]
+    monkeypatch.setattr(db, "now", real_now)
+    end2 = client.post(f"/api/shifts/{sid2}/checkout", json={}).get_json()["end"]
+    monkeypatch.setattr(db, "now", lambda: db.parse_time(end2) + timedelta(hours=48, minutes=1))
+    assert client.post(f"/api/shifts/{sid2}/confirm", json={}).status_code == 409
 
 
 def test_manager_ends_shift_then_director_decides(client):
@@ -617,7 +637,11 @@ def test_settings_passed_to_ai(monkeypatch):
         assert os.environ["DEMO_FALLBACK"] == "false" and os.environ["AI_BACKEND"] == "gemini"
         monkeypatch.delenv("DEMO_FALLBACK")
         importlib.reload(config)
-        assert os.environ["DEMO_FALLBACK"] == "true"
+        # the default when nothing sets it; a local .env (copied from .env.example) may set it itself
+        env = config.BASE_DIR / ".env"
+        if not (env.exists() and any(line.strip().startswith("DEMO_FALLBACK=")
+                                     for line in env.read_text(encoding="utf-8").splitlines())):
+            assert os.environ["DEMO_FALLBACK"] == "true"
     finally:
         monkeypatch.setenv("DEMO_MODE", "true")
         for k in ("GEMINI_MODEL", "DEMO_FALLBACK", "AI_BACKEND"):

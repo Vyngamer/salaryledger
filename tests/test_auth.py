@@ -257,7 +257,8 @@ def test_manager_sees_own_employer_only(client, tokens):
     assert disputes and all(d["worker"]["employer"] == "Sample Builders Pte Ltd" for d in disputes)
     sealed = next(s for s in client.get("/api/workers/3/shifts?month=2026-11", headers=h(m)).get_json()
                   if s["status"] in ("pending", "no_reply"))
-    assert status(client, "POST", f"/api/shifts/{sealed['id']}/confirm", m, json={"decision": "confirm"}) == 200
+    # their own worker's shift passes the access check; November is long past the 48 hours, so 409
+    assert status(client, "POST", f"/api/shifts/{sealed['id']}/confirm", m, json={"decision": "confirm"}) == 409
 
 
 def test_only_the_director_decides(client, tokens):

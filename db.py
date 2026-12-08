@@ -442,6 +442,18 @@ def verify_chain(conn, worker_id: int) -> dict:
 
 # --- 48-hour rule ------------------------------------------------------------
 
+def confirm_by(row):
+    """When the manager's 48 hours run out: CONFIRM_HOURS after the shift ended (None while it is open)."""
+    end = row["end"]
+    return parse_time(end) + timedelta(hours=config.CONFIRM_HOURS) if end else None
+
+
+def confirm_window_open(row) -> bool:
+    """True while a manager may still confirm or report this shift."""
+    deadline = confirm_by(row)
+    return deadline is None or now() <= deadline
+
+
 def apply_confirm_rule(conn, worker_id=None) -> int:
     """Pending, sealed shifts older than CONFIRM_HOURS since check-out -> no_reply."""
     cutoff = iso(now() - timedelta(hours=config.CONFIRM_HOURS))
@@ -497,6 +509,7 @@ def shift_out(conn, row) -> dict:
         "selfie_path": s["selfie_path"], "end_selfie_path": s.get("end_selfie_path"),
         "reason": s.get("end_reason"), "end_note": s.get("end_note"),
         "status": s["status"], "sealed": bool(s["hash"]),
+        "confirm_by": iso(confirm_by(s)) if s["end"] else None,
         "end_set_by": {"set_by_worker": "worker", "manager": "manager"}.get(s["end_source"], "device"),
         "rest_day": parse_time(s["start"]).weekday() == 6,  # Sunday
         "manager_end": dispute["manager_end"] if dispute else None,

@@ -8,7 +8,7 @@ import uuid
 from datetime import timedelta
 from pathlib import Path
 
-from flask import Flask, g, jsonify, render_template, request, send_from_directory
+from flask import Flask, Response, g, jsonify, render_template, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 import config  # first: loads .env into the environment that ai/ai.py reads
@@ -17,6 +17,7 @@ import db
 import guard
 import rules
 import sites
+import timesheet
 from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
 from auth import auth_bp, token_worker_id
 from common import ERROR_CODES, ApiError, body, fail, get_db, truthy
@@ -424,6 +425,7 @@ def manager_confirm(shift_id):
     if decision == "confirm":
         if not row["hash"]:
             fail(409, "shift is still open; it can be confirmed after check-out")
+        window_closed(conn, row)
         conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) "
                      "VALUES (?, 'manager', 'confirmed', ?, ?)", (shift_id, b.get("note"), now))
         conn.execute("UPDATE shifts SET status='confirmed' WHERE id=?", (shift_id,))
@@ -435,6 +437,17 @@ def manager_confirm(shift_id):
     fail(400, "decision must be confirm or report")
 
 
+def window_closed(conn, row):
+    """A manager confirms or reports a shift within CONFIRM_HOURS (48 h) of its end. After that the
+    worker's record stands as it is (status no_reply), and the manager can no longer change that."""
+    if db.confirm_window_open(row):
+        return
+    db.apply_confirm_rule(conn, row["worker_id"])
+    hours = f"{config.CONFIRM_HOURS:g}"
+    fail(409, f"the {hours} hours to confirm or report this shift have passed; the worker's record stands",
+         "confirm_window_closed", confirm_by=db.iso(db.confirm_by(row)))
+
+
 def file_report(conn, row, report, manager_end):
     """The manager does not agree with the worker's time: opens a dispute the worker can reply to."""
     shift_id = row["id"]
@@ -443,6 +456,8 @@ def file_report(conn, row, report, manager_end):
         fail(400, "a report is required when a manager does not confirm or ends a shift")
     if row["status"] in ("disputed", "decided"):
         fail(409, f"shift is {row['status']}; it can no longer be reported")
+    if row["hash"]:
+        window_closed(conn, row)
     now = db.iso(db.now())
     if manager_end and db.parse_time(manager_end) < db.parse_time(row["start"]):
         fail(400, "the manager's end time must not be before the start")
@@ -729,6 +744,25 @@ def payslip_recheck(payslip_id):
     conn.execute("UPDATE payslips SET figures_json=?, check_json=? WHERE id=?",
                  (json.dumps(figures, ensure_ascii=False), json.dumps(check, ensure_ascii=False), payslip_id))
     return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone(), conn))
+
+
+@app.get("/api/workers/<int:worker_id>/timesheet")
+def worker_timesheet(worker_id):
+    """The worker's timesheet for one month (?month=YYYY-MM, default this month): a printable page,
+    or a spreadsheet file with ?format=csv. See timesheet.py."""
+    conn = get_db()
+    worker = get_worker(conn, worker_id)
+    month = request.args.get("month") or db.now().strftime("%Y-%m")
+    if not timesheet.valid_month(month):
+        fail(400, "month must be YYYY-MM")
+    data = timesheet.build(conn, worker, month)
+    name = f"saksi-timesheet-{month}"
+    if request.args.get("format") == "csv":
+        return Response(timesheet.to_csv(data), mimetype="text/csv",
+                         headers={"Content-Disposition": f'attachment; filename="{name}.csv"'})
+    resp = Response(render_template("timesheet.html", t=data), mimetype="text/html")
+    resp.headers["Content-Disposition"] = f'inline; filename="{name}.html"'
+    return resp
 
 
 @app.get("/api/workers/<int:worker_id>/payslips")

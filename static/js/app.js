@@ -186,6 +186,7 @@
     clock: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
     clockBig: `<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
     cash: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/></svg>`,
+    doc: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>`,
     cam: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
   };
 
@@ -896,11 +897,56 @@
         <div class="card"><div class="tiny">${t("shifts")}</div><div class="v">${all.length}</div></div>
         <div class="card"><div class="tiny">${t("to_check")}</div><div class="v" style="color:${att ? "var(--amber)" : "inherit"}">${att}</div></div>
       </div>
+      ${all.length && !API.MOCK ? `<button class="btn white" id="exportTs" style="margin-top:12px">${ICON.doc} ${t("ts_export")}</button>` : ""}
       <div class="card" style="margin-top:14px">
         ${all.length ? all.map(shiftItem).join("") : `<p class="muted">${t("no_shifts")}</p>`}
       </div>`;
     document.querySelectorAll("[data-reply]").forEach((b) => b.addEventListener("click", () => toast(t("reply_soon"))));
+    $("#exportTs")?.addEventListener("click", () => exportTimesheet(recordMonth));
   };
+
+  // Export the month's timesheet (the worker's sealed record) to back up a pay claim:
+  // a printable page (Print -> Save as PDF) or a spreadsheet, shared or downloaded.
+  function exportTimesheet(month) {
+    sheet(`<h2>${t("ts_title", { month: esc(monthLabel(month)) })}</h2>
+      <p class="small muted">${t("ts_sub")}</p>
+      <button class="btn primary" id="tsPage">${t("ts_page")}</button>
+      <button class="btn white" id="tsCsv">${t("ts_csv")}</button>
+      <button class="btn link" id="tsClose">${t("close")}</button>`, (el, close) => {
+      $("#tsClose", el).onclick = close;
+      $("#tsPage", el).onclick = async (e) => {
+        // Open the tab now, while the tap still counts, or the phone blocks it after the download.
+        const win = window.open("", "_blank");
+        const btn = e.currentTarget; btn.innerHTML = `<div class="spinner"></div>`;
+        try {
+          const blob = await API.timesheet(WORKER_ID, month, "page");
+          const url = URL.createObjectURL(blob);
+          if (win) win.location.href = url; else saveFile(blob, `saksi-timesheet-${month}.html`);
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          close();
+        } catch (err) { win?.close(); btn.textContent = t("ts_page"); toast(errText(err)); }
+      };
+      $("#tsCsv", el).onclick = async (e) => {
+        const btn = e.currentTarget; btn.innerHTML = `<div class="spinner dark"></div>`;
+        try {
+          const blob = await API.timesheet(WORKER_ID, month, "csv");
+          const name = `saksi-timesheet-${month}.csv`;
+          const file = new File([blob], name, { type: "text/csv" });
+          if (navigator.canShare?.({ files: [file] })) {
+            try { await navigator.share({ files: [file], title: name }); } catch (x) { if (x.name !== "AbortError") saveFile(blob, name); }
+          } else saveFile(blob, name);
+          close();
+        } catch (err) { btn.textContent = t("ts_csv"); toast(errText(err)); }
+      };
+    });
+  }
+  function saveFile(blob, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    toast(t("ts_saved", { name }));
+  }
   // The last n months up to this one, oldest first: ["2026-07", ..., "2026-12"].
   function lastMonths(n) {
     const [y, m] = thisMonth().split("-").map(Number);
@@ -1243,10 +1289,12 @@
       <div class="ps-note">${otDiff ? t("ps_ot_note", { h: r.ot_hours, n: r.shifts, rate: money(r.ot_rate), pay: money(r.ot_pay) }) : t("ps_gen_note", { n: r.shifts })}</div>
       ${c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(t("flag_" + f) === "flag_" + f ? f : t("flag_" + f))}</div>`).join("")}</div>` : ""}
       <div class="row between ps-links"><button class="link-btn u" id="seeShifts">${t("ps_see_shifts", { month: monthOnly(pay.month) })}</button><button class="link-btn u" id="wrong">${t("ps_details_wrong")}</button></div>
+      ${API.MOCK ? "" : `<button class="btn white" id="exportTs">${t("ts_export_proof")}</button>`}
       <div class="ob-foot sticky"><button class="btn primary" id="raise">${withL2(t("ps_raise"), "ps_raise")}</button></div>`;
     $("#seeShifts").onclick = () => { shiftsMonth = pay.month; location.hash = "#shifts"; };
     $("#wrong").onclick = fixScreen;
     $("#raise").onclick = () => raiseScreen();
+    $("#exportTs")?.addEventListener("click", () => exportTimesheet(pay.month));
   }
 
   // P6: Raise this. GUESS: the server knows who the project director is and delivers the message.

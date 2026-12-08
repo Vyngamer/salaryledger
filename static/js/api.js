@@ -341,6 +341,25 @@
         return { ...payslip.check, owed, status: owed > 0.009 ? "short" : "paid_right" };
       }),
 
+    // GET /api/workers/{id}/timesheet?month=YYYY-MM[&format=csv] -> the month's timesheet as a file (Blob):
+    // a printable page, or a spreadsheet. Live only: it is built from the server's sealed record.
+    async timesheet(workerId, month, format) {
+      if (SOURCE === "mock") throw apiError("mock_only", "The timesheet comes from the server's record.");
+      if (!navigator.onLine) throw apiError("offline");
+      const headers = {};
+      const token = JSON.parse(localStorage.getItem("saksi.token") || "null");
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const path = `/api/workers/${workerId}/timesheet?month=${encodeURIComponent(month)}${format === "csv" ? "&format=csv" : ""}`;
+      let r;
+      try { r = await fetch(BASE + path, { headers }); }
+      catch (e) { throw apiError(navigator.onLine ? "unreachable" : "offline", e.message); }
+      if (!r.ok) {
+        const data = await r.json().catch(() => ({}));
+        throw apiError(data.error || `http_${r.status}`, data.message || `GET ${path}: HTTP ${r.status}`, r.status);
+      }
+      return r.blob();
+    },
+
     // GET /api/workers/{id}/payslips -> [{month, status, owed}] for "Past checks" (newest check per month)
     payslipHistory: (workerId) => call("GET /api/workers/{id}/payslips",
       async () => toHistory(await http("GET", `/api/workers/${workerId}/payslips`)),

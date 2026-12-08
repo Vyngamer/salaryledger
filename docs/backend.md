@@ -105,10 +105,11 @@ Bodies are JSON **or** form fields; file uploads are `multipart/form-data`. Erro
 | POST | `/shifts/{id}/voice` | `audio` (file), `language` or `lang` (default: worker's) | `{text, english, facts, shift, transcript, audio_path}`; `502 voice_failed` if the AI gave nothing. Use `facts.end` to offer the end time. 409 once sealed |
 | POST | `/shifts/{id}/checkout` | `end` (optional), `set_by_worker` (bool) or `end_source` = `live` \| `set_by_worker`, `lat`, `lng`, `break_min` | sealed shift with `end_set_by` (+ `on_site`, `location_check`). `end` may equal `start` (the app records whole minutes), not be before it |
 | GET | `/shifts/{id}` | | shift |
-| GET | `/workers/{id}/shifts?month=YYYY-MM` | | shifts (48-hour rule applied first) |
+| GET | `/workers/{id}/shifts?month=YYYY-MM` | | shifts (48-hour rule applied first; each ended shift has `confirm_by`) |
+| GET | `/workers/{id}/timesheet?month=YYYY-MM` (`&format=csv`) | | the worker's month as a printable page (Print → Save as PDF) or a CSV: every shift with times, hours, OT, location check, manager status and seal, the pay check if a payslip was checked, and whether the chain still verifies. Worker only (it shows pay). `400` bad month (`timesheet.py`, `templates/timesheet.html`) |
 | GET | `/workers/{id}/verify` | | `{ok, checked, broken:[{shift_id, problems}], head}` |
 | GET | `/shifts?date=YYYY-MM-DD&status=&site=&open=1` | | manager dashboard: shifts for a day, with `worker_name` |
-| POST | `/shifts/{id}/confirm` | `{"decision":"confirm"}` or `{"decision":"report","report":"...","end":"optional"}` | confirm → shift; report → `{shift, dispute_id}`. A report on an open shift ends it (`end_source: manager`) |
+| POST | `/shifts/{id}/confirm` | `{"decision":"confirm"}` or `{"decision":"report","report":"...","end":"optional"}` | confirm → shift; report → `{shift, dispute_id}`. A report on an open shift ends it (`end_source: manager`). More than 48 h after the shift ended → `409 confirm_window_closed` `{confirm_by}` |
 | POST | `/shifts/{id}/coworker` | `{"decision":"confirm"\|"deny","end":"optional"}` | `{shift_id, coworker_confirms, status}`. No identity is accepted or stored |
 | GET | `/disputes?status=open`, `/disputes/{id}` | | dispute + `shift` + `worker` |
 | POST | `/disputes/{id}/reply` | `{"reply":"..."}` or `audio` (file) | dispute. 409 once decided |
@@ -140,7 +141,7 @@ Example shift:
 
 - **Sealing.** At check-out, `hash = sha256(prev_hash + shift as sorted JSON)`, chained per worker (first `prev_hash` is 64 zeros). The JSON covers every fact of the shift, `note_facts` included: start, end, end_source, break, both locations, selfie, note, chain position and sealed time. It does not cover `status`, which is supposed to change; those changes live in the append-only `confirmations` and `disputes` tables. A sealed shift's facts never change (its voice note route returns 409).
 - **verify** catches an edited row (hash mismatch) and a deleted, inserted or reordered row (`prev_hash` / position mismatch at the next row).
-- **48-hour rule.** Whenever shifts are read, sealed `pending` shifts whose end is older than `CONFIRM_HOURS` become `no_reply`. A manager can still confirm late.
+- **48-hour rule.** Whenever shifts are read, sealed `pending` shifts whose end is older than `CONFIRM_HOURS` become `no_reply`. The manager's window is enforced: confirming or reporting a sealed shift after `confirm_by` (end + `CONFIRM_HOURS`) gets `409 confirm_window_closed`, and the worker's times stand. `seed.py` leaves Hossain one shift from yesterday waiting, so the demo Confirm screen has something to confirm.
 - **Disputes.** A manager report sets the shift to `disputed`; the director's decision sets it to `decided` and locks the dispute.
 - **Co-workers** are anonymous: the `confirmations` table has no column for who confirmed.
 

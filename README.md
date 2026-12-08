@@ -76,13 +76,25 @@ unless Settings → **Demo date** says otherwise. Live mode always uses the real
   real location, pretend you're 1.2 km away, or pretend location is off. Settings → **Pretend I forgot to check out
   yesterday** shows the next-day screen.
 
-## Sign-up and PIN
+## Sign-up and PIN (design of 8 Dec, v3)
 
-First launch runs the sign-up from the Figma: choose language → your details (with the hourly rate preview) →
-SMS code (wrong code shows red boxes and tries left; resend timer; "call me instead") → set PIN → confirm PIN
-(mismatch shows "Start over with a new PIN") → before you start (who sees what, company code) → Home.
-Labels show English with the chosen language underneath (`static/i18n/bn.json`, `ta.json`, `my.json`, `zh.json`; machine translations of the sign-up and check-in labels, each needs a native reader's check). After that the app opens on a PIN lock, with "Forgot your PIN?" going through an SMS code.
-In mock mode the SMS code is `123456`. Settings → **Start sign-up again** clears the profile.
+First launch: Welcome (pick a language at the top; "I'm a worker" or "I'm a manager"; "Already signed up? Log in").
+Workers: company code + employee number (looked up on the company staff list; "Register anyway" if not found) →
+6-digit SMS code to the number on file → your pay and work (from the list, editable) → PIN, with "Use fingerprint too" →
+confirm PIN → your record (who sees what) → Home. Managers: company code + employee number → SMS code → Live tracking
+(no PIN, a guess). The whole app shows only the chosen language; the EN / language button in the top bar flips it.
+Translations in `static/i18n/*.json` are machine or Claude translations and need a native reader's check.
+Mock: company `SBPL`, worker `E10427`, manager `M00012`, director `D00001`, SMS code `123456`.
+Settings → **Start sign-up again** clears the profile.
+
+## Manager and project director screens (design of 8 Dec)
+
+After a manager signs up, the app shows their screens (the top switch flips Boss / Manager / Caseworker for the demo):
+Live tracking (list or map, help a worker check out), Alerts, Confirm hours (48 h, or file a report), Work sites
+(add a site as a circle or drawn boundary, send a worker to another site for one day). Boss: Team overview, alerts for
+all teams, dispute review (evidence, pick worker or manager). Caseworker is a placeholder (not designed yet).
+Vincent's dashboards may cover the same ground; these are here so the demo runs on one phone. Mock team time is 21:05.
+
 ## Payslip check (design of 8 Dec)
 
 - **Check your payslip** (`#payslip`): last month's banner ("November pay is ready to check · Paid on 7 Dec ·
@@ -109,6 +121,8 @@ In mock mode the SMS code is `123456`. Settings → **Start sign-up again** clea
 | Check-in | `#checkin` | Selfie (`capture="user"`), one-off location, then: verified on site, away from site, no internet (saved for later, time sealed), photo unclear, location blocked |
 | My record | `#record` | Month list with badges: waiting for manager, confirmed, manager did not respond (seeded 3 Dec), disputed with manager report (4 Dec) |
 | Payslip | `#payslip`, `#payphoto`, `#payfile` | See "Payslip check" above; also photo unreadable, no payslip, taking too long |
+| Manager | `#live`, `#alerts`, `#confirm`, `#sites` | See above |
+| Boss | `#team`, `#balerts`, `#disputes`, `#dispute` | See above |
 | Share case | `#share` | Case total, choose TWC2 or MWC, choose what to share, confirm, sent with case number and status |
 
 Simple check-out is on Home. The forgot-check-out flow, voice notes, dispute reply, co-worker confirm,

@@ -33,6 +33,32 @@ window.Onboarding = (function () {
     const { t, l2 } = S(); const b = l2(key, vars);
     el.innerHTML = `${t(key, vars)}${b ? `<span class="bi">${b}</span>` : ""}`;
   }
+  const initials = (n) => String(n || "").split(" ").map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  // PINs are hashed with the phone number, or the company code + employee number for staff-list sign-ups.
+  const pinSalt = (p) => p.phone || `${p.company_code}:${p.employee_no}`;
+  // ----- fingerprint / face unlock (WebAuthn, the phone's own screen lock). Only unlocks this phone, like the PIN. -----
+  const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+  const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  async function bioAvailable() {
+    try { return !!window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; }
+  }
+  async function bioEnrol(name) {
+    try {
+      const cred = await navigator.credentials.create({ publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: "Saksi" },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name, displayName: name },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" }, timeout: 60000 } });
+      return cred ? b64(cred.rawId) : null;
+    } catch { return null; }
+  }
+  async function bioCheck(id) {
+    try {
+      const a = await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)),
+        allowCredentials: [{ type: "public-key", id: unb64(id) }], userVerification: "required", timeout: 60000 } });
+      return !!a;
+    } catch { return false; }
+  }
   const fmtPhone = (p) => `+65 ${p.slice(0, 4)} ${p.slice(4)}`;
 
   function frame(html, { back, title, titleKey } = {}) {
@@ -80,49 +106,112 @@ window.Onboarding = (function () {
     return "d" + h.toString(16);
   }
 
-  // ---------- 1 · Choose language ----------
-  function language() {
-    const { t, lang, setLang } = S();
-    let pick = draft.get().language || (lang !== "en" ? lang : "bn");
-    const render = () => {
-      frame(`
-        <div class="ob-brand"><span class="ob-logo">✓</span> Saksi</div>
-        <div>
-          <h1>${t("ob_tagline")}</h1>
-          ${S().l2("ob_tagline") ? `<div class="bi big">${S().l2("ob_tagline")}</div>` : ""}
-          <p class="muted small" style="margin-top:8px">${t("ob_intro")}</p>
-        </div>
-        <div class="stack" style="gap:8px">
-          <div class="tiny"><b>${bi("ob_choose_lang")}</b></div>
-          ${LANGS.map(([code, native, en]) => `
-            <button type="button" class="lang-opt ${pick === code ? "on" : ""}" data-code="${code}" lang="${code}">
-              <span class="native">${native}</span><span class="tiny">${en}</span><span class="radio"></span>
-            </button>`).join("")}
-        </div>
-        <div class="ob-foot">
-          <button class="btn primary" id="go">${btnLabel("continue")}</button>
-          <p class="tiny" style="text-align:center">${t("ob_voice_any")}</p>
-        </div>`);
-      document.querySelectorAll(".lang-opt").forEach((b) => b.onclick = async () => {
-        pick = b.dataset.code; await setLang(pick); render();
+  // ---------- 0 · Welcome: language picker, I'm a worker / I'm a manager ----------
+  // Sign-up is by company code + employee number from the company's staff list; the role comes from that list.
+  function welcome() {
+    const { t, lang, $ } = S();
+    const cur = LANGS.find(([c]) => c === lang) || LANGS[4];
+    frame(`
+      <div class="row between"><div class="ob-brand"><span class="ob-logo">✓</span> Saksi</div>
+        <button class="lang-pick" id="lp" lang="${cur[0]}">${cur[0] === "en" ? "EN" : `EN · ${cur[1]}`} ▾</button></div>
+      <div class="ob-hero"><h1>${t("ob_welcome_title")}</h1><p class="muted small">${t("ob_welcome_sub")}</p></div>
+      <button class="role-card dark" id="asWorker"><span class="ri">👷</span><span><b>${t("ob_im_worker")}</b><span class="tiny">${t("ob_im_worker_sub")}</span></span></button>
+      <button class="role-card" id="asManager"><span class="ri">✓</span><span><b>${t("ob_im_manager")}</b><span class="tiny">${t("ob_im_manager_sub")}</span></span></button>
+      <div class="ob-foot">
+        <div class="card tight row tiny" style="align-items:flex-start"><span>🔒</span><span>${t("ob_staff_only")}</span></div>
+        <p class="tiny" style="text-align:center">${t("ob_already")} <button class="link-btn u" id="login">${t("ob_login")}</button></p>
+      </div>`);
+    $("#lp").onclick = langSheet;
+    $("#asWorker").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "worker" }); staff("worker"); };
+    $("#asManager").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "manager" }); staff("manager"); };
+    $("#login").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "worker", login: true }); staff("worker"); };
+  }
+  function langSheet() {
+    const { t, sheet, setLang, lang } = S();
+    sheet(`<h2>${t("ob_choose_lang")}</h2><div class="stack" style="gap:8px">
+      ${LANGS.map(([code, native, en]) => `<button type="button" class="lang-opt ${lang === code ? "on" : ""}" data-code="${code}" lang="${code}">
+        <span class="native">${native}</span><span class="tiny">${en}</span><span class="radio"></span></button>`).join("")}</div>
+      <p class="tiny" style="text-align:center">${t("ob_voice_any")}</p>`, (el, close) => {
+      el.querySelectorAll(".lang-opt").forEach((b) => b.onclick = async () => {
+        await setLang(b.dataset.code); localStorage.setItem("saksi.showL2", "true"); close(); welcome();
       });
-      S().$("#go").onclick = () => { draft.set({ language: pick }); details(); };
+    });
+  }
+
+  // ---------- W1 / M1 · Company code + employee number ----------
+  function staff(role) {
+    const { t, $, esc, toast, errText } = S();
+    const d = draft.get();
+    let found = null, seq = 0;
+    frame(`
+      <p class="muted small">${t("ob_find_both")}</p>
+      <form class="card stack ob-form" id="f" novalidate>
+        <label>${t("ob_company_code")}<input id="cc" autocapitalize="characters" autocomplete="off" maxlength="4" placeholder="SBPL" value="${esc(d.company_code || "")}">
+          <span class="hint">${t("ob_4_letters")}</span></label>
+        <label>${t("ob_employee_no")}<input id="eno" autocapitalize="characters" autocomplete="off" maxlength="10" placeholder="${role === "manager" ? "M00012" : "E10427"}" value="${esc(d.employee_no || "")}"></label>
+      </form>
+      <div id="found"></div>
+      <div class="ob-foot"><p class="tiny" style="text-align:center">${t("ob_text_on_file")}</p>
+        <button class="btn primary" id="go" disabled>${t("send_code")}</button></div>`,
+      { back: welcome, titleKey: d.login ? "ob_login_title" : role === "manager" ? "ob_mgr_signup" : "ob_worker_signup" });
+    const paint = () => {
+      const box = $("#found"); if (!box) return;
+      const ok = found?.found && (role === "manager" ? found.role !== "worker" : found.role === "worker");
+      $("#go").disabled = !ok;
+      if (!found) { box.innerHTML = ""; return; }
+      if (found.checking) { box.innerHTML = `<div class="row small muted"><div class="spinner dark"></div>${t("ob_looking")}</div>`; return; }
+      if (found.found && ok) {
+        box.innerHTML = `<div class="staff-found"><span class="ok">✓</span><div><div class="tiny cap">${t("ob_found_list")}</div>
+          <b>${esc(found.name_masked)}</b><div class="tiny">${t("role_" + found.role)} · ${esc(found.company)} · ${esc(found.site || "")}</div></div></div>`;
+        return;
+      }
+      if (found.found) { // right number, wrong door
+        box.innerHTML = `<div class="ob-alert"><span>⚠</span><div>${t(found.role === "worker" ? "ob_is_worker" : "ob_is_manager")}
+          <button class="link-btn u" id="swap">${t(found.role === "worker" ? "ob_im_worker" : "ob_im_manager")} →</button></div></div>`;
+        $("#swap").onclick = () => { draft.set({ role: found.role === "worker" ? "worker" : "manager" }); staff(found.role === "worker" ? "worker" : "manager"); };
+        return;
+      }
+      box.innerHTML = role === "worker" && !d.login
+        ? `<p class="tiny">${t(found.code === "company_not_found" ? "ob_no_company" : "ob_not_on_list")} <button class="link-btn u" id="anyway">${t("ob_register_anyway")}</button></p>
+           <p class="tiny muted">${t("ob_anyway_note")}</p>`
+        : `<p class="tiny">${t(found.code === "company_not_found" ? "ob_no_company" : role === "manager" ? "ob_mgr_not_on_list" : "ob_not_on_list_login")}</p>`;
+      $("#anyway")?.addEventListener("click", () => { draft.set({ staff: null, verified: false }); details(); });
     };
-    setLang(pick).then(render);
+    const look = async () => {
+      const cc = $("#cc").value.trim().toUpperCase(), eno = $("#eno").value.trim().toUpperCase();
+      if (cc.length < 4 || eno.length < 4) { found = null; return paint(); }
+      const my = ++seq; found = { checking: true }; paint();
+      try { const r = await API.staffLookup(cc, eno); if (my === seq) { found = r; draft.set({ company_code: cc, employee_no: eno }); paint(); } }
+      catch (e) { if (my !== seq) return; found = e.code === "not_found" || e.code === "company_not_found" ? { found: false, code: e.code } : null; paint(); if (!found) toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); }
+    };
+    let tm = null;
+    $("#f").addEventListener("input", (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); clearTimeout(tm); tm = setTimeout(look, 350); });
+    $("#f").addEventListener("submit", (e) => e.preventDefault());
+    $("#go").onclick = async () => {
+      if (!found?.found) return;
+      draft.set({ staff: found, verified: true, role: found.role, phone: null });
+      $("#go").innerHTML = `<div class="spinner"></div>`;
+      try { const sent = await API.smsSend({ company_code: draft.get().company_code, employee_no: draft.get().employee_no }); code(d.login ? "login" : role === "manager" ? "manager" : "staff", sent.resend_in ?? 60, sent.tries ?? 3); }
+      catch (e) { $("#go").textContent = t("send_code"); toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); }
+    };
+    if (d.company_code && d.employee_no) look();
   }
 
   // ---------- 2 · Your details ----------
   function details() {
-    const { t, $ } = S();
+    const { t, $, esc } = S();
     const d = { hours_per_day: 8, pay_day: 7, days_per_week: 6, ...draft.get() };
+    const v = d.verified && d.me; // W3: name, employee number and site come from the staff list
     const ord = (n) => S().lang !== "en" ? String(n) : n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
     frame(`
-      <p class="muted small">${t("ob_details_intro")}</p>
+      ${v ? `<div class="staff-found"><span class="av">${esc(initials(v.name))}</span><div><b>${esc(v.name)}</b> <span class="tiny">· ${esc(v.employee_no)}</span>
+        <div class="tiny">${esc(v.company)} · ${esc(v.site || "")}</div></div><span class="ok sm">✓</span></div>` : ""}
+      <p class="muted small">${t(v ? "ob_pay_intro" : "ob_details_intro")}</p>
       <form class="card stack ob-form" id="f" novalidate>
-        <label>${bi("ob_name")}<input id="name" autocomplete="name" value="${S().esc(d.name || "")}"></label>
+        ${v ? "" : `<label>${bi("ob_name")}<input id="name" autocomplete="name" value="${S().esc(d.name || "")}"></label>
         <label>${bi("ob_phone")}
           <div class="prefix-input"><span>🇸🇬 +65</span><input id="phone" inputmode="numeric" autocomplete="tel-national" maxlength="9" placeholder="8123 4567" value="${d.phone ? d.phone.slice(0, 4) + " " + d.phone.slice(4) : ""}"></div>
-          <span class="hint">${t("ob_phone_hint")}</span></label>
+          <span class="hint">${t("ob_phone_hint")}</span></label>`}
         <label>${bi("ob_basic")}
           <div class="prefix-input"><span>S$</span><input id="basic" inputmode="decimal" placeholder="1,000" value="${d.basic_monthly ?? ""}"></div>
           <span class="hint">${t("ob_basic_hint")}</span></label>
@@ -136,8 +225,8 @@ window.Onboarding = (function () {
         <div><div class="lbl">${bi("ob_days")}</div>
           <div class="segmented" id="days">${[5, 5.5, 6].map((v) => `<button type="button" data-v="${v}" class="${d.days_per_week === v ? "on" : ""}">${v === 5.5 ? "5½" : v}</button>`).join("")}</div></div>
       </form>
-      <div class="ob-foot"><button class="btn primary" id="go">${btnLabel("send_code")}</button></div>`,
-      { back: language, titleKey: "ob_details_title" });
+      <div class="ob-foot"><button class="btn primary" id="go">${v ? t("ob_next_pin") : btnLabel("send_code")}</button></div>`,
+      { back: () => staff("worker"), titleKey: v ? "ob_pay_title" : "ob_details_title" });
 
     $("#f").addEventListener("input", (e) => { if (e.target.matches("input")) fieldErr(e.target, null); });
     // Pay: digits, commas and one dot only, so a minus sign or letters can't be typed.
@@ -147,7 +236,7 @@ window.Onboarding = (function () {
       if (dot >= 0) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/[.,]/g, "").slice(0, 2);
       if (v !== e.target.value) e.target.value = v;
     });
-    $("#phone").addEventListener("input", (e) => {
+    $("#phone")?.addEventListener("input", (e) => {
       const digits = e.target.value.replace(/\D/g, "").slice(0, 8);
       e.target.value = digits.length > 4 ? digits.slice(0, 4) + " " + digits.slice(4) : digits;
     });
@@ -160,20 +249,21 @@ window.Onboarding = (function () {
       document.querySelectorAll("#days button").forEach((x) => x.classList.toggle("on", x === b));
     });
     $("#go").onclick = async () => {
-      const name = $("#name").value.trim();
-      const phone = $("#phone").value.replace(/\D/g, "");
+      const name = v ? v.name : $("#name").value.trim();
+      const phone = v ? null : $("#phone").value.replace(/\D/g, "");
       const basic = Number($("#basic").value.replace(/[,$\s]/g, ""));
       const rawBasic = $("#basic").value.replace(/[,$\s]/g, "");
       const errs = {
-        name: !name ? "ob_err_name" : null,
-        phone: !phone ? "ob_err_phone_empty" : phone.length !== 8 ? "ob_err_phone_len" : !/^[3689]/.test(phone) ? "ob_err_phone_start" : null,
+        name: v ? null : !name ? "ob_err_name" : null,
+        phone: v ? null : !phone ? "ob_err_phone_empty" : phone.length !== 8 ? "ob_err_phone_len" : !/^[3689]/.test(phone) ? "ob_err_phone_start" : null,
         basic: !rawBasic ? "ob_err_basic" : /^-/.test(rawBasic) ? "ob_err_basic_neg" : !/^\d+(\.\d{0,2})?$/.test(rawBasic) ? "ob_err_basic_nan"
           : basic <= 0 ? "ob_err_basic_zero" : basic > 20000 ? "ob_err_basic_high" : null, // GUESS: over $20,000/month is almost surely a typo
       };
-      Object.entries(errs).forEach(([id, key]) => fieldErr($("#" + id), key));
+      Object.entries(errs).forEach(([id, key]) => $("#" + id) && fieldErr($("#" + id), key));
       const first = Object.keys(errs).find((id) => errs[id]);
       if (first) { $("#" + first).focus(); $("#" + first).scrollIntoView({ block: "center", behavior: "smooth" }); return; }
-      draft.set({ name, phone, basic_monthly: basic, hours_per_day: d.hours_per_day, pay_day: Number($("#payday").value), days_per_week: d.days_per_week });
+      draft.set({ name, phone: v ? null : phone, basic_monthly: basic, hours_per_day: d.hours_per_day, pay_day: Number($("#payday").value), days_per_week: d.days_per_week });
+      if (v) return setPin("signup");
       await sendAndEnterCode("signup");
     };
   }
@@ -182,7 +272,8 @@ window.Onboarding = (function () {
   // mode "signup" goes on to Set PIN; mode "reset" (forgot PIN) goes to Set PIN, then back to the app.
   async function sendAndEnterCode(mode) {
     const { t, toast, errText, $ } = S();
-    const phone = draft.get().phone;
+    const dr = draft.get();
+    const phone = dr.phone || { company_code: dr.company_code, employee_no: dr.employee_no };
     const btn = $("#go"); if (btn) btn.innerHTML = `<div class="spinner"></div>`;
     let sent;
     try { sent = await API.smsSend(phone); }
@@ -190,17 +281,20 @@ window.Onboarding = (function () {
     code(mode, sent.resend_in ?? 60, sent.tries ?? 3);
   }
 
+  // mode: "signup" / "reset" (phone typed by the worker), "staff" / "manager" / "login" (number on the staff list).
   function code(mode, resendIn, triesStart) {
-    const { t, toast, errText, $ } = S();
-    const phone = draft.get().phone;
+    const { t, toast, errText, $, esc } = S();
+    const dr = draft.get(), onFile = ["staff", "manager", "login"].includes(mode) || (mode === "reset" && !dr.phone);
+    const phone = onFile ? { company_code: dr.company_code, employee_no: dr.employee_no } : dr.phone;
     let digits = "", busy = false, timer = null, left = resendIn, tries = triesStart;
     frame(`
-      <p class="muted">${t("ob_code_sent", { phone: `<b>${fmtPhone(phone)}</b>` })}</p>
+      <p class="muted">${onFile ? t("ob_code_sent_file", { last4: `<b>•••• ${esc(dr.staff?.phone_last4 || "")}</b>`, company: esc(dr.staff?.company_short || dr.staff?.company || "") })
+        : t("ob_code_sent", { phone: `<b>${fmtPhone(phone)}</b>` })}</p>
       <div class="code-boxes" id="boxes">${"<span></span>".repeat(6)}</div>
       <div id="msg"></div>
       <div class="row between small" id="links"></div>
       ${API.MOCK ? `<p class="tiny">${t("ob_mock_code", { code: API.MOCK_CODE })}</p>` : ""}`,
-      { back: () => { clearInterval(timer); mode === "reset" ? lock() : details(); }, titleKey: "ob_code_title" });
+      { back: () => { clearInterval(timer); mode === "reset" ? lock() : onFile ? staff(mode === "manager" ? "manager" : "worker") : details(); }, titleKey: "ob_code_title6" });
     const pad = keypad(onKey);
 
     function paint(state) {
@@ -213,10 +307,10 @@ window.Onboarding = (function () {
     function links(wrong) {
       $("#links").innerHTML = wrong
         ? `<button class="link-btn" id="resend" ${left > 0 ? "disabled" : ""}>💬 ${left > 0 ? t("ob_resend_in", { time: fmtTime(left) }) : t("ob_send_new")}</button>
-           <button class="link-btn u" id="change">${t("ob_wrong_number")}</button>`
+           ${onFile ? `<span class="tiny">${t("ob_not_your_number")}</span>` : `<button class="link-btn u" id="change">${t("ob_wrong_number")}</button>`}`
         : `<div class="stack" style="gap:6px"><span class="muted" id="resendWrap">💬 ${left > 0 ? `${t("ob_didnt_get")} ${t("ob_resend_in", { time: `<b>${fmtTime(left)}</b>` })}`
             : `<button class="link-btn" id="resend">${t("ob_didnt_get")} ${t("ob_send_new")}</button>`}</span>
-           <button class="link-btn u" id="callMe">${t("ob_call_me")}</button></div>`;
+           ${onFile ? `<span class="tiny">${t("ob_not_your_number")}</span>` : `<button class="link-btn u" id="callMe">${t("ob_call_me")}</button>`}</div>`;
       $("#resend")?.addEventListener("click", resend);
       $("#change")?.addEventListener("click", () => { clearInterval(timer); mode === "reset" ? lock() : details(); });
       $("#callMe")?.addEventListener("click", async () => {
@@ -255,7 +349,9 @@ window.Onboarding = (function () {
       try {
         const r = await API.smsVerify(phone, digits);
         clearInterval(timer);
-        draft.set({ verify_token: r.verify_token });
+        draft.set({ verify_token: r.verify_token, me: r.me || null });
+        if (mode === "manager") return teamDone(r);
+        if (mode === "staff") return details(); // W3 pay and work, then the PIN
         setPin(mode);
       } catch (e) {
         paint("bad"); wrongShown = true;
@@ -288,9 +384,15 @@ window.Onboarding = (function () {
     let pin = "";
     frame(`
       <p class="muted">${t("ob_pin_intro")}</p>
-      ${S().l2("ob_pin_intro") ? `<div class="bi">${S().l2("ob_pin_intro")}</div>` : ""}
-      <div class="pin-dots" id="dots">${"<span></span>".repeat(4)}</div>`,
+      <div class="pin-dots" id="dots">${"<span></span>".repeat(4)}</div>
+      ${mode !== "reset" ? `<label class="card tight bio-row" id="bioRow"><span class="bi-ic">✓</span><span style="flex:1"><b>${t("ob_bio")}</b><span class="tiny" id="bioSub">${t("ob_bio_sub")}</span></span>
+        <input type="checkbox" id="bio" class="switch" ${draft.get().bio !== false ? "checked" : ""}></label>` : ""}`,
       { back: () => (mode === "reset" ? lock() : details()), titleKey: "ob_pin_title" });
+    // Fingerprint / face unlock uses the phone's own lock (WebAuthn). Off where the phone or browser has none.
+    if ($("#bio")) {
+      $("#bio").onchange = () => draft.set({ bio: $("#bio").checked });
+      bioAvailable().then((ok) => { if (!ok && $("#bio")) { $("#bio").checked = false; $("#bio").disabled = true; draft.set({ bio: false }); $("#bioSub").textContent = t("ob_bio_none"); } });
+    }
     keypad((k) => {
       if (k === "del") pin = pin.slice(0, -1); else if (pin.length < 4) pin += k;
       [...$("#dots").children].forEach((d, i) => d.classList.toggle("full", i < pin.length));
@@ -339,73 +441,82 @@ window.Onboarding = (function () {
       try { await API.pinReset(d.verify_token, pin); }
       catch (e) { toast(errText(e)); $("#go").innerHTML = btnLabel("continue"); return; }
       const p = store.get("profile");
-      store.set("profile", { ...p, pin_hash: await hashPin(p.phone, pin) });
+      store.set("profile", { ...p, pin_hash: await hashPin(pinSalt(p), pin) });
       draft.clear(); store.set("pinFails", 0);
       sessionStorage.setItem("saksi.unlocked", "1");
       S().toast(S().t("ob_pin_changed")); S().route();
       return;
     }
-    draft.set({ pin_hash: await hashPin(d.phone, pin) });
+    draft.set({ pin_hash: await hashPin(pinSalt(d), pin) });
+    if (d.bio !== false && await bioAvailable()) {
+      const id = await bioEnrol(d.me?.name || d.name || "Saksi");
+      draft.set({ bio_id: id });
+      if (!id) toast(S().t("ob_bio_failed"), 3500);
+    }
+    if (mode === "login") return finish(pin);
     before(pin);
   }
 
-  // ---------- 6 · Before you start ----------
+  // ---------- W6 · Before you start: your record belongs to you ----------
   function before(pin) {
-    const { t, $, store, toast, errText } = S();
-    let company = draft.get().uses_company ?? null;
+    const { t, $ } = S();
     frame(`
       <h2 style="font-size:22px">${t("ob_belongs")}</h2>
-      ${S().l2("ob_belongs") ? `<div class="bi" style="margin-top:-8px">${S().l2("ob_belongs")}</div>` : ""}
       <div class="card who">
         ${[["🔒", "ob_who_you", "ob_who_you_sub"], ["👷", "ob_who_manager", "ob_who_manager_sub"], ["🛡", "ob_who_case", "ob_who_case_sub"], ["📍", "ob_who_loc", "ob_who_loc_sub"]]
           .map(([ic, k, sub]) => `<div class="who-row"><span class="ic">${ic}</span><div><b>${t(k)}</b><div class="tiny">${t(sub)}</div></div></div>`).join("")}
       </div>
-      <div>
-        <div class="tiny" style="margin-bottom:6px"><b>${bi("ob_company_q")}</b></div>
-        <div class="row" style="gap:10px;align-items:stretch">
-          <button type="button" class="co-opt ${company === true ? "on" : ""}" data-v="yes"><b>${t("ob_yes")}</b><span class="tiny">${t("ob_yes_sub")}</span></button>
-          <button type="button" class="co-opt ${company === false ? "on" : ""}" data-v="no"><b>${t("ob_no")}</b><span class="tiny">${t("ob_no_sub")}</span></button>
-        </div>
-        <label class="ob-form co-code" id="codeWrap" ${company === true ? "" : "hidden"}>${t("ob_company_code")}
-          <input id="ccode" autocapitalize="characters" placeholder="e.g. TUAS-4821" value="${S().esc(draft.get().company_code || "")}"></label>
-      </div>
-      <div class="ob-foot"><button class="btn primary" id="go" ${company === null ? "disabled" : ""}>${btnLabel("ob_agree")}</button></div>`,
+      ${draft.get().verified ? "" : `<p class="tiny muted">${t("ob_anyway_note")}</p>`}
+      <div class="ob-foot"><button class="btn primary" id="go">${btnLabel("ob_agree")}</button></div>`,
       { back: () => setPin("signup"), titleKey: "ob_before_title" });
-    document.querySelectorAll(".co-opt").forEach((b) => b.onclick = () => {
-      company = b.dataset.v === "yes";
-      document.querySelectorAll(".co-opt").forEach((x) => x.classList.toggle("on", x === b));
-      $("#codeWrap").hidden = !company; $("#go").disabled = false;
-      if (!company) fieldErr($("#ccode"), null);
-      if (company) $("#ccode").focus();
-    });
-    $("#ccode").addEventListener("input", (e) => fieldErr(e.target, null));
-    $("#go").onclick = async () => {
-      const company_code = company ? $("#ccode").value.trim().toUpperCase() : null;
-      if (company && !company_code) { fieldErr($("#ccode"), "ob_err_company"); $("#ccode").focus(); return; }
-      draft.set({ uses_company: company, company_code });
-      const d = draft.get();
-      $("#go").innerHTML = `<div class="spinner"></div>`;
-      try {
-        const r = await API.register({
-          verify_token: d.verify_token, name: d.name, phone: "+65" + d.phone, basic_monthly: d.basic_monthly,
+    $("#go").onclick = () => finish(pin);
+  }
+
+  // Register (or log in again) and open the app.
+  async function finish(pin) {
+    const { t, $, store, toast, errText } = S();
+    const d = draft.get(), me = d.me || {};
+    const btn = $("#go"); if (btn) btn.innerHTML = `<div class="spinner"></div>`;
+    try {
+      const r = d.login ? await API.login({ verify_token: d.verify_token, pin })
+        : await API.register({
+          verify_token: d.verify_token, company_code: d.verified ? d.company_code : null, employee_no: d.verified ? d.employee_no : null,
+          name: d.verified ? me.name : d.name, phone: d.verified ? null : "+65" + d.phone, basic_monthly: d.basic_monthly,
           hours_per_day: d.hours_per_day, pay_day: d.pay_day, days_per_week: d.days_per_week,
-          language: d.language || "en", pin, company_code, consent: true,
+          language: d.language || "en", pin, consent: true,
         });
-        const profile = {
-          worker_id: r.worker.id, name: d.name, phone: d.phone, basic_monthly: d.basic_monthly,
-          hours_per_day: d.hours_per_day, pay_day: d.pay_day, days_per_week: d.days_per_week,
-          language: d.language || "en", company_code, consent_at: API.nowLocal(), pin_hash: d.pin_hash,
-        };
-        store.set("profile", profile);
-        if (r.token) store.set("token", r.token);
-        draft.clear();
-        sessionStorage.setItem("saksi.unlocked", "1");
-        await S().signedUp(profile);
-      } catch (e) {
-        toast(e.code === "offline" ? t("ob_need_internet") : errText(e));
-        $("#go").innerHTML = btnLabel("ob_agree");
-      }
-    };
+      const w = r.worker || {};
+      const profile = {
+        role: "worker", worker_id: w.id ?? me.worker_id ?? 3, name: w.name || me.name || d.name, phone: d.phone || null,
+        company_code: d.verified ? d.company_code : null, employee_no: d.verified ? d.employee_no : null, verified: !!d.verified,
+        company: me.company || null, site: me.site || null,
+        basic_monthly: w.basic_monthly ?? d.basic_monthly, hours_per_day: w.hours_per_day ?? d.hours_per_day, pay_day: w.pay_day ?? d.pay_day,
+        days_per_week: w.days_per_week ?? d.days_per_week, language: d.language || "en", consent_at: API.nowLocal(),
+        pin_hash: d.pin_hash, bio_id: d.bio_id || null,
+      };
+      store.set("profile", profile);
+      if (r.token) store.set("token", r.token);
+      draft.clear();
+      sessionStorage.setItem("saksi.unlocked", "1");
+      await S().signedUp(profile);
+    } catch (e) {
+      toast(e.code === "offline" ? t("ob_need_internet") : errText(e));
+      if (btn) btn.innerHTML = btnLabel("ob_agree");
+    }
+  }
+
+  // M3: a manager (or project director) goes straight to the team screens after the SMS code. GUESS: no PIN for them.
+  async function teamDone(r) {
+    const { store } = S();
+    const d = draft.get(), me = r.me || {};
+    const profile = { role: me.role || d.staff?.role || "manager", staff_id: me.id ?? 12, name: me.name || "Tan Wei Ming", company_code: d.company_code,
+      employee_no: d.employee_no, company: me.company || d.staff?.company, site: me.site || d.staff?.site, language: d.language || "en", consent_at: API.nowLocal() };
+    store.set("profile", profile);
+    if (r.token) store.set("token", r.token);
+    draft.clear();
+    sessionStorage.setItem("saksi.unlocked", "1");
+    location.hash = profile.role === "boss" ? "#team" : "#live";
+    S().route();
   }
 
   // ---------- PIN lock when the app opens ----------
@@ -418,13 +529,16 @@ window.Onboarding = (function () {
       <div><h1>${t("ob_hello", { name: S().esc(p.name.split(" ")[0]) })}</h1><p class="muted">${bi("ob_unlock")}</p></div>
       <div class="pin-dots" id="dots">${"<span></span>".repeat(4)}</div>
       <div id="msg"></div>
+      ${p.bio_id ? `<button class="btn white" id="bioGo">👆 ${t("ob_bio_unlock")}</button>` : ""}
       <button class="link-btn u center" id="forgot">${t("ob_forgot_pin")}</button>`);
+    const unlock = () => { store.set("pinFails", 0); sessionStorage.setItem("saksi.unlocked", "1"); S().route(); };
+    $("#bioGo")?.addEventListener("click", async () => { if (await bioCheck(p.bio_id)) unlock(); else S().toast(t("ob_bio_failed"), 3000); });
     const pad = keypad(async (k) => {
       if ($("#dots .bad")) { pin = ""; $("#msg").innerHTML = ""; }
       if (k === "del") pin = pin.slice(0, -1); else if (pin.length < 4) pin += k;
       [...$("#dots").children].forEach((d, i) => { d.className = i < pin.length ? "full" : ""; });
       if (pin.length < 4) return;
-      if ((await hashPin(p.phone, pin)) === p.pin_hash) {
+      if ((await hashPin(pinSalt(p), pin)) === p.pin_hash) {
         store.set("pinFails", 0);
         sessionStorage.setItem("saksi.unlocked", "1");
         S().route();
@@ -440,15 +554,21 @@ window.Onboarding = (function () {
       }
     });
     if (store.get("pinFails", 0) >= PIN_TRIES) { pad.classList.add("off"); $("#msg").innerHTML = alertBox("ob_pin_locked"); }
-    $("#forgot").onclick = () => { draft.set({ phone: p.phone }); sendAndEnterCode("reset"); };
+    $("#forgot").onclick = () => {
+      if (p.verified) { draft.set({ company_code: p.company_code, employee_no: p.employee_no, staff: { phone_last4: "", company: p.company } }); }
+      else draft.set({ phone: p.phone });
+      sendAndEnterCode("reset");
+    };
   }
 
   function start() {
     // Resume where the worker was if the page reloaded mid sign-up.
     const d = draft.get();
-    if (d.verify_token) return setPin("signup"); // the PIN itself is never saved, so ask for it again
+    if (d.verify_token && d.verified && !d.basic_monthly) return details();
+    if (d.verify_token) return setPin(d.login ? "login" : "signup"); // the PIN itself is never saved, so ask for it again
     if (d.name && d.phone) return details();
-    language();
+    if (d.role && d.company_code) return staff(d.role === "worker" ? "worker" : "manager");
+    welcome();
   }
 
   return { start, lock };

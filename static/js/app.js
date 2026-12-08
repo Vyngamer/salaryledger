@@ -1396,6 +1396,7 @@
         close(); location.hash = "#home"; route();
       });
       $("#dReset", el).onclick = () => {
+        TeamMock.reset();
         ["openShift", "localShifts", "queue", "case", "payChecks"].forEach((k) => localStorage.removeItem("saksi." + k));
         close(); toast("Phone data cleared"); route();
       };
@@ -1414,7 +1415,7 @@
 
   // Shared helpers for onboarding.js
   window.Saksi = {
-    t, l2, esc, money, store, toast, sheet, setTab, setLang, route, main, $, errText,
+    t, l2, esc, money, store, toast, sheet, setTab, setLang, route, main, $, errText, loc,
     get lang() { return LANG; },
     async signedUp(profile) {
       if (API.MOCK) localStorage.setItem("saksi.sample", "empty"); // a new user has no shifts yet (Settings can switch to the sample)
@@ -1447,6 +1448,7 @@
     $("#topbar").hidden = false;
     renderAppbar();
     const name = (location.hash || "#home").slice(1).split("?")[0];
+    if (Team.route(name)) { window.scrollTo(0, 0); return; } // manager / project director screens
     (screens[name] || screens.home)();
     window.scrollTo(0, 0);
   }

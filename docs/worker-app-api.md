@@ -46,6 +46,46 @@ The app signs a worker up with an SMS code, then a 4-digit PIN. The PIN opens th
 | **`POST /api/workers`** | JSON: `verify_token`, `name`, `phone` (`+65...`), `basic_monthly`, `hours_per_day`, `pay_day` (1–31), `days_per_week` (5, 5.5, 6), `language` (`bn`/`ta`/`my`/`zh`/`en`), `pin`, `company_code` (or null), `consent: true` | `{worker: {id, ...}, token}` | |
 | **`POST /api/auth/pin-reset`** | JSON: `verify_token`, `pin` (after "forgot PIN" SMS check) | `{ok: true}` | |
 
+**New sign-up by staff list (design of 8 Dec, all GUESSES).** A worker or manager now signs up with the
+company code (4 letters) and employee number from the company's staff list. The SMS code goes to the phone
+number on that list, not a number the person types. The role (worker / manager / project director) comes from the list.
+
+| Route | App sends | App expects back | Errors the app handles |
+|---|---|---|---|
+| **`POST /api/auth/staff-lookup`** | JSON: `company_code`, `employee_no` | `{found: true, role: "worker"/"manager"/"boss", name_masked, company, company_short, site, phone_last4}` | 404 `not_found`, 404 `company_not_found` |
+| **`POST /api/auth/sms/send`** | JSON: `{company_code, employee_no}` **instead of** `phone` | same as above | |
+| **`POST /api/auth/sms/verify`** | JSON: `company_code`, `employee_no`, `code` | `{verify_token, me: {role, staff_id or worker_id, name, company, site, basic_monthly, hours_per_day, pay_day, days_per_week}}`; for a manager or boss also `token` | same as above |
+| **`POST /api/auth/login`** | JSON: `verify_token`, `pin` (same person, new phone) | `{worker: {...profile}, token}` | |
+| **`POST /api/workers`** | also `company_code`, `employee_no`, `verified` (false when "Register anyway" was used) | | |
+
+Managers and the project director get **no PIN** in the app (guess). Fingerprint unlock is on the phone only
+(WebAuthn); nothing goes to the server. "Register anyway" (not on the list) keeps the old phone sign-up and marks
+records "not verified by employer". Mock staff: company `SBPL`, workers `E10427` (Rahim), `E10431`, `E10433`,
+`E10440`, manager `M00012` (Tan Wei Ming), director `D00001`.
+
+### Manager and project director screens (new 8 Dec, all GUESSES)
+
+Vincent's dashboards may already cover these; the app has them too so the demo works on one phone. A manager sees
+times, locations and selfies, never a worker's payslips.
+
+| Route | App sends | App expects back |
+|---|---|---|
+| **`GET /api/team/summary?as=manager\|boss`** | | `{now, me: {name, title}, alert_count}` |
+| **`GET /api/team/live`** | | `{now, site: {id, name, radius_m}, workers: [{id, name, shift_id, start, end, state: on_site/away/out/not_in, distance_m or distance_km, voice, selfie, normal_end, worked_min, end_set_by, day_pass}]}` (app refreshes every 20 s) |
+| **`GET /api/team/alerts?as=manager\|boss`** | | `[{id, level: red/amber/grey, kind, worker_id, worker_name, shift_id, title, sub, action: open_record/help_out/confirm/open_worker/review, dispute_id, p}]`. **`p`** holds the values (`km`, `site`, `date`, `time`, `min`, `h`, `reason`, `mgr`, `n`) so the app writes the alert in the user's language; `title`/`sub` are the English fallback. Kinds: `away`, `over12`, `forgot`, `added`, `due`, `ot72`, `notin`, `dispute` |
+| **`POST /api/team/alerts/{id}/dismiss`** | | `{ok}` |
+| **`GET /api/team/workers/{id}`** | | `{site, ot_month, to_confirm}` |
+| **`POST /api/shifts/{id}/manager-checkout`** | `{end, reason, note, spoke_to_worker}` | shift stays pending; worker sees "finish time added by your manager" |
+| **`GET /api/team/to-confirm`** | | `[{shift_id, worker_id, name, start, end, worked_min, hours_left, tag, reason, lapsed, reported}]` (48 h, then the worker's record stands) |
+| **`POST /api/shifts/{id}/confirm`** | | `{ok}` |
+| **`POST /api/shifts/{id}/report`** | `{manager_end, report}` | opens a dispute the worker can reply to |
+| **`GET /api/team/sites`** | | `{today, sites: [{id, name, address, lat, lng, shape: circle/polygon, radius_m, boundary: [[lat,lng]...], workers: [ids], passes: [{worker_id, date}]}], workers: [{id, name}]}` |
+| **`POST /api/team/sites`**, **`PUT /api/team/sites/{id}`** | `{name, lat, lng, shape, radius_m, boundary, workers}` | the site |
+| **`POST /api/team/sites/{id}/day-pass`** | `{worker_id, date}` | worker may check in there on that day only |
+| **`GET /api/team/overview`** | | `{managers: [{id, name, site, workers, red, amber, on_site, to_confirm, no_reply, disputes}], workers_total, on_site, red, disputes, ngo_cases, open_dispute}` |
+| **`GET /api/disputes`**, **`GET /api/disputes/{id}`** | | disputes with both times, evidence (check-out location, selfie, co-workers) |
+| **`POST /api/disputes/{id}/decision`** | `{side: worker/manager, note}` | `{ok}`; both sides see it |
+
 After sign-up every request sends `Authorization: Bearer <token>`. Guesses at limits: 3 tries per
 code, 60 s before a new code, 5 wrong PINs on the lock screen before it asks for an SMS reset.
 Mock mode: the SMS code is always `123456`.

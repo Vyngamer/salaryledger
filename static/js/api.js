@@ -90,6 +90,17 @@
   const now = () => today() + nowLocal().slice(10);
   const nowLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
+  // Mock staff list (GUESS at what the company uploads): company code -> people by employee number.
+  const MOCK_STAFF = {
+    SBPL: { company: "Sample Builders Pte Ltd", short: "Sample Builders", people: {
+      E10427: { id: 3, role: "worker", name: "Rahim Uddin", site: "Tuas Block C", phone: "81234567" },
+      E10431: { id: 4, role: "worker", name: "Karim Hossain", site: "Tuas Block C", phone: "82345671" },
+      E10433: { id: 5, role: "worker", name: "Suresh Kumar", site: "Tuas Block C", phone: "83456712" },
+      E10440: { id: 6, role: "worker", name: "Hossain Mia", site: "Tuas Block C", phone: "84567123" },
+      M00012: { id: 12, role: "manager", name: "Tan Wei Ming", site: "Tuas Block C", phone: "91235678" },
+      D00001: { id: 1, role: "boss", name: "Lim Hui Ling", site: "All sites", phone: "92340001" },
+    } },
+  };
   // Mock SMS: the code is always 123456, 3 tries per code, 60 s before a new code can be sent.
   const MOCK_CODE = "123456";
   let mockTries = 3;
@@ -98,9 +109,23 @@
     MOCK_CODE,
 
     // ----- sign-up (all GUESSES: not in the API list yet; see docs/worker-app-api.md) -----
-    // POST /api/auth/sms/send {phone} -> {resend_in, tries}
-    smsSend: (phone) => call("POST /api/auth/sms/send",
-      () => http("POST", "/api/auth/sms/send", { phone }),
+    // POST /api/auth/staff-lookup {company_code, employee_no} -> {found: true, role: "worker"/"manager"/"boss",
+    //   name_masked, company, company_short, site, phone_last4}. Errors: not_found, company_not_found (404).
+    staffLookup: (company_code, employee_no) => call("POST /api/auth/staff-lookup",
+      () => http("POST", "/api/auth/staff-lookup", { company_code, employee_no }),
+      async () => {
+        await sleep(450);
+        const s = MOCK_STAFF[company_code];
+        if (!s) throw apiError("company_not_found", "No company with this code", 404);
+        const m = s.people[employee_no];
+        if (!m) throw apiError("not_found", "Not on the staff list", 404);
+        const mask = m.name.split(" ").map((w) => w[0] + "•".repeat(Math.max(2, w.length - 1))).join(" ");
+        return { found: true, role: m.role, name_masked: mask, company: s.company, company_short: s.short, site: m.site, phone_last4: m.phone.slice(-4) };
+      }),
+
+    // POST /api/auth/sms/send {phone} or {company_code, employee_no} (code goes to the number on the staff list) -> {resend_in, tries}
+    smsSend: (who) => call("POST /api/auth/sms/send",
+      () => http("POST", "/api/auth/sms/send", typeof who === "string" ? { phone: who } : who),
       async () => { await sleep(700); mockTries = 3; return { resend_in: 60, tries: 3 }; }),
 
     // POST /api/auth/sms/call {phone} -> {ok}: a voice call that reads the code out
@@ -108,15 +133,19 @@
       () => http("POST", "/api/auth/sms/call", { phone }),
       async () => { await sleep(500); return { ok: true }; }),
 
-    // POST /api/auth/sms/verify {phone, code} -> {verify_token}
+    // POST /api/auth/sms/verify {phone or company_code + employee_no, code} -> {verify_token, me?}
+    //   me (staff-list sign-ups): {id, role, name, employee_no, company, site, worker_id}; managers also get a token.
     //   errors: wrong_code {tries_left}, too_many_tries, code_expired
-    smsVerify: (phone, code) => call("POST /api/auth/sms/verify",
-      () => http("POST", "/api/auth/sms/verify", { phone, code }),
+    smsVerify: (who, code) => call("POST /api/auth/sms/verify",
+      () => http("POST", "/api/auth/sms/verify", { ...(typeof who === "string" ? { phone: who } : who), code }),
       async () => {
         await sleep(600);
         if (mockTries <= 0) throw apiError("too_many_tries", "Too many tries", 429);
         if (code !== MOCK_CODE) { mockTries -= 1; const e = apiError(mockTries ? "wrong_code" : "too_many_tries", "Wrong code", 400); e.data = { tries_left: mockTries }; throw e; }
-        return { verify_token: "mock-verify-token" };
+        if (typeof who === "string") return { verify_token: "mock-verify-token" };
+        const s = MOCK_STAFF[who.company_code], m = s?.people[who.employee_no] || {};
+        return { verify_token: "mock-verify-token", token: m.role !== "worker" ? "mock-token" : undefined,
+          me: { id: m.id, role: m.role, name: m.name, employee_no: who.employee_no, company: s?.company, site: m.site, worker_id: m.role === "worker" ? m.id : undefined } };
       }),
 
     // POST /api/workers {verify_token, name, phone, basic_monthly, hours_per_day, pay_day, days_per_week,
@@ -125,12 +154,50 @@
       () => http("POST", "/api/workers", data),
       async () => { await sleep(800); return { worker: { id: 3, name: data.name, phone: data.phone }, token: "mock-token" }; }),
 
+    // POST /api/auth/login {verify_token, pin} -> {worker: {...saved profile}, token}: same person on a new phone
+    login: (data) => call("POST /api/auth/login",
+      () => http("POST", "/api/auth/login", data),
+      async () => { await sleep(700); return { worker: { id: 3, name: "Rahim Uddin", basic_monthly: 1000, hours_per_day: 8, pay_day: 7, days_per_week: 6 }, token: "mock-token" }; }),
+
     // POST /api/auth/pin-reset {verify_token, pin} -> {ok}: new PIN after a "forgot PIN" SMS check
     pinReset: (verifyToken, pin) => call("POST /api/auth/pin-reset",
       () => http("POST", "/api/auth/pin-reset", { verify_token: verifyToken, pin }),
       async () => { await sleep(500); return { ok: true }; }),
 
     SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, now, today, sampleEmpty, demo,
+
+    // ----- team screens (manager / project director). All GUESSES, see docs/worker-app-api.md -----
+    // GET /api/team/summary?as=manager|boss -> {now, me: {name, title}, alert_count}
+    teamSummary: (as) => call("GET /api/team/summary", () => http("GET", `/api/team/summary?as=${as}`), async () => TeamMock.summary(as)),
+    // GET /api/team/live -> {now, site: {id, name, radius_m}, workers: [{id, name, shift_id, start, end, state: on_site|away|out|not_in,
+    //   distance_m | distance_km, voice, selfie, normal_end, worked_min, end_set_by, day_pass}]}
+    teamLive: () => call("GET /api/team/live", () => http("GET", "/api/team/live"), async () => { await sleep(200); return TeamMock.live(); }),
+    // GET /api/team/alerts?as=manager|boss -> [{id, level: red|amber|grey, kind, worker_id, worker_name, shift_id?, title, sub, action, dispute_id?}]
+    teamAlerts: (as) => call("GET /api/team/alerts", () => http("GET", `/api/team/alerts?as=${as}`), async () => { await sleep(200); return TeamMock.alerts(as); }),
+    // POST /api/team/alerts/{id}/dismiss
+    teamDismiss: (id) => call("POST /api/team/alerts/{id}/dismiss", () => http("POST", `/api/team/alerts/${id}/dismiss`, {}), async () => TeamMock.dismiss(id)),
+    // GET /api/team/workers/{id} -> {site, ot_month, to_confirm}
+    teamWorker: (id) => call("GET /api/team/workers/{id}", () => http("GET", `/api/team/workers/${id}`), async () => TeamMock.worker(id)),
+    // POST /api/shifts/{id}/manager-checkout {end, reason, note, spoke_to_worker} -> shift stays pending; the worker sees "finish time added by your manager"
+    teamCheckout: (shiftId, data) => call("POST /api/shifts/{id}/manager-checkout", () => http("POST", `/api/shifts/${shiftId}/manager-checkout`, data), async () => { await sleep(500); return TeamMock.checkout(shiftId, data); }),
+    // GET /api/team/to-confirm -> [{shift_id, worker_id, name, start, end, worked_min, hours_left, tag?, reason?, lapsed?, reported?}]
+    teamToConfirm: () => call("GET /api/team/to-confirm", () => http("GET", "/api/team/to-confirm"), async () => { await sleep(200); return TeamMock.toConfirm(); }),
+    // POST /api/shifts/{id}/confirm
+    teamConfirm: (shiftId) => call("POST /api/shifts/{id}/confirm", () => http("POST", `/api/shifts/${shiftId}/confirm`, {}), async () => { await sleep(300); return TeamMock.confirmShift(shiftId); }),
+    // POST /api/shifts/{id}/report {manager_end, report} -> opens a dispute the worker can reply to
+    teamReport: (shiftId, data) => call("POST /api/shifts/{id}/report", () => http("POST", `/api/shifts/${shiftId}/report`, data), async () => { await sleep(400); return TeamMock.report(shiftId, data); }),
+    // GET /api/team/sites -> {today, sites: [{id, name, address, lat, lng, shape: circle|polygon, radius_m, boundary, workers: [ids], passes: [{worker_id, date}]}], workers: [{id, name}]}
+    teamSites: () => call("GET /api/team/sites", () => http("GET", "/api/team/sites"), async () => TeamMock.sites()),
+    // POST /api/team/sites or PUT /api/team/sites/{id} {name, lat, lng, shape, radius_m, boundary, workers}
+    teamSaveSite: (id, data) => call("POST /api/team/sites", () => http(id ? "PUT" : "POST", id ? `/api/team/sites/${id}` : "/api/team/sites", data), async () => { await sleep(400); return TeamMock.saveSite(id, data); }),
+    // POST /api/team/sites/{id}/day-pass {worker_id, date}: the worker may check in there on that day only
+    teamDayPass: (p) => call("POST /api/team/sites/{id}/day-pass", () => http("POST", `/api/team/sites/${p.site_id}/day-pass`, p), async () => { await sleep(300); return TeamMock.dayPass(p); }),
+    // GET /api/team/overview (project director) -> {managers: [{id, name, site, workers, red, amber, on_site, to_confirm, no_reply, disputes}], workers_total, on_site, red, disputes, ngo_cases, open_dispute}
+    teamOverview: () => call("GET /api/team/overview", () => http("GET", "/api/team/overview"), async () => { await sleep(200); return TeamMock.overview(); }),
+    // GET /api/disputes, GET /api/disputes/{id}, POST /api/disputes/{id}/decision {side: worker|manager, note}
+    teamDisputes: () => call("GET /api/disputes", () => http("GET", "/api/disputes"), async () => TeamMock.disputes()),
+    teamDispute: (id) => call("GET /api/disputes/{id}", () => http("GET", `/api/disputes/${id}`), async () => TeamMock.dispute(id)),
+    teamDecide: (id, data) => call("POST /api/disputes/{id}/decision", () => http("POST", `/api/disputes/${id}/decision`, data), async () => { await sleep(400); return TeamMock.decide(id, data); }),
 
     // GUESS: not in the API list. Name and site come from here.
     worker: (id) => call("GET /api/workers/{id}",

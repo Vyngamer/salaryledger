@@ -133,6 +133,9 @@ def call_saksi(prompt):
     The prompt must look exactly like the training rows: 'TASK: ...' first line, no system message."""
     res = _post(_env("SAKSI_URL", "http://localhost:11434/v1/chat/completions"),
                 {"model": _env("SAKSI_MODEL", "saksi-reader"), "temperature": 0, "max_tokens": 400,
+                 # thinking off: the model was trained to answer straight away, and with thinking on
+                 # Ollama spends the 400 tokens reasoning and returns an empty answer
+                 "reasoning_effort": "none",
                  "messages": [{"role": "user", "content": prompt}]},
                 {"Authorization": "Bearer " + _env("SAKSI_API_KEY", "ollama")})
     text = res["choices"][0]["message"]["content"] or ""

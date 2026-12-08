@@ -764,5 +764,10 @@
   "logout_body": "您的工时将继续保存。再次登录需要您的手机号码和 PIN 码，或通过 SMS 发送的验证码。",
   "logout_body_staff": "再次登录需要您的公司代码、员工编号和通过 SMS 发送的验证码。",
   "logout_queued": "此手机上还有 {n} 条上班或下班打卡记录未发送。请连接网络以发送数据，然后再退出登录。",
-  "logged_out": "您已退出登录。"
+  "logged_out": "您已退出登录。",
+  "stop_sharing": "停止分享",
+  "stop_sharing_q": "停止与 {ngo} 分享？",
+  "stop_sharing_body": "{ngo} 将不能再打开你的案件或记录。他们已经保存的副本仍在他们那里。以后你可以再次分享。",
+  "stop_sharing_done": "{ngo} 已不能再打开你的案件",
+  "case_withdrawn": "未分享"
 }

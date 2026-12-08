@@ -219,3 +219,18 @@ def test_lunch_break_taken_off_unless_the_worker_said_otherwise(client, t):
     assert no_lunch["break_min"] == 0 and no_lunch["hours"] == 7
     short = shift("2026-12-09T14:00", "2026-12-09T18:00")
     assert short["break_min"] == 0
+
+
+def test_worker_can_stop_sharing_a_case(client, t):
+    case_id = client.post("/api/cases", json={"worker_id": 3, "ngo": "TWC2"}, headers=h(t["rahim"])).get_json()["id"]
+    assert client.get(f"/api/cases/{case_id}", headers=h(t["twc2"])).status_code == 200
+    assert client.get("/api/workers/3/shifts", headers=h(t["twc2"])).status_code == 200
+    assert client.post(f"/api/cases/{case_id}/withdraw", headers=h(t["twc2"])).status_code == 403   # not the NGO
+    assert client.post(f"/api/cases/{case_id}/withdraw", headers=h(t["suresh"])).status_code == 403  # nor another worker
+    r = client.post(f"/api/cases/{case_id}/withdraw", headers=h(t["rahim"]))
+    assert r.status_code == 200 and r.get_json()["status"] == "withdrawn"
+    for path in (f"/api/cases/{case_id}", f"/api/cases/{case_id}/export", "/api/workers/3/shifts", "/api/workers/3/payslips"):
+        assert client.get(path, headers=h(t["twc2"])).status_code == 403, path
+    assert client.post(f"/api/cases/{case_id}/status", json={"status": "reviewing"}, headers=h(t["twc2"])).status_code == 403
+    assert case_id not in [c["id"] for c in client.get("/api/cases", headers=h(t["twc2"])).get_json()]
+    assert client.get(f"/api/cases/{case_id}", headers=h(t["rahim"])).get_json()["status"] == "withdrawn"

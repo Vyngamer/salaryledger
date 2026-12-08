@@ -764,5 +764,10 @@
   "logout_body": "Your hours stay saved. To log in again you need your phone number and PIN, or a code sent by SMS.",
   "logout_body_staff": "To log in again you need your company code, your staff number and a code sent by SMS.",
   "logout_queued": "{n} check-in or check-out is still waiting on this phone. Connect to the internet so it is sent, then log out.",
-  "logged_out": "You are logged out."
+  "logged_out": "You are logged out.",
+  "stop_sharing": "Stop sharing",
+  "stop_sharing_q": "Stop sharing with {ngo}?",
+  "stop_sharing_body": "{ngo} will no longer be able to open your case or your record. A copy they already saved stays with them. You can share again later.",
+  "stop_sharing_done": "{ngo} can no longer open your case",
+  "case_withdrawn": "Not shared"
 }

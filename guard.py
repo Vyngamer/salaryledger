@@ -88,7 +88,8 @@ def employer_staff(conn, who, worker_id, *roles):
 def caseworker_for(conn, who, worker_id):
     """A caseworker whose NGO this worker shared a case with."""
     return (is_staff(who, "caseworker") and worker_id is not None
-            and _one(conn, "SELECT 1 FROM cases WHERE worker_id=? AND ngo=?", (worker_id, who["row"]["org"])) == 1)
+            and _one(conn, "SELECT 1 FROM cases WHERE worker_id=? AND ngo=? AND status<>'withdrawn'",
+                     (worker_id, who["row"]["org"])) == 1)
 
 
 def can_read_worker(conn, who, worker_id):
@@ -107,10 +108,12 @@ def private_reader(conn, who, worker_id):
 
 
 def case_reader(conn, who, case_id, write=False):
-    row = conn.execute("SELECT worker_id, ngo FROM cases WHERE id=?", (case_id,)).fetchone()
+    row = conn.execute("SELECT worker_id, ngo, status FROM cases WHERE id=?", (case_id,)).fetchone()
     if row is None:
         return True  # let the route answer 404
-    caseworker = is_staff(who, "caseworker") and who["row"].get("org") == row["ngo"]
+    # A case the worker stopped sharing is closed to the NGO from then on.
+    caseworker = (is_staff(who, "caseworker") and who["row"].get("org") == row["ngo"]
+                  and row["status"] != "withdrawn")
     return caseworker if write else (caseworker or is_worker(who, row["worker_id"]))
 
 
@@ -189,6 +192,7 @@ RULES = {
     "case_detail": lambda c, w: case_reader(c, w, view("case_id")),
     "case_export": lambda c, w: case_reader(c, w, view("case_id")),
     "case_status": lambda c, w: case_reader(c, w, view("case_id"), write=True),
+    "case_withdraw": lambda c, w: is_worker(w) and case_reader(c, w, view("case_id")),
 }
 
 

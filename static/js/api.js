@@ -412,5 +412,9 @@
     // GET /api/cases/{id} -> the case's status now (the caseworker moves it along)
     caseStatus: (c) => (SOURCE === "mock" || c.id == null ? Promise.resolve(c)
       : http("GET", `/api/cases/${c.id}`).then(toCase)),
+
+    // POST /api/cases/{id}/withdraw -> the worker stops sharing the case with the NGO
+    withdrawCase: (c) => (SOURCE === "mock" || c.id == null ? Promise.resolve({ ...c, status: "withdrawn" })
+      : http("POST", `/api/cases/${c.id}/withdraw`, {}).then(toCase)),
   };
 })();

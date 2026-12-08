@@ -1470,7 +1470,11 @@
     const existing = store.get("case", null);
     const still = here();
     if (existing) {
-      try { const fresh = await API.caseStatus(existing); store.set("case", fresh); return still() && caseSent(fresh); }
+      try {
+        const fresh = await API.caseStatus(existing);
+        if (fresh.status !== "withdrawn") { store.set("case", fresh); return still() && caseSent(fresh); }
+        localStorage.removeItem("saksi.case");   // the worker stopped sharing it: they may share again
+      }
       catch (e) { if (e.status !== 404) return still() && caseSent(existing); localStorage.removeItem("saksi.case"); }
     }
     main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
@@ -1531,7 +1535,21 @@
         <div class="row between"><span class="muted">${t("sent_on")}</span><span>${esc(dayLabel(c.created))}, ${time(c.created)}</span></div>
       </div>
       <p class="tiny">${t("sent_note")}</p>
-      <button class="btn primary" data-go="#home">${t("done")}</button>`;
+      <button class="btn primary" data-go="#home">${t("done")}</button>
+      ${c.id != null ? `<button class="btn link" id="stopShare">${t("stop_sharing")}</button>` : ""}`;
+    // The worker can take the case back: the NGO can no longer open it (a copy already saved stays theirs).
+    const stop = $("#stopShare");
+    if (stop) stop.onclick = () => sheet(`
+      <h2>${t("stop_sharing_q", { ngo: esc(c.ngo) })}</h2>
+      <p class="small">${t("stop_sharing_body", { ngo: esc(c.ngo) })}</p>
+      <button class="btn primary" id="ssYes">${t("stop_sharing")}</button>
+      <button class="btn link" id="ssNo">${t("cancel")}</button>`, (el, close) => {
+      $("#ssNo", el).onclick = close;
+      $("#ssYes", el).onclick = async () => {
+        try { await API.withdrawCase(c); localStorage.removeItem("saksi.case"); close(); toast(t("stop_sharing_done", { ngo: c.ngo })); location.hash = "#home"; }
+        catch (e) { close(); toast(errText(e)); }
+      };
+    });
   }
 
   // ---------- settings: data source, API address, demo outcomes ----------

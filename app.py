@@ -1064,7 +1064,7 @@ def list_cases():
                  "JOIN workers w ON w.id=c.worker_id"), []
     ngo = staff_org("caseworker") or request.args.get("ngo")  # a caseworker sees their NGO's cases only
     if ngo:
-        sql += " WHERE c.ngo=?"
+        sql += " WHERE c.ngo=? AND c.status<>'withdrawn'"   # the worker stopped sharing it
         args.append(ngo)
     sql += " ORDER BY c.created_at DESC, c.id DESC"
     return jsonify([db.case_out(r, full=False) for r in conn.execute(sql, args)])
@@ -1091,6 +1091,16 @@ def case_status(case_id):
     if status not in ("shared", "reviewing", "filed", "closed"):
         fail(400, "status must be shared, reviewing, filed or closed")
     conn.execute("UPDATE cases SET status=? WHERE id=?", (status, case_id))
+    return jsonify(get_case(conn, case_id))
+
+
+@app.post("/api/cases/<int:case_id>/withdraw")
+def case_withdraw(case_id):
+    """The worker stops sharing a case: from now on the NGO can no longer open it, its export, or the
+    worker's shifts and payslips through it. (A copy the caseworker already printed or saved stays theirs.)"""
+    conn = get_db()
+    get_case(conn, case_id)
+    conn.execute("UPDATE cases SET status='withdrawn' WHERE id=?", (case_id,))
     return jsonify(get_case(conn, case_id))
 
 

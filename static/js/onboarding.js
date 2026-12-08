@@ -113,7 +113,7 @@ window.Onboarding = (function () {
 
   // ---------- 2 · Your details ----------
   function details() {
-    const { t, $, money } = S();
+    const { t, $ } = S();
     const d = { hours_per_day: 8, pay_day: 7, days_per_week: 6, ...draft.get() };
     const ord = (n) => n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
     frame(`
@@ -135,22 +135,10 @@ window.Onboarding = (function () {
         </div>
         <div><div class="lbl">${bi("ob_days")}</div>
           <div class="segmented" id="days">${[5, 5.5, 6].map((v) => `<button type="button" data-v="${v}" class="${d.days_per_week === v ? "on" : ""}">${v === 5.5 ? "5½" : v}</button>`).join("")}</div></div>
-        <div class="rate-preview" id="rate"></div>
       </form>
       <div class="ob-foot"><button class="btn primary" id="go">${btnLabel("send_code")}</button></div>`,
       { back: language, titleKey: "ob_details_title" });
 
-    const showRate = () => {
-      const basic = Number($("#basic").value.replace(/[,$\s]/g, ""));
-      // Employment Act: hourly basic rate = 12 x monthly basic / (52 x 44); overtime = 1.5 x hourly.
-      // Matches the rules engine in the handover ($1,000 -> $5.24, OT $7.87).
-      if (basic > 0) {
-        const hourly = (12 * basic) / (52 * 44);
-        $("#rate").innerHTML = `ⓘ ${t("ob_rate", { rate: money(hourly), ot: money(hourly * 1.5) })}`;
-        $("#rate").hidden = false;
-      } else $("#rate").hidden = true;
-    };
-    $("#basic").addEventListener("input", showRate); showRate();
     $("#f").addEventListener("input", (e) => { if (e.target.matches("input")) fieldErr(e.target, null); });
     // Pay: digits, commas and one dot only, so a minus sign or letters can't be typed.
     $("#basic").addEventListener("input", (e) => {
@@ -158,7 +146,6 @@ window.Onboarding = (function () {
       const dot = v.indexOf(".");
       if (dot >= 0) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/[.,]/g, "").slice(0, 2);
       if (v !== e.target.value) e.target.value = v;
-      showRate();
     });
     $("#phone").addEventListener("input", (e) => {
       const digits = e.target.value.replace(/\D/g, "").slice(0, 8);

@@ -48,5 +48,10 @@
   "no_shifts_yet": "এখনও কোনো শিফট নেই",
   "good_morning": "সুপ্রভাত, {name}",
   "good_afternoon": "শুভ অপরাহ্ন, {name}",
-  "good_evening": "শুভ সন্ধ্যা, {name}"
+  "good_evening": "শুভ সন্ধ্যা, {name}",
+  "ok": "ঠিক আছে",
+  "loc_off_title": "চেক ইন করতে লোকেশন চালু করুন",
+  "loc_off_title_co": "চেক আউট করতে লোকেশন চালু করুন",
+  "add_finish": "কাজ শেষের সময় দিন",
+  "forgot_title": "গতকাল আপনি চেক আউট করেননি"
 }

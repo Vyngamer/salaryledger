@@ -209,6 +209,9 @@
     const showToggle = LANG !== "en" && LANG_NATIVE[LANG];
     const first = esc(worker.name.split(" ")[0]);
     const titleKey = fresh ? "welcome_name" : greetKey();
+    const forgot = open && open.start.slice(0, 10) < API.today();
+    // GUESS: Sunday is the rest day (days_per_week up to 6)
+    const restToday = d(API.today() + "T12:00").getDay() === 0 && (profile().days_per_week || 6) <= 6;
 
     main.innerHTML = `
       <div class="dash-top">
@@ -223,15 +226,16 @@
         ${biLine(titleKey, { name: first })}
       </div>
       ${q ? `<div class="status-banner warn"><div class="icon">⏳</div><div><h3>${t("queue_title", { n: q })}</h3><p class="small">${t("queue_body")}</p></div></div>` : ""}
-      ${open ? onShiftCard(open) : checkinCard()}
-      ${fresh ? howCard() : ""}
-      ${monthCard(all, fresh)}
-      ${fresh ? "" : recentCard(all)}`;
+      ${forgot ? forgotCard(open) : open ? onShiftCard(open) : checkinCard()}
+      ${restToday && !open ? restDayCard() : ""}
+      ${open ? "" : fresh ? howCard() : ""}
+      ${open ? "" : monthCard(all, fresh)}
+      ${open || fresh ? "" : recentCard(all)}`;
 
     $("#menu").onclick = menuSheet;
     $("#demoBtn").onclick = demoPanel;
     $("#langT")?.addEventListener("click", () => { store.set("showL2", !showL2()); screens.home(); });
-    if (open) bindOnShift(open);
+    if (open && !forgot) bindOnShift(open);
   };
 
   function checkinCard() {
@@ -372,71 +376,6 @@
     }).join("");
   }
 
-  // ---------- Check in (selfie, optional voice note, location) ----------
-  screens.checkin = () => {
-    if (state.openShift) { location.hash = "#home"; return; }
-    setTop({ title: t("check_in"), back: "#home", sub: l2("check_in") }); setTab(null);
-    main.innerHTML = `<div class="card ci-card" id="ciCard"></div>`;
-    renderCiCard();
-  };
-
-  function renderCiCard() {
-    const card = $("#ciCard"); if (!card) return;
-    card.innerHTML = `
-      <label class="selfie-frame ${ci.photo ? "has" : ""}">
-        <input type="file" accept="image/*" capture="user" id="selfie" hidden>
-        ${ci.photo ? `<img alt="" src="${ci.photo.dataUrl}">` : `<div class="oval"></div>`}
-        <span class="chip">${ICON.cam} ${ci.photo ? t("selfie_done") : t("selfie_step")}</span>
-        <span class="frame-hint">${ci.photo ? t("tap_retake") : t("fit_face")}</span>
-      </label>
-      <div class="voice-row" id="voice"></div>
-      <div class="loc-row" id="loc"></div>
-      <button class="btn primary" id="go" ${ci.photo ? "" : "disabled"}>${withL2(t("check_in_at", { time: time(API.nowLocal()) }), "check_in")}</button>
-      <p class="tiny" style="text-align:center">${t("privacy_line")}</p>`;
-    renderVoice($("#voice"), { onReady: () => {} });
-    renderLoc();
-    $("#selfie").addEventListener("change", async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      ci.photo = await prepPhoto(f);
-      renderCiCard();
-      if (ci.locState !== "busy") fetchLoc(); // check where they are now, once, with each new selfie
-    });
-    $("#go").addEventListener("click", doCheckin);
-    const tick = setInterval(() => {
-      const b = $("#go"); if (!b || !$("#ciCard")) return clearInterval(tick);
-      if (!b.disabled && !b.querySelector(".spinner")) b.textContent = withL2(t("check_in_at", { time: time(API.nowLocal()) }), "check_in");
-    }, 30000);
-  }
-
-  function renderLoc() {
-    const el = $("#loc"); if (!el) return;
-    const site = worker.site;
-    const km = ci.loc ? (API.distanceM(site, ci.loc) / 1000).toFixed(1) : "?";
-    const v = {
-      idle: ["", t("loc_title"), t("loc_once"), `<span class="badge pending">${t("loc_wait")}</span>`],
-      busy: ["", t("loc_title"), t("loc_finding"), `<div class="spinner dark" style="width:18px;height:18px"></div>`],
-      onsite: ["ok", t("loc_onsite", { site: esc(site.name) }), t("loc_once"), `<span class="badge ok">${t("loc_verified")}</span>`],
-      away: ["warn", t("loc_away", { km }), t("loc_once"), `<span class="badge no_response">${t("loc_away_badge")}</span>`],
-      err: ["bad", t("loc_fail_title"), t("loc_err_" + (ci.locErr || "unavailable")), `<button class="link-btn" id="locRetry">${t("try_again")}</button>`],
-    }[ci.locState];
-    el.className = "loc-row " + v[0];
-    el.innerHTML = `<span class="loc-ic">${ICON.pin}</span><div style="flex:1"><b>${v[1]}</b><div class="tiny">${v[2]}</div></div>${v[3]}`;
-    $("#locRetry")?.addEventListener("click", fetchLoc);
-  }
-
-  async function fetchLoc() {
-    ci.locState = "busy"; renderLoc();
-    try {
-      ci.loc = await getLocation();
-      const dm = API.MOCK ? API.demo().checkin : "";
-      const near = API.distanceM(worker.site, ci.loc) <= worker.site.radius_m;
-      ci.locState = dm === "away" ? "away" : dm === "onsite" ? "onsite" : near ? "onsite" : "away";
-    } catch (err) { ci.locState = "err"; ci.locErr = err.code; ci.loc = null; }
-    renderLoc();
-  }
-
-  // Voice note recorder. el = the row to draw in; shift = upload straight away (on shift), or null to
-  // keep the recording until check-in.
   function renderVoice(el, { shift = null } = {}) {
     if (!el) return;
     const v = ci.voice;
@@ -518,88 +457,6 @@
     }
   }
 
-  async function doCheckin() {
-    const btn = $("#go"); btn.disabled = true; btn.innerHTML = `<div class="spinner"></div>`;
-    const photo = ci.photo;
-    if (photo.unclear) return checkinResult("unclear", null, photo);
-    if (ci.locState === "busy") await new Promise((r) => { const iv = setInterval(() => { if (ci.locState !== "busy") { clearInterval(iv); r(); } }, 200); });
-    if (ci.locState === "err" || ci.locState === "idle") {
-      const choice = await new Promise((res) => sheet(`
-        <h2>${t("loc_fail_title")}</h2><p class="muted">${t("loc_err_" + (ci.locErr || "unavailable"))}</p>
-        <button class="btn primary" id="retry">${t("try_again")}</button>
-        <button class="btn ghost" id="skip">${t("checkin_without_loc")}</button>`, (el, close) => {
-        $("#retry", el).onclick = () => { close(); res("retry"); };
-        $("#skip", el).onclick = () => { close(); res("skip"); };
-      }));
-      if (choice === "retry") { renderCiCard(); return fetchLoc(); }
-    }
-    const takenAt = API.nowLocal();
-    const loc = ci.loc;
-    const payload = { workerId: WORKER_ID, selfie: photo.blob, lat: loc?.lat ?? null, lng: loc?.lng ?? null, takenAt };
-    const voice = ci.voice.state === "ready" ? { blob: ci.voice.blob, secs: ci.voice.secs } : null;
-    try {
-      const s = await API.checkin(payload);
-      state.openShift = s;
-      checkinResult(s.on_site === false ? "away" : "done", s, photo, voice);
-    } catch (e) {
-      if (e.code === "photo_unclear") return checkinResult("unclear", null, photo);
-      if (["offline", "unreachable", "timeout"].includes(e.code)) {
-        // Save for later; the time is sealed now, not when it sends.
-        state.queue = [...state.queue, { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt, selfieDataUrl: photo.dataUrl }];
-        state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: worker.site.name, start: takenAt, end: null, status: "open", queued: true };
-        return checkinResult("offline", state.openShift, photo, null);
-      }
-      btn.disabled = false; btn.textContent = t("try_again"); toast(errText(e));
-    }
-  }
-
-  function checkinResult(kind, s, photo, voice) {
-    const map = {
-      done: ["ok", "✅", t("res_done_title"), t("res_done_body", { time: time(s?.start), site: esc(s?.site), m: s?.distance_m ?? "?" })],
-      away: ["warn", "📍", t("res_away_title"), t("res_away_body", { km: ((s?.distance_m ?? 0) / 1000).toFixed(1), site: esc(worker.site.name) })],
-      offline: ["warn", "📶", t("res_offline_title"), t("res_offline_body", { time: time(s?.start) })],
-      unclear: ["bad", "🙈", t("res_unclear_title"), t("res_unclear_body")],
-    };
-    const [cls, icon, title, body] = map[kind];
-    $("#topbar").hidden = true; setTab(null);
-    main.innerHTML = `
-      ${photo ? `<img src="${photo.dataUrl}" alt="" style="width:96px;height:96px;object-fit:cover;border-radius:50%;align-self:center;border:4px solid #fff;margin-top:12px">` : ""}
-      <div class="status-banner ${cls}"><div class="icon">${icon}</div><div><h2>${title}</h2><p>${body}</p></div></div>
-      ${voice || kind === "done" || kind === "away" ? `<div class="card"><div class="voice-row" id="voice"></div></div>` : ""}
-      ${kind === "offline" && voice ? `<p class="tiny">${t("voice_offline")}</p>` : ""}
-      ${kind === "unclear" ? `<button class="btn primary" id="again">${t("retake")}</button>` : `<button class="btn primary" data-go="#home" id="doneBtn">${t("done")}</button>`}`;
-    $("#again")?.addEventListener("click", () => { ci.photo = null; screens.checkin(); });
-    if (kind !== "unclear") {
-      resetCi();
-      if ($("#voice")) {
-        if (voice && kind !== "offline") { ci.voice = { state: "ready", ...voice }; uploadVoice($("#voice"), s); }
-        else renderVoice($("#voice"), { shift: s });
-      }
-    }
-  }
-
-  function onShiftCard(open) {
-    return `
-      <div class="card stack">
-        <div class="row between"><span class="badge ok">${t("on_shift")}</span><span class="tiny">${esc(open.site)}</span></div>
-        <div class="row between">
-          <div><div class="tiny">${t("since")}</div><div class="big-num">${time(open.start)}</div></div>
-          <div style="text-align:right"><div class="tiny">${t("so_far")}</div><div class="big-num" id="elapsed">${elapsed(open.start)}</div></div>
-        </div>
-        ${open.on_site === false ? `<p class="small" style="color:var(--amber)">⚠ ${t("away_marked")}</p>` : ""}
-        <div class="voice-row" id="voice"></div>
-      </div>
-      <button class="btn huge" id="checkoutBtn">${withL2(t("check_out"), "check_out")}<small>${t("check_out_sub")}</small></button>`;
-  }
-
-  function bindOnShift(open) {
-    $("#checkoutBtn").addEventListener("click", checkoutSheet);
-    if (open.note_text) ci.voice = { state: "done", text: open.note_native, english: open.note_text, secs: open.voice_secs };
-    else if (ci.voice.state === "done") ci.voice = { state: "idle" };
-    renderVoice($("#voice"), { shift: open.queued ? null : open });
-    const tick = setInterval(() => { const el = $("#elapsed"); if (!el) return clearInterval(tick); el.textContent = elapsed(open.start); }, 30000);
-  }
-
   function menuSheet() {
     const p = store.get("profile", {}) || {};
     sheet(`
@@ -623,25 +480,361 @@
       .sort((a, b) => a.start.localeCompare(b.start));
   }
 
-  // Simple check-out for Day 1. The forgot-check-out flow (set your own end time) is Day 2.
-  function checkoutSheet() {
+  // ---------- Check in / check out (design "Check in · only inside the site area", 8 Dec) ----------
+  // Location first (map with the site boundary): inside the site -> "Check in now" / "Check out now" -> selfie.
+  // Not at the site: can't check in; at check-out, "I already left · add my finish time". Location off: ask to turn it on.
+  // Forgot to check out: next day the dashboard asks for the finish time and a reason.
+  let flow = null; // { kind: "in"|"out", stage: "loc"|"selfie", loc, check, at, err }
+  let camStream = null;
+  const stopCam = () => { camStream?.getTracks().forEach((tr) => tr.stop()); camStream = null; };
+  window.addEventListener("hashchange", stopCam);
+  const site = () => worker.site || {};
+  const yest = () => { const x = d(API.today() + "T12:00"); x.setDate(x.getDate() - 1); return ymd(x); };
+  const nowMin = () => d(API.now());
+  const elapsedMin = (start) => Math.max(0, Math.round((nowMin() - d(start)) / 60000));
+  const dateLine = (iso) => d(iso).toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+  const tick = (txt) => `<span class="tickl">✓ ${txt}</span>`;
+
+  // Is a point inside the site? Uses the boundary polygon (lat, lng corners) when the API gives one, else radius_m.
+  function siteCheck(loc) {
+    const s = site(), b = s.boundary;
+    if (!loc) return { inside: false, distance_m: null };
+    if (!Array.isArray(b) || b.length < 3) {
+      const dm = API.distanceM(s, loc);
+      return { inside: dm <= (s.radius_m || 300), distance_m: Math.max(0, dm - (s.radius_m || 300)) };
+    }
+    let inside = false;
+    for (let i = 0, j = b.length - 1; i < b.length; j = i++) {
+      const [yi, xi] = b[i], [yj, xj] = b[j];
+      if ((yi > loc.lat) !== (yj > loc.lat) && loc.lng < ((xj - xi) * (loc.lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    if (inside) return { inside: true, distance_m: 0 };
+    // metres to the nearest edge (flat-earth is fine at this size)
+    const k = 111320, kx = k * Math.cos((loc.lat * Math.PI) / 180), P = (pt) => [(pt[1] - loc.lng) * kx, (pt[0] - loc.lat) * k];
+    let best = Infinity;
+    for (let i = 0; i < b.length; i++) {
+      const [ax, ay] = P(b[i]), [bx, by] = P(b[(i + 1) % b.length]);
+      const dx = bx - ax, dy = by - ay, tt = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(ax + tt * dx, ay + tt * dy));
+    }
+    return { inside: false, distance_m: Math.round(best) };
+  }
+
+  // Mock: pretend locations (Settings → Check-in location). Default pretends you're inside, since a laptop isn't in Tuas.
+  async function findMe() {
+    const mode = API.MOCK ? (API.demo().checkin || "onsite") : "real";
+    if (mode === "real") return getLocation();
+    await sleep(1100);
+    const s = site();
+    if (mode === "locoff") throw Object.assign(new Error("denied"), { code: "denied" });
+    if (mode === "away") return { lat: s.lat + 0.0085, lng: s.lng + 0.0085, accuracy: 15 };
+    return { lat: s.lat + 0.0003, lng: s.lng + 0.0004, accuracy: 12 };
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Drawn map (no map tiles, so it works offline): roads, the site boundary and you.
+  function mapSvg(state) {
+    const poly = "120,58 190,44 236,110 214,172 140,184 98,120";
+    const outside = state === "out";
+    const inside = state === "in";
+    const pc = outside ? "#B3261E" : "#0B6B50", pf = outside ? "rgba(194,54,43,.16)" : "rgba(11,107,80,.14)";
+    const dot = inside ? `<circle cx="176" cy="132" r="14" fill="rgba(37,99,235,.18)"/><circle cx="176" cy="132" r="6.5" fill="#2563EB" stroke="#fff" stroke-width="2.5"/>`
+      : outside ? `<path d="M232 106 L300 56" stroke="#B3261E" stroke-width="2" stroke-dasharray="5 5"/><circle cx="304" cy="52" r="14" fill="rgba(37,99,235,.18)"/><circle cx="304" cy="52" r="6.5" fill="#2563EB" stroke="#fff" stroke-width="2.5"/>`
+      : `<circle cx="168" cy="128" r="20" fill="none" stroke="#7C8884" stroke-dasharray="3 4" class="pulse"/><circle cx="168" cy="128" r="6.5" fill="#7C8884" stroke="#fff" stroke-width="2.5"/>`;
+    return `<svg class="map-svg" viewBox="0 0 360 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <rect width="360" height="300" fill="#EDEFEC"/>
+      <rect x="0" y="190" width="70" height="80" fill="#D7EBD9"/><rect x="290" y="70" width="70" height="60" fill="#D7EBD9"/><rect x="250" y="0" width="60" height="22" fill="#D7EBD9"/>
+      <path d="M0 26 L360 14" stroke="#fff" stroke-width="14"/><path d="M0 210 L360 236" stroke="#fff" stroke-width="10"/>
+      <path d="M78 0 L66 300" stroke="#fff" stroke-width="12"/><path d="M262 0 L252 300" stroke="#fff" stroke-width="10"/>
+      <path d="M0 262 C60 248 110 276 170 266 S290 250 360 268" stroke="#BFDDF0" stroke-width="9" fill="none"/>
+      <text x="150" y="12" font-size="7" fill="#7C8884">${esc(site().name || "")}</text><text x="200" y="296" font-size="7" fill="#7C8884">Tuas West Dr</text>
+      <polygon points="${poly}" fill="${pf}" stroke="${pc}" stroke-width="2"/>
+      <rect x="130" y="88" width="30" height="20" rx="3" fill="rgba(15,26,23,.08)"/><rect x="176" y="136" width="22" height="26" rx="3" fill="rgba(15,26,23,.08)"/><rect x="138" y="146" width="18" height="14" rx="3" fill="rgba(15,26,23,.08)"/>
+      <circle cx="26" cy="134" r="5" fill="#4A5753"/><text x="36" y="137" font-size="7.5" fill="#4A5753">Bus stop</text>
+      <circle cx="270" cy="110" r="5" fill="#FF6A2B"/><text x="280" y="113" font-size="7.5" fill="#4A5753">Site canteen</text>
+      <circle cx="270" cy="160" r="5" fill="#0B6B50"/><text x="280" y="163" font-size="7.5" fill="#4A5753">Tuas Lodge</text>
+      ${dot}
+    </svg>`;
+  }
+
+  // Check-in / check-out location screen (designs 2, 3, 3b, 6, 6b)
+  async function locScreen(kind) {
+    stopCam();
     const open = state.openShift;
-    sheet(`
-      <h2>${t("checkout_confirm", { time: time(API.nowLocal()) })}</h2>
-      <p class="muted">${t("checkout_confirm_body", { start: time(open.start) })}</p>
-      <button class="btn primary" id="go">${t("check_out_now")}</button>
-      <button class="btn ghost" id="cancel">${t("cancel")}</button>`, (el, close) => {
-      $("#cancel", el).onclick = close;
-      $("#go", el).onclick = async () => {
-        $("#go", el).innerHTML = `<div class="spinner"></div>`;
-        try {
-          const s = await API.checkout(open, API.nowLocal(), false);
-          state.addLocal({ ...s, break_min: s.break_min ?? 60 });
-          state.openShift = null; resetCi();
-          close(); toast(t("checked_out", { time: time(s.end) })); route();
-        } catch (e) { close(); toast(errText(e)); }
-      };
+    if (kind === "in" && open) { location.hash = "#home"; return; }
+    if (kind === "out" && !open) { location.hash = "#home"; return; }
+    flow = { kind, stage: "loc", loc: null, check: null, err: null, at: null };
+    $("#topbar").hidden = true; setTab(null);
+    paintLoc();
+    try { flow.loc = await findMe(); flow.check = siteCheck(flow.loc); }
+    catch (e) { flow.err = e.code || "unavailable"; }
+    if (flow?.stage === "loc" && flow.kind === kind) paintLoc();
+  }
+
+  function paintLoc() {
+    const f = flow, s = site(), open = state.openShift;
+    if (f.err === "denied" || f.err === "unsupported" || f.err === "insecure") return locOff();
+    const st = !f.check && !f.err ? "checking" : f.err ? "err" : f.check.inside ? "in" : "out";
+    const label = { checking: [t("loc_checking"), ""], in: [t(f.kind === "in" ? "loc_inside" : "loc_inside"), "ok"], out: [t("loc_not_in"), "bad"], err: [t("loc_no_fix"), "bad"] }[st];
+    const km = f.check?.distance_m != null ? (f.check.distance_m / 1000).toFixed(1) : "?";
+    const msg = st === "checking" ? `<div class="loc-msg">${ICON.pin} ${t("loc_finding")}</div>`
+      : st === "in" ? `<div class="loc-msg ok">✓ ${t(f.kind === "in" ? "loc_in_msg" : "loc_still_in", { m: f.loc?.accuracy ?? "?" })}</div>`
+      : st === "out" ? `<div class="loc-msg bad">⚠ ${t(f.kind === "in" ? "loc_out_msg" : "loc_out_msg_co", { km })}</div>`
+      : `<div class="loc-msg bad">⚠ ${t("loc_err_" + (f.err || "unavailable"))}</div>`;
+    const nowT = time(API.now());
+    const ciT = f.kind === "out" ? time(open.start) : st === "in" ? nowT : "-- : --";
+    const coT = f.kind === "out" && st === "in" ? nowT : "-- : --";
+    let btn;
+    if (f.kind === "in") btn = `<button class="btn primary" id="go" ${st === "in" ? "" : "disabled"}>${st === "in" ? "" : "🔒 "}${t("check_in_now")}</button>`;
+    else btn = st === "in" ? `<button class="btn primary" id="go">${t("check_out_now")}</button>`
+      : st === "checking" ? `<button class="btn primary" disabled>${t("check_out_now")}</button>`
+      : `<button class="btn primary" id="left">${t("already_left")}</button>`;
+    main.innerHTML = `
+      <div class="map-wrap">${mapSvg(st === "in" ? "in" : st === "out" ? "out" : "checking")}
+        <button class="map-back" data-go="#home" aria-label="${t("back")}">‹</button>
+        <span class="map-chip">${ICON.pin} ${t("site_boundary")} · Lot ${esc(s.lot || "—")}</span>
+        <span class="map-attr">${t("map_drawn")}</span>
+      </div>
+      <div class="loc-sheet">
+        <div class="row between"><b class="loc-title">${t("location")}</b><span class="loc-state ${label[1]}">${label[0]}</span></div>
+        <div><b>${esc(s.address || s.name || "")}</b><div class="tiny">${s.lot ? `Land lot ${esc(s.lot)} · ` : ""}${esc(s.area || "")}</div></div>
+        ${msg}
+        <div class="times"><div><span class="tiny">${t("check_in")}</span><b class="${ciT.startsWith("--") ? "dim" : ""}">${ciT}</b></div><div><span class="tiny">${t("check_out")}</span><b class="${coT.startsWith("--") ? "dim" : ""}">${coT}</b></div></div>
+        ${btn}
+        ${st === "out" || st === "err" ? `<button class="btn link" id="again">${t("check_loc_again")}</button>` : ""}
+      </div>`;
+    $("#again")?.addEventListener("click", () => locScreen(f.kind));
+    $("#left")?.addEventListener("click", () => { location.hash = "#finish"; });
+    $("#go")?.addEventListener("click", () => { flow.at = API.now(); selfieScreen(); });
+  }
+
+  function locOff() {
+    const k = flow.kind;
+    $("#topbar").hidden = false;
+    setTop({ title: t(k === "in" ? "check_in" : "check_out"), back: "#home", sub: l2(k === "in" ? "check_in" : "check_out") });
+    main.innerHTML = `
+      <div class="empty">
+        <div class="ic warm">${ICON.pin}</div>
+        <h2>${t(k === "in" ? "loc_off_title" : "loc_off_title_co")}</h2>${biLine(k === "in" ? "loc_off_title" : "loc_off_title_co")}
+        <p class="muted small">${t("loc_off_body")}</p>
+      </div>
+      <div class="ob-foot">
+        <button class="btn primary" id="on">${t("turn_on_loc")}</button>
+        <p class="tiny" style="text-align:center">${t("loc_off_hint")}</p>
+        ${k === "out" ? `<button class="btn link" data-go="#finish">${t("already_left")}</button>` : ""}
+      </div>`;
+    $("#on").onclick = () => {
+      if (API.MOCK && API.demo().checkin === "locoff") { const dm = API.demo(); delete dm.checkin; store.set("demo", dm); }
+      locScreen(k);
+    };
+  }
+
+  // Selfie (designs 4 and 7): live front camera with an oval guide; falls back to the phone's camera app.
+  async function selfieScreen() {
+    flow.stage = "selfie";
+    const k = flow.kind;
+    $("#topbar").hidden = false;
+    setTop({ title: t("take_selfie"), back: k === "in" ? "#checkin" : "#checkout" });
+    main.innerHTML = `
+      <div class="ok-strip">✓ ${t(k === "in" ? "checked_in_at" : "checked_out_at", { time: time(flow.at) })}</div>
+      <div class="cam">
+        <span class="cam-chip">${ICON.cam} ${t("front_camera")}</span>
+        <video id="vid" playsinline muted autoplay></video>
+        <img id="shot" alt="" hidden>
+        <div class="cam-oval"></div>
+        <span class="cam-hint" id="camHint">${t("fit_face")}</span>
+      </div>
+      <p class="tiny" style="text-align:center">${t("selfie_why")}</p>
+      <input type="file" accept="image/*" capture="user" id="selfieFile" hidden>
+      <button class="shutter" id="snap" aria-label="${t("take_selfie")}"></button>`;
+    const vid = $("#vid");
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera api");
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 960 } }, audio: false });
+      if (flow?.stage !== "selfie") return stopCam();
+      vid.srcObject = camStream;
+    } catch { vid.hidden = true; $("#camHint").textContent = t("cam_fallback"); }
+    $("#snap").onclick = async () => {
+      if (!camStream) return $("#selfieFile").click();
+      const c = document.createElement("canvas"); c.width = vid.videoWidth || 640; c.height = vid.videoHeight || 480;
+      const g = c.getContext("2d"); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(vid, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.9));
+      stopCam(); gotSelfie(await prepPhoto(blob));
+    };
+    $("#selfieFile").addEventListener("change", async (e) => { const fl = e.target.files[0]; if (fl) gotSelfie(await prepPhoto(fl)); });
+  }
+
+  async function gotSelfie(photo) {
+    if (photo.unclear) { toast(t("res_unclear_body"), 4000); return selfieScreen(); }
+    $("#shot").src = photo.dataUrl; $("#shot").hidden = false; $("#vid").hidden = true;
+    $("#snap").outerHTML = `<div class="spinner dark" style="align-self:center"></div>`;
+    return flow.kind === "in" ? finishCheckin(photo) : finishCheckout(photo);
+  }
+
+  async function finishCheckin(photo) {
+    const loc = flow.loc, takenAt = flow.at;
+    const payload = { workerId: WORKER_ID, selfie: photo.blob, lat: loc?.lat ?? null, lng: loc?.lng ?? null, takenAt };
+    try {
+      const s = await API.checkin(payload);
+      state.openShift = { ...s, site: s.site || site().name, on_site: s.on_site ?? flow.check?.inside ?? null, selfie_ok: true };
+    } catch (e) {
+      if (e.code === "photo_unclear") { toast(t("res_unclear_body"), 4000); return selfieScreen(); }
+      if (!["offline", "unreachable", "timeout"].includes(e.code)) { toast(errText(e)); return selfieScreen(); }
+      // No internet: keep it on the phone; the time is sealed now, not when it sends.
+      state.queue = [...state.queue, { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt, selfieDataUrl: photo.dataUrl }];
+      state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: site().name, start: takenAt, end: null, status: "open", queued: true, on_site: flow.check?.inside ?? null, selfie_ok: true };
+      toast(t("res_offline_title"), 3500);
+    }
+    resetCi(); flow = null; location.hash = "#home";
+  }
+
+  async function finishCheckout(photo) {
+    const open = state.openShift, loc = flow.loc;
+    try {
+      const s = await API.checkout(open, flow.at, false, { selfie: photo.blob, lat: loc?.lat, lng: loc?.lng });
+      const done = { ...open, ...s, start: open.start, site: open.site, break_min: s.break_min ?? 60, on_site_out: true };
+      state.addLocal(done); state.openShift = null; resetCi(); flow = null;
+      shiftSummary(done, "done");
+    } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); selfieScreen(); }
+  }
+
+  // Shift done (8) / Shift saved (11)
+  function shiftSummary(s, kind) {
+    stopCam(); $("#topbar").hidden = true; setTab(null);
+    const normal = profile().hours_per_day || 8, w = hours(s), ot = otOf(s);
+    const first = esc(worker.name.split(" ")[0]);
+    const reasonTxt = s.reason ? t("reason_" + s.reason) : "";
+    main.innerHTML = `
+      <div class="done-ic">✓</div>
+      <div><h1>${kind === "done" ? t("shift_done", { name: first }) : t("shift_saved")}</h1>
+        <p class="tiny">${esc(dateLine(s.start))} · ${esc(s.site || site().name || "")}</p></div>
+      ${kind === "saved" ? `<span class="tag-amber">${t("added_by_you")}${reasonTxt ? " · " + esc(reasonTxt) : ""}</span>` : ""}
+      <div class="card sum">
+        <div class="r"><span>${t("checked_in")}</span><b>${time(s.start)}</b></div>
+        <div class="r"><span>${t("checked_out")}</span><b>${time(s.end)}</b></div>
+        <div class="r"><span>${t("lunch_break")}</span><b>− ${Math.round((s.break_min ?? 60) / 60 * 10) / 10}h</b></div>
+        <div class="r"><span>${t("time_worked")}</span><b>${hm(w)}</b></div>
+        <div class="r"><span>${t("normal_hours")}</span><b>${normal}h</b></div>
+        <div class="r"><span>${t("overtime")}</span><b class="amber">${hm(ot)}</b></div>
+        <div class="ticks">${kind === "done" ? tick(t("two_selfies")) + tick(t("at_site_in_out")) + tick(t("locked")) : tick(t("checkin_selfie")) + tick(t("at_site_checkin")) + tick(t("reason_saved"))}</div>
+      </div>
+      <div class="ot-pay"><span class="cash">${ICON.cash}</span><div style="flex:1"><div class="tiny">${t(kind === "done" ? "ot_earned_today" : "ot_earned_day")}</div><b>${money(ot * otRate())}</b></div><span class="tiny">${hm(ot)} × ${money(otRate())}</span></div>
+      <div class="ob-foot"><button class="btn primary" data-go="#home">${withL2(t("ok"), "ok")}</button></div>`;
+  }
+
+  // Add your finish time (10): forgot to check out, or left the site before checking out.
+  const REASONS = ["battery", "no_signal", "forgot", "company_transport", "other"];
+  screens.finish = () => {
+    stopCam();
+    const open = state.openShift;
+    if (!open) { location.hash = "#home"; return; }
+    setTop({ title: t("add_finish"), back: "#home", sub: l2("add_finish") }); setTab(null);
+    const sameDay = open.start.slice(0, 10) === API.today();
+    const pre = open.voice_facts?.end || (sameDay ? API.now().slice(11, 16) : "");
+    let reason = null;
+    main.innerHTML = `
+      <div class="card fin-top"><div class="tiny">${esc(dateLine(open.start))} · ${esc(open.site || "")}</div>
+        <div class="row between"><span class="muted small">${t("checked_in")}</span><b>🔒 ${time(open.start)}</b></div></div>
+      <label class="small"><b>${t("what_time_finish")}</b>
+        <input type="time" id="endT" class="time-in" value="${esc(pre)}"></label>
+      <span class="tiny" id="endHint">${t(sameDay ? "finish_rule_today" : "finish_rule", { start: time(open.start) })}</span>
+      <div class="small"><b>${t("why_no_checkout")}</b></div>
+      <div class="chips" id="chips">${REASONS.map((r) => `<button type="button" data-r="${r}">${t("reason_" + r)}</button>`).join("")}</div>
+      <div class="note-box"><textarea id="note" rows="3" placeholder="${t("note_ph")}"></textarea><button class="mic sm" id="nMic" aria-label="${t("voice_title")}">${ICON.mic}</button></div>
+      <span class="tiny" id="nHint">${t("note_hint")}</span>
+      <div class="ob-foot"><p class="tiny">👁 ${t("finish_shows")}</p><button class="btn primary" id="save">${t("save_finish")}</button></div>`;
+    $("#chips").addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      reason = b.dataset.r; document.querySelectorAll("#chips button").forEach((x) => x.classList.toggle("on", x === b));
+      $("#chips").classList.remove("bad");
     });
+    // Voice: record, send, put the words in the box; if it heard a finish time, fill it in.
+    let rec = null;
+    $("#nMic").onclick = async () => {
+      const btn = $("#nMic");
+      if (rec) {
+        const r = await rec.stop(); rec = null; btn.classList.remove("rec"); btn.innerHTML = `<div class="spinner"></div>`;
+        $("#nHint").textContent = t("voice_processing");
+        try {
+          const v = await API.voice(open.id, r.blob, LANG);
+          $("#note").value = [$("#note").value, v.text && LANG !== "en" ? v.text : v.english].filter(Boolean).join(" ");
+          if (v.facts?.end && !$("#endT").value) $("#endT").value = v.facts.end;
+          $("#nHint").textContent = v.english && LANG !== "en" ? `— “${v.english}”` : t("note_hint");
+        } catch (e) { $("#nHint").textContent = errText(e); }
+        btn.innerHTML = ICON.mic; return;
+      }
+      try { rec = await startRecording(() => {}); btn.classList.add("rec"); btn.innerHTML = ICON.stop; $("#nHint").textContent = t("voice_stop"); }
+      catch (e) { $("#nHint").textContent = t(e.name === "NotAllowedError" ? "voice_blocked" : "voice_unsupported"); }
+    };
+    $("#endT").addEventListener("input", () => $("#endT").classList.remove("bad"));
+    $("#save").onclick = async () => {
+      const v = $("#endT").value;
+      const end = v ? `${open.start.slice(0, 10)}T${v}` : null;
+      const okTime = end && end > open.start && end <= API.now();
+      $("#endT").classList.toggle("bad", !okTime);
+      if (!okTime) { $("#endHint").classList.add("err-txt"); $("#endT").focus(); return; }
+      if (!reason) { $("#chips").classList.add("bad"); toast(t("pick_reason")); return; }
+      $("#save").innerHTML = `<div class="spinner"></div>`;
+      try {
+        const s = await API.checkout(open, end, true, { reason, note: $("#note").value.trim() || null });
+        const done = { ...open, ...s, start: open.start, site: open.site, break_min: s.break_min ?? 60, end_set_by: "worker", reason };
+        state.addLocal(done); state.openShift = null; resetCi();
+        shiftSummary(done, "saved");
+      } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); $("#save").textContent = t("save_finish"); }
+    };
+  };
+
+  screens.checkin = () => locScreen("in");
+  screens.checkout = () => locScreen("out");
+
+  // Checked-in dashboard card (5): timer, bar to the end of normal hours, Check out
+  function onShiftCard(open) {
+    const p = profile(), normal = (p.hours_per_day || 8) * 60 + 60; // normal hours + 1h lunch (GUESS)
+    const m = elapsedMin(open.start), endNormal = new Date(d(open.start).getTime() + normal * 60000);
+    return `
+      <div class="ci-dark">
+        <div class="row between"><span class="site">${ICON.pin} ${esc(open.site || site().name || "")}</span><span class="pill on">● ${t("checked_in_pill", { time: time(open.start) })}</span></div>
+        <div class="timer"><b id="elapsed">${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m</b> <span>${t("on_shift_lc")}</span></div>
+        <div class="shift-bar"><span id="sbar" style="width:${Math.min(100, (m / normal) * 100).toFixed(1)}%"></span></div>
+        <div class="row between tiny dimw"><span>${time(open.start)}</span><span>${t("normal_end", { time: time(ymd(endNormal) + "T" + String(endNormal.getHours()).padStart(2, "0") + ":" + String(endNormal.getMinutes()).padStart(2, "0")) })}</span><span>${t("then_ot")}</span></div>
+        <button class="btn white" data-go="#checkout">${ICON.clock} ${withL2(t("check_out"), "check_out")}</button>
+      </div>
+      <div class="card proof">
+        <h3>${t("todays_proof")}</h3>
+        <div class="r"><span>${t("checkin_time")}</span><b>${time(open.start)}</b></div>
+        <div class="r"><span>${t("selfie")}</span><b class="${open.selfie_ok === false ? "" : "ok"}">${open.selfie_ok === false ? "—" : t("saved_tick")}</b></div>
+        <div class="r"><span>${t("location")}</span><b class="${open.on_site === false ? "amber" : open.on_site ? "ok" : ""}">${open.on_site === false ? t("away_from_site") : open.on_site ? t("at_site_tick") : "—"}</b></div>
+        <div class="r"><span>${t("lunch_break")}</span><b>${t("lunch_unpaid")}</b></div>
+        ${open.queued ? `<p class="tiny" style="color:var(--amber)">⏳ ${t("queue_body")}</p>` : ""}
+        <div class="voice-row" id="voice"></div>
+      </div>`;
+  }
+
+  function bindOnShift(open) {
+    if (open.note_text) ci.voice = { state: "done", text: open.note_native, english: open.note_text, secs: open.voice_secs };
+    else if (ci.voice.state === "done") ci.voice = { state: "idle" };
+    renderVoice($("#voice"), { shift: open.queued ? null : open });
+    const normal = (profile().hours_per_day || 8) * 60 + 60;
+    const iv = setInterval(() => {
+      const el = $("#elapsed"); if (!el) return clearInterval(iv);
+      const m = elapsedMin(open.start); el.textContent = `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+      $("#sbar").style.width = Math.min(100, (m / normal) * 100).toFixed(1) + "%";
+    }, 30000);
+  }
+
+  // Next day, still checked in (9)
+  function forgotCard(open) {
+    return `
+      <div class="forgot">
+        <div class="row" style="align-items:flex-start"><span class="fi">${ICON.clock}</span>
+          <div><b>${t("forgot_title")}</b>${biLine("forgot_title")}
+          <p class="small">${t("forgot_body", { date: esc(dateLine(open.start)), time: time(open.start) })}</p></div></div>
+        <button class="btn primary" data-go="#finish">${t("add_my_finish")}</button>
+      </div>
+      <div class="card tight reminder">📞 ${t("reminded_9pm")}</div>`;
+  }
+  function restDayCard() {
+    return `<div class="card rest-card"><span class="ri">♡</span><div><b>${t("rest_today")}</b><div class="tiny">${t("rest_today_sub")}</div></div></div>`;
   }
 
 
@@ -881,8 +1074,8 @@
         <input id="dBase" value="${esc(API.BASE)}" placeholder="https://..." style="display:block;width:100%;margin-top:6px;padding:10px;border-radius:10px;border:1.5px solid var(--line)"></label>
       ${API.SOURCE === "mixed" ? `<p class="small">${fb.length ? `<b>Still on mock:</b> ${fb.map(esc).join(", ")}` : "All routes used so far came from the live API."}</p>` : ""}
       ${API.SOURCE === "mock" ? `
-      <label class="small"><b>Check-in result</b>
-        <select id="dCheckin">${opt("checkin", "", "Use real location vs site")}${opt("checkin", "onsite", "Verified on site")}${opt("checkin", "away", "Away from site")}${opt("checkin", "offline", "No internet (saved for later)")}${opt("checkin", "unclear", "Photo unclear")}</select></label>
+      <label class="small"><b>Check-in location</b>
+        <select id="dCheckin">${opt("checkin", "", "Pretend I'm inside the site")}${opt("checkin", "real", "Use my real location")}${opt("checkin", "away", "Pretend I'm 1.2 km away")}${opt("checkin", "locoff", "Location turned off")}${opt("checkin", "offline", "No internet (saved for later)")}${opt("checkin", "unclear", "Photo unclear")}</select></label>
       <label class="small"><b>Payslip result</b>
         <select id="dPay">${opt("payslip", "", "Money owed")}${opt("payslip", "correct", "Paid correctly")}${opt("payslip", "unreadable", "Photo unreadable")}</select></label>
       <label class="small"><b>Shifts</b>
@@ -890,6 +1083,7 @@
       <label class="small"><b>Demo date</b> <span class="tiny">(blank = 12 Dec with sample shifts, else today)</span>
         <input id="dDate" type="date" value="${esc(dm.date || "")}" style="display:block;width:100%;margin-top:6px;padding:10px;border-radius:10px;border:1.5px solid var(--line)"></label>` : ""}
       <button class="btn primary" id="dSave">Save</button>
+      ${API.SOURCE === "mock" ? `<button class="btn ghost" id="dForgot">Pretend I forgot to check out yesterday</button>` : ""}
       <button class="btn ghost" id="dReset">Reset phone data (shifts, case, queue)</button>
       <button class="btn ghost" id="dSignup">Start sign-up again</button>`, (el, close) => {
       $("#dSignup", el).onclick = () => {
@@ -909,6 +1103,10 @@
         }
         close(); toast("Saved"); route();
       };
+      $("#dForgot", el)?.addEventListener("click", () => {
+        state.openShift = { id: 9001, worker_id: WORKER_ID, site: worker.site.name, start: yest() + "T07:58", end: null, status: "open", on_site: true, selfie_ok: true };
+        close(); location.hash = "#home"; route();
+      });
       $("#dReset", el).onclick = () => {
         ["openShift", "localShifts", "queue", "case"].forEach((k) => localStorage.removeItem("saksi." + k));
         close(); toast("Phone data cleared"); route();

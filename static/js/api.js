@@ -86,6 +86,8 @@
     if (SOURCE === "mock" && !sampleEmpty()) return real > "2026-12-12" ? real : "2026-12-12";
     return real;
   };
+  // Date and time for new check-ins and check-outs: today() plus the real clock (same as nowLocal outside a demo date).
+  const now = () => today() + nowLocal().slice(10);
   const nowLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
   // Mock SMS: the code is always 123456, 3 tries per code, 60 s before a new code can be sent.
@@ -128,7 +130,7 @@
       () => http("POST", "/api/auth/pin-reset", { verify_token: verifyToken, pin }),
       async () => { await sleep(500); return { ok: true }; }),
 
-    SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, today, sampleEmpty, demo,
+    SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, now, today, sampleEmpty, demo,
 
     // GUESS: not in the API list. Name and site come from here.
     worker: (id) => call("GET /api/workers/{id}",
@@ -159,11 +161,18 @@
       });
     },
 
-    // POST /api/shifts/{id}/checkout (end time) -> sealed Shift
-    checkout: (shift, end, setByWorker) => call("POST /api/shifts/{id}/checkout",
-      () => http("POST", `/api/shifts/${shift.id}/checkout`, { end, set_by_worker: !!setByWorker }),
-      async () => { await sleep(700); const s = await mockFile("checkout");
-        return { ...s, id: shift.id, start: shift.start, end, end_set_by: setByWorker ? "worker" : "device" }; }),
+    // POST /api/shifts/{id}/checkout -> sealed Shift.
+    // JSON {end, set_by_worker, reason?, note?, lat?, lng?}; with a check-out selfie it is multipart with the same
+    // fields plus selfie (GUESS: the selfie and reason fields are new, for Yisan to confirm).
+    checkout: (shift, end, setByWorker, extra = {}) => call("POST /api/shifts/{id}/checkout", () => {
+      const fields = { end, set_by_worker: !!setByWorker, reason: extra.reason ?? null, note: extra.note ?? null, lat: extra.lat ?? null, lng: extra.lng ?? null };
+      if (!extra.selfie) return http("POST", `/api/shifts/${shift.id}/checkout`, fields);
+      const f = new FormData();
+      Object.entries(fields).forEach(([k, v]) => v != null && f.append(k, v));
+      f.append("selfie", extra.selfie, "selfie.jpg");
+      return http("POST", `/api/shifts/${shift.id}/checkout`, f);
+    }, async () => { await sleep(700); const s = await mockFile("checkout");
+        return { ...s, id: shift.id, site: shift.site || s.site, start: shift.start, end, end_set_by: setByWorker ? "worker" : "device", reason: extra.reason ?? null, note_text: extra.note || shift.note_text || null }; }),
 
     // GET /api/workers/{id}/shifts?month=YYYY-MM -> [Shift]
     shifts: (workerId, month) => call("GET /api/workers/{id}/shifts",

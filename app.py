@@ -92,9 +92,13 @@ def add_fake_api(app):
 
     @app.post("/api/shifts/<int:sid>/checkout")
     def checkout(sid):
-        need("end")
+        # JSON, or multipart when a check-out selfie is sent (GUESS, see docs/worker-app-api.md)
+        body = request.get_json(silent=True) or request.form
+        if not body.get("end"):
+            abort(400, description="missing: end")
         s = mock("checkout")
-        s.update(id=sid, end=request.json["end"], end_set_by="worker" if request.json.get("set_by_worker") else "device")
+        by_worker = str(body.get("set_by_worker")).lower() in ("true", "1")
+        s.update(id=sid, end=body["end"], end_set_by="worker" if by_worker else "device", reason=body.get("reason"))
         return s
 
     @app.post("/api/shifts/<int:sid>/voice")

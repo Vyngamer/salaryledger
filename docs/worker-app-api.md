@@ -21,7 +21,7 @@ Target: app switches to the real API by **Tue 8 Dec midday SGT**.
 | Route | App sends | App expects back | Mock file |
 |---|---|---|---|
 | `POST /api/shifts/checkin` | multipart: `worker_id`, `selfie` (jpg), `lat`, `lng` (absent if location blocked), **`taken_at`** (`YYYY-MM-DDTHH:MM`, set when a check-in was made offline) | Shift + **`on_site`** (bool or null), **`distance_m`** | checkin.json |
-| `POST /api/shifts/{id}/checkout` | JSON: `end`, **`set_by_worker`** (bool) | sealed Shift + **`end_set_by`** (`device`/`worker`), **`hash`** | checkout.json |
+| `POST /api/shifts/{id}/checkout` | JSON: `end`, **`set_by_worker`** (bool), **`reason`** (`battery`/`no_signal`/`forgot`/`company_transport`/`other`, when the worker adds the finish time), **`note`**, `lat`, `lng`. **Multipart** with the same fields plus **`selfie`** when checking out at the site (GUESS, new 8 Dec) | sealed Shift + **`end_set_by`** (`device`/`worker`), `reason`, **`hash`** | checkout.json |
 | `GET /api/workers/{id}/shifts?month=YYYY-MM` | | list of Shifts | shifts.json |
 | `POST /api/shifts/{id}/voice` | multipart: `audio` (webm), `language` (`bn`, `ta`, `my`, `zh`, `en`) | `{text, english, facts: {start, end, break_min, issue}}` | voice.json |
 | `POST /api/payslips` | multipart: `photo` (jpg), `month` | `{payslip_id, month, figures: [{key, label, value, confidence, unit}], missing, check}` | payslip.json |
@@ -73,3 +73,13 @@ Tap the pill in the top-right corner of the app → **Live + mock**. Routes that
 routes that return 404 fall back to mock and are listed there, so each route can be switched as
 soon as it lands. **Live** uses only the real API. URL shortcuts: `?source=live`, `?source=mixed`,
 `?source=mock`, and `?api=https://...` for an API on another address.
+
+
+## Check in / check out rules in the app (8 Dec design)
+
+- Check-in and check-out only work **inside the site boundary**. GUESS: `GET /api/workers/{id}` returns
+  `site.boundary` as a list of `[lat, lng]` corners (plus `site.address`, `site.lot`, `site.area`); without it the app
+  uses `site.radius_m` around `site.lat/lng`. The server should still check `lat/lng` itself.
+- Check-in sends `taken_at` = the time the worker tapped "Check in now"; the selfie is taken right after.
+- Outside the site at check-out, or the next day after forgetting, the worker adds the finish time with a reason
+  (`set_by_worker: true`); the shift shows "finish time added by you".

@@ -61,6 +61,21 @@ In mock mode a fresh sign-up starts with no shifts; Settings → **Shifts** swit
 "After a few weeks". With the sample shifts, "today" is Sat 12 Dec 2026 (the day after the last sample shift)
 unless Settings → **Demo date** says otherwise. Live mode always uses the real date and the API's shifts.
 
+## Check in and check out (design of 8 Dec)
+
+- **Check in** (`#checkin`): a drawn map of the site boundary and your location. Only **inside the site** can you tap
+  "Check in now"; then a selfie with the front camera (falls back to the phone's camera app). Not at the site: red
+  boundary, "You're 1.2 km outside the site". Location off: "Turn on location to check in".
+- **Checked in**: Today shows the timer, a bar to the end of normal hours (hours a day + 1h lunch, a guess), Check out
+  and "Today's proof" (check-in time, selfie, location, lunch break, optional voice note).
+- **Check out** (`#checkout`): still inside → "Check out now" → selfie → **Shift done** with time worked, overtime and
+  overtime pay. Outside → "I already left · add my finish time".
+- **Forgot to check out**: the next day Today asks for the finish time; `#finish` takes the time, a reason (chips),
+  and a typed or spoken note, then shows **Shift saved** with "finish time added by you".
+- Mock mode pretends you're inside the site (a laptop isn't in Tuas). Settings → **Check-in location** can use your
+  real location, pretend you're 1.2 km away, or pretend location is off. Settings → **Pretend I forgot to check out
+  yesterday** shows the next-day screen.
+
 ## Sign-up and PIN
 
 First launch runs the sign-up from the Figma: choose language → your details (with the hourly rate preview) →

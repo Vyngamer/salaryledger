@@ -68,6 +68,7 @@
       <td class="n">{{ t.hours }}</td><td>{{ t.status|replace('_', ' ') }}{% if t.coworker_confirms %} · {{ t.coworker_confirms }} co-worker{% endif %}</td>
       <td><code>{{ (t.hash or '')[:12] }}</code></td>
     </tr>
+    {% if t.note %}<tr><td></td><td colspan="5" class="muted">Worker's voice note (their own account, translated by AI): &ldquo;{{ t.note }}&rdquo;</td></tr>{% endif %}
     {% endfor %}
   </table>
   <p class="muted">Each shift is sealed at check-out with a SHA-256 hash chained to the previous shift, so later edits are detectable. Co-workers who confirmed shifts are not identified in this record.</p>

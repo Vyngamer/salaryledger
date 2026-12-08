@@ -200,3 +200,22 @@ def test_same_gps_point_again_is_flagged(client, t):
     assert again["location_reused"] is True
     A = client.get("/api/team/alerts", headers=h(t["manager"])).get_json()
     assert [a["shift_id"] for a in A if a["kind"] == "location"] == [again["id"]]
+
+
+def test_lunch_break_taken_off_unless_the_worker_said_otherwise(client, t):
+    """The app shows "Lunch break: 1h, unpaid", so a sealed shift of 6 hours or more takes it off; a voice
+    note saying there was no break wins; a short shift has none."""
+    def shift(start, end, facts=None):
+        sid = checkin(client, t["rahim"], start).get_json()["id"]
+        if facts:
+            conn = db.connect()
+            conn.execute("UPDATE shifts SET note_facts=? WHERE id=?", (facts, sid))
+            conn.commit()
+        return client.post(f"/api/shifts/{sid}/checkout", json={"end": end, "set_by_worker": True},
+                           headers=h(t["rahim"])).get_json()
+    long_day = shift("2026-12-08T08:00", "2026-12-08T20:00")
+    assert long_day["break_min"] == 60 and long_day["hours"] == 11
+    no_lunch = shift("2026-12-09T06:00", "2026-12-09T13:00", '{"break_min": 0, "issue": "no_break"}')
+    assert no_lunch["break_min"] == 0 and no_lunch["hours"] == 7
+    short = shift("2026-12-09T14:00", "2026-12-09T18:00")
+    assert short["break_min"] == 0

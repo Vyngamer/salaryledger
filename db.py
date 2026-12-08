@@ -384,6 +384,23 @@ def compute_hash(prev_hash: str, shift: dict) -> str:
     return hashlib.sha256((prev_hash + sealed_json(shift)).encode("utf-8")).hexdigest()
 
 
+DEFAULT_BREAK_MIN = 60    # the app tells the worker "Lunch break: 1h, unpaid"
+BREAK_AFTER_HOURS = 6     # a shorter shift has no lunch break taken off
+
+
+def default_break(shift, end):
+    """The unpaid break for a shift sealed without one: what the worker said in a voice note ("no lunch
+    break today" -> 0), else the 1-hour lunch the app shows, for a shift of 6 hours or more."""
+    try:
+        said = json.loads(shift.get("note_facts") or "{}").get("break_min")
+    except (TypeError, ValueError, AttributeError):
+        said = None
+    if isinstance(said, (int, float)) and not isinstance(said, bool) and 0 <= said <= 180:
+        return int(said)
+    span = (parse_time(end) - parse_time(shift["start"])).total_seconds() / 3600
+    return DEFAULT_BREAK_MIN if span >= BREAK_AFTER_HOURS else 0
+
+
 def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
                end_lat=None, end_lng=None, break_min=None, sealed_at=None,
                end_selfie_path=None, end_reason=None, end_note=None, end_selfie_sha256=None) -> dict:
@@ -409,6 +426,8 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
         shift.update(end=end, end_source=end_source, end_lat=end_lat, end_lng=end_lng,
                      end_selfie_path=end_selfie_path, end_reason=end_reason, end_note=end_note,
                      end_selfie_sha256=end_selfie_sha256, seal_seq=seq, sealed_at=sealed_at or iso(now()))
+        if break_min is None and not shift.get("break_min"):
+            break_min = default_break(shift, end)
         if break_min is not None:
             shift["break_min"] = int(break_min)
         h = compute_hash(prev_hash, shift)

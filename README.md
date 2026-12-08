@@ -151,6 +151,13 @@ Vincent's dashboards may cover the same ground; these are here so the demo runs 
   with `DEMO_FALLBACK=true` (stage).
 - **Pay rules:** overtime uses the higher of the contract basic and the basic printed on the payslip. Part 4 of the
   Employment Act covers workmen earning up to $4,500 basic; above that Saksi checks the basic only and says so.
+- **Lunch break:** a shift of 6 hours or more is sealed with the 1-hour unpaid lunch the app shows, unless the
+  worker's voice note says otherwise ("no lunch break today" -> 0). Before, live check-outs counted lunch as work.
+- **Fake location:** a check-in from exactly the same GPS point as before (every decimal) is flagged and the manager
+  is alerted; a real GPS fix moves a little every day, a fake-location app does not.
+- **Voice notes:** Gemini reads the transcript first, the trained reader is the fallback (12 test notes in four
+  languages: 48/48 facts right; the trained reader alone got 35/48 and twice changed what the worker said).
+  In the case file each note is shown as the worker's own account, translated by AI.
 - **Who sees what:** see the top of `guard.py`. Employers never see payslips, pay or cases.
 
 ## Screens

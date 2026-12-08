@@ -375,7 +375,7 @@ window.Team = (function () {
         <div class="tm-tile"><span class="tiny">${t("tm_on_site_now")}</span><b class="green">${O.on_site} ${t("tm_of")} ${O.workers_total}</b></div>
         <div class="tm-tile"><span class="tiny">${t("tm_red_alerts")}</span><b class="red">${O.red}</b></div>
         <div class="tm-tile"><span class="tiny">${t("tm_open_disputes")}</span><b class="amber">${O.disputes}</b></div>
-        <div class="tm-tile"><span class="tiny">${t("tm_ngo_cases")}</span><b>${O.ngo_cases}</b></div>
+        <div class="tm-tile"><span class="tiny">${t("tm_ngo_cases")}</span><b>${O.ngo_cases ?? "—"}</b></div>
       </div>
       ${O.managers.map((m) => `<div class="card tm-mgr"><div class="row">${avatar(m)}<div style="flex:1"><b>${esc(m.name)}</b><div class="tiny">${esc(m.site)} · ${t(m.workers === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: m.workers })}</div></div><span class="muted">→</span></div>
         <div class="row" style="gap:6px;margin:8px 0">${m.red || m.amber ? `${m.red ? `<span class="tag red">${t("tm_n_red", { n: m.red })}</span>` : ""}${m.amber ? `<span class="tag amber">${t("tm_n_amber", { n: m.amber })}</span>` : ""}` : `<span class="tag green">${t("tm_no_alerts_tag")}</span>`}</div>

@@ -4,8 +4,8 @@ Run:  python app.py            http://localhost:5000 (reads .env; see README.md)
       python app.py --https    https://<laptop IP>:5000 with a self-signed certificate
 """
 import json
-import math
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 from flask import Flask, g, jsonify, render_template, request, send_from_directory
@@ -16,9 +16,11 @@ import case_builder
 import db
 import guard
 import rules
+import sites
 from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
 from auth import auth_bp, token_worker_id
 from common import ERROR_CODES, ApiError, body, fail, get_db, truthy
+from team import team_bp
 
 ALLOWED_UPLOADS = {
     "selfies": {".jpg", ".jpeg", ".png", ".webp", ".heic"},
@@ -31,6 +33,7 @@ app = Flask(__name__, static_folder=str(config.BASE_DIR / "static"), static_url_
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB per request
 app.json.ensure_ascii = False  # Bengali/Tamil/Burmese text stays readable
 app.register_blueprint(auth_bp)
+app.register_blueprint(team_bp)
 
 
 # --- plumbing ----------------------------------------------------------------
@@ -50,7 +53,7 @@ def cors(resp):
         resp.headers["Access-Control-Allow-Origin"] = origin
         resp.headers["Vary"] = "Origin"
         resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+        resp.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
     return resp
 
 
@@ -148,12 +151,7 @@ def shift_json(conn, shift_id):
     return db.shift_out(conn, get_shift_row(conn, shift_id))
 
 
-def distance_m(lat1, lng1, lat2, lng2):
-    r = 6371000
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp, dl = p2 - p1, math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return 2 * r * math.asin(math.sqrt(a))
+distance_m = sites.distance_m
 
 
 def transcribe(path, lang):
@@ -176,14 +174,9 @@ def with_location(shift, check):
     return shift
 
 
-def location_check(worker, lat, lng):
-    if lat is None or lng is None:
-        return {"result": "no_location"}
-    if worker.get("site_lat") is None:
-        return {"result": "unknown_site"}
-    d = distance_m(lat, lng, worker["site_lat"], worker["site_lng"])
-    return {"result": "on_site" if d <= config.SITE_RADIUS_M else "not_at_usual_site",
-            "distance_m": round(d), "site": worker["site"]}
+def location_check(worker, lat, lng, when=None):
+    """Inside the worker's site (or a day-pass site for that date)? See sites.check()."""
+    return sites.check(get_db(), worker, lat, lng, (when or db.iso(db.now()))[:10])
 
 
 # --- health and reference data ----------------------------------------------
@@ -219,6 +212,9 @@ def worker_detail(worker_id):
                               "ORDER BY start DESC LIMIT 1", (worker_id,)).fetchone()
     w["open_shift_id"] = open_shift["id"] if open_shift else None
     w["site_radius_m"] = config.SITE_RADIUS_M
+    # The work site with its boundary (the app only lets the worker check in inside it), and today's day pass.
+    w["site_info"] = sites.worker_site(conn, w)
+    w["day_pass"] = sites.day_pass_site(conn, worker_id, db.now().date().isoformat())
     return jsonify(db.public_worker(w))
 
 
@@ -261,12 +257,32 @@ def checkin():
             conn.execute("ROLLBACK")
         raise
     out = shift_json(conn, cur.lastrowid)
-    with_location(out, location_check(worker, lat, lng))
+    with_location(out, location_check(worker, lat, lng, start))
     return jsonify(out), 201
+
+
+END_REASONS = ("battery", "no_signal", "forgot", "company_transport", "sent_home", "emergency", "other")
+
+
+def end_reason(value):
+    if value in (None, ""):
+        return None
+    if value not in END_REASONS:
+        fail(400, "reason must be one of " + ", ".join(END_REASONS))
+    return value
+
+
+def short_text(value, name, limit=500):
+    text = str(value or "").strip()
+    if len(text) > limit:
+        fail(400, f"{name} is too long (at most {limit} characters)")
+    return text or None
 
 
 @app.post("/api/shifts/<int:shift_id>/checkout")
 def checkout(shift_id):
+    """JSON {end, set_by_worker, reason?, note?, lat?, lng?}, or multipart with the same fields plus a
+    check-out `selfie`. reason / note say why the worker added the finish time by hand."""
     conn = get_db()
     b = body()
     row = get_shift_row(conn, shift_id)
@@ -278,16 +294,42 @@ def checkout(shift_id):
     end_source = b.get("end_source") or ("set_by_worker" if truthy(b.get("set_by_worker")) else "live")
     if end_source not in ("live", "set_by_worker"):
         fail(400, "end_source must be live or set_by_worker")
+    reason, note = end_reason(b.get("reason")), short_text(b.get("note"), "note")
+    selfie = save_upload("selfie", "selfies")
     try:
         db.seal_shift(conn, shift_id, end=end, end_source=end_source,
                       end_lat=num(b.get("lat"), "lat"), end_lng=num(b.get("lng"), "lng"),
-                      break_min=num(b.get("break_min"), "break_min", cast=int))
+                      break_min=num(b.get("break_min"), "break_min", cast=int),
+                      end_selfie_path=selfie, end_reason=reason, end_note=note)
     except ValueError as e:
         fail(409 if "sealed" in str(e) else 400, str(e))
     out = shift_json(conn, shift_id)
     worker = get_worker(conn, row["worker_id"])
-    with_location(out, location_check(worker, out["end_lat"], out["end_lng"]))
+    with_location(out, location_check(worker, out["end_lat"], out["end_lng"], end))
     return jsonify(out)
+
+
+@app.post("/api/shifts/<int:shift_id>/manager-checkout")
+def manager_checkout(shift_id):
+    """Manager or director ends a shift the worker could not: {end, reason, note, spoke_to_worker}.
+    The shift stays pending; the worker sees "finish time added by your manager"."""
+    conn = get_db()
+    b = body()
+    row = get_shift_row(conn, shift_id)
+    if row["hash"]:
+        fail(409, "shift is already sealed")
+    end = time_value(b.get("end"), "end") or num(None, "end", required=True)
+    if db.parse_time(end) > db.now():
+        fail(400, "end must not be in the future")
+    reason = end_reason(b.get("reason")) or fail(400, "reason is required")
+    note = short_text(b.get("note"), "note")
+    if truthy(b.get("spoke_to_worker")):
+        note = "\n".join(x for x in (note, "Manager spoke to the worker.") if x)
+    try:
+        db.seal_shift(conn, shift_id, end=end, end_source="manager", end_reason=reason, end_note=note)
+    except ValueError as e:
+        fail(409 if "sealed" in str(e) else 400, str(e))
+    return jsonify(shift_json(conn, shift_id))
 
 
 @app.post("/api/shifts/<int:shift_id>/voice")
@@ -367,14 +409,14 @@ def manager_shifts():
 
 @app.post("/api/shifts/<int:shift_id>/confirm")
 def manager_confirm(shift_id):
-    """{"decision": "confirm"} or {"decision": "report", "report": "...", "end": "...optional"}.
+    """{"decision": "confirm"} (or an empty body) or {"decision": "report", "report": "...", "end": "...optional"}.
 
     A report on a shift that is still open ends it (sealed with end_source='manager').
     """
     conn = get_db()
     b = body()
     row = get_shift_row(conn, shift_id)
-    decision = (b.get("decision") or "").lower()
+    decision = (b.get("decision") or "confirm").lower()
     if row["status"] in ("disputed", "decided"):
         fail(409, f"shift is {row['status']}; it can no longer be confirmed")
     now = db.iso(db.now())
@@ -388,23 +430,44 @@ def manager_confirm(shift_id):
         return jsonify(shift_json(conn, shift_id))
 
     if decision == "report":
-        report = (b.get("report") or "").strip()
-        if not report:
-            fail(400, "a report is required when a manager does not confirm or ends a shift")
-        manager_end = time_value(b.get("end"), "end")
-        if not row["hash"]:
-            try:
-                db.seal_shift(conn, shift_id, end=manager_end or now, end_source="manager")
-            except ValueError as e:
-                fail(400, str(e))
-        conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) "
-                     "VALUES (?, 'manager', 'report', ?, ?)", (shift_id, report, now))
-        cur = conn.execute("INSERT INTO disputes (shift_id, report, manager_end, status, created_at) "
-                           "VALUES (?, ?, ?, 'open', ?)", (shift_id, report, manager_end, now))
-        conn.execute("UPDATE shifts SET status='disputed' WHERE id=?", (shift_id,))
-        return jsonify(shift=shift_json(conn, shift_id), dispute_id=cur.lastrowid), 201
+        return file_report(conn, row, b.get("report"), time_value(b.get("end"), "end"))
 
     fail(400, "decision must be confirm or report")
+
+
+def file_report(conn, row, report, manager_end):
+    """The manager does not agree with the worker's time: opens a dispute the worker can reply to."""
+    shift_id = row["id"]
+    report = (report or "").strip()
+    if not report:
+        fail(400, "a report is required when a manager does not confirm or ends a shift")
+    if row["status"] in ("disputed", "decided"):
+        fail(409, f"shift is {row['status']}; it can no longer be reported")
+    now = db.iso(db.now())
+    if manager_end and db.parse_time(manager_end) < db.parse_time(row["start"]):
+        fail(400, "the manager's end time must not be before the start")
+    if not row["hash"]:
+        try:
+            db.seal_shift(conn, shift_id, end=manager_end or now, end_source="manager")
+        except ValueError as e:
+            fail(400, str(e))
+    me = who()
+    reported_by = me["id"] if me and me["kind"] == "staff" else None
+    conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) "
+                 "VALUES (?, 'manager', 'report', ?, ?)", (shift_id, report, now))
+    cur = conn.execute("INSERT INTO disputes (shift_id, report, manager_end, status, created_at, reported_by) "
+                       "VALUES (?, ?, ?, 'open', ?, ?)", (shift_id, report, manager_end, now, reported_by))
+    conn.execute("UPDATE shifts SET status='disputed' WHERE id=?", (shift_id,))
+    return jsonify(shift=shift_json(conn, shift_id), dispute_id=cur.lastrowid), 201
+
+
+@app.post("/api/shifts/<int:shift_id>/report")
+def manager_report(shift_id):
+    """The team screens' report: {manager_end, report}."""
+    conn = get_db()
+    b = body()
+    return file_report(conn, get_shift_row(conn, shift_id), b.get("report"),
+                       time_value(b.get("manager_end") or b.get("end"), "manager_end"))
 
 
 @app.post("/api/shifts/<int:shift_id>/coworker")
@@ -430,9 +493,29 @@ def coworker_confirm(shift_id):
 # --- disputes -----------------------------------------------------------------
 
 def dispute_out(conn, row):
+    """A dispute with its shift and worker, plus what the director's review screen shows: who reported it,
+    how far from the site the worker checked out, and how many co-workers answered."""
     d = db.row_dict(row)
     d["shift"] = shift_json(conn, d["shift_id"])
-    d["worker"] = db.public_worker(get_worker(conn, d["shift"]["worker_id"]))
+    worker = get_worker(conn, d["shift"]["worker_id"])
+    d["worker"] = db.public_worker(dict(worker))
+    mgr = None
+    if d.get("reported_by"):
+        mgr = conn.execute("SELECT name FROM staff WHERE id=?", (d["reported_by"],)).fetchone()
+    if mgr is None:  # reports from before reported_by existed: the employer's manager
+        mgr = conn.execute("SELECT name FROM staff WHERE role='manager' AND org=? ORDER BY id LIMIT 1",
+                           (worker.get("employer"),)).fetchone()
+    d["manager_name"] = mgr["name"] if mgr else None
+    sh = d["shift"]
+    home = sites.worker_site(conn, worker)
+    d["checkout_m"] = (round(distance_m(sh["end_lat"], sh["end_lng"], home["lat"], home["lng"]))
+                       if home and sh["end_lat"] is not None and sh["end_lng"] is not None else None)
+    answers = conn.execute("SELECT decision FROM confirmations WHERE shift_id=? AND kind='coworker'",
+                           (d["shift_id"],)).fetchall()
+    d["coworkers_yes"] = sum(1 for a in answers if a["decision"] in ("confirmed", "confirmed_end"))
+    d["coworkers_of"] = len(answers)
+    end = db.parse_time(d["decided_at"]) if d.get("decided_at") else db.now()
+    d["open_days"] = max(0, (end.date() - db.parse_time(d["created_at"]).date()).days)
     return d
 
 
@@ -490,11 +573,20 @@ def dispute_reply(dispute_id):
 @app.post("/api/disputes/<int:dispute_id>/decide")
 def dispute_decide(dispute_id):
     """Director: {"decision": "worker" | "manager", "note": "..."}. Locks the dispute."""
+    return decide(dispute_id, (body().get("decision") or "").lower())
+
+
+@app.post("/api/disputes/<int:dispute_id>/decision")
+def dispute_decision(dispute_id):
+    """The team screens' name for /decide: {"side": "worker" | "manager", "note": "..."}."""
+    return decide(dispute_id, (body().get("side") or "").lower())
+
+
+def decide(dispute_id, decision):
     conn = get_db()
     b = body()
-    decision = (b.get("decision") or "").lower()
     if decision not in ("worker", "manager"):
-        fail(400, "decision must be worker or manager")
+        fail(400, "the decision must be worker or manager")
     conn.execute("BEGIN IMMEDIATE")
     d = conn.execute("SELECT * FROM disputes WHERE id=?", (dispute_id,)).fetchone()
     if d is None or d["status"] != "open":
@@ -510,25 +602,33 @@ def dispute_decide(dispute_id):
 # --- payslips -------------------------------------------------------------------
 
 # The numbers ai.extract_payslip() reads, in the order the app lists them:
-# (ai.py key, the worker app's key, label, unit). Only basic and net are named differently.
+# (ai.py key, the worker app's key, label, unit). basic and net have the app's names (basic_pay,
+# total_paid: what was paid). rest_days_worked is stored but not listed: the pay check does not use it
+# (rest days come from the worker's own shifts), so the worker is not asked to fill it in.
 PAYSLIP_FIELDS = (
     ("basic", "basic_pay", "Basic pay", "$"),
     ("ot_hours", "ot_hours", "Overtime hours", "h"),
     ("ot_pay", "ot_pay", "Overtime pay", "$"),
-    ("rest_days_worked", "rest_days_worked", "Rest days worked", "days"),
     ("rest_day_pay", "rest_day_pay", "Rest day pay", "$"),
     ("deductions", "deductions", "Deductions", "$"),
-    ("net", "net_pay", "Net pay", "$"),
+    ("net", "total_paid", "Total paid", "$"),
 )
-PAYSLIP_FIGURES = tuple(f[0] for f in PAYSLIP_FIELDS)
+PAYSLIP_FIGURES = tuple(f[0] for f in PAYSLIP_FIELDS) + ("rest_days_worked",)
 APP_TO_AI_KEY = {app_key: ai_key for ai_key, app_key, _, _ in PAYSLIP_FIELDS}
+APP_TO_AI_KEY.update(net_pay="net", rest_days_worked="rest_days_worked")  # older names still accepted
 
 
-def payslip_json(row):
+def payslip_json(row, conn=None):
     """A payslip as the worker app reads it: `figures` is the labelled list
     [{key, label, value, confidence, unit}], `missing` lists the app keys that could not be read.
-    What ai.extract_payslip() returned is stored unchanged and returned as `figures_raw`."""
+    What ai.extract_payslip() returned is stored unchanged and returned as `figures_raw`.
+    `employer` is the name read off the payslip, else the worker's employer."""
     p = db.payslip_out(row)
+    employer = (p["figures"] or {}).get("employer") if isinstance(p["figures"], dict) else None
+    if not employer and conn is not None:
+        w = conn.execute("SELECT employer FROM workers WHERE id=?", (p["worker_id"],)).fetchone()
+        employer = w["employer"] if w else None
+    p["employer"] = employer
     raw = p["figures"] if isinstance(p["figures"], dict) else {}
     conf = raw.get("confidence")
     conf = conf if isinstance(conf, (int, float)) and not isinstance(conf, bool) else None
@@ -589,7 +689,7 @@ def payslip_check():
         "VALUES (?, ?, ?, ?, ?, ?)",
         (worker["id"], month, photo, json.dumps(figures, ensure_ascii=False),
          json.dumps(check, ensure_ascii=False), db.iso(db.now())))
-    return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (cur.lastrowid,)).fetchone())), 201
+    return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (cur.lastrowid,)).fetchone(), conn)), 201
 
 
 @app.post("/api/payslips/<int:payslip_id>/check")
@@ -628,23 +728,68 @@ def payslip_recheck(payslip_id):
     check = rules.check_pay(shifts, figures, worker["basic_salary"])
     conn.execute("UPDATE payslips SET figures_json=?, check_json=? WHERE id=?",
                  (json.dumps(figures, ensure_ascii=False), json.dumps(check, ensure_ascii=False), payslip_id))
-    return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()))
+    return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone(), conn))
 
 
 @app.get("/api/workers/<int:worker_id>/payslips")
 def worker_payslips(worker_id):
     conn = get_db()
     get_worker(conn, worker_id)
-    rows = conn.execute("SELECT * FROM payslips WHERE worker_id=? ORDER BY month, id", (worker_id,))
-    return jsonify([payslip_json(r) for r in rows])
+    rows = conn.execute("SELECT * FROM payslips WHERE worker_id=? ORDER BY month, id", (worker_id,)).fetchall()
+    return jsonify([payslip_json(r, conn) for r in rows])
 
 
 @app.get("/api/payslips/<int:payslip_id>")
 def payslip_detail(payslip_id):
-    row = get_db().execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
+    conn = get_db()
+    row = conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
     if row is None:
         fail(404, "payslip not found")
-    return jsonify(payslip_json(row))
+    return jsonify(payslip_json(row, conn))
+
+
+RAISE_REPLY_DAYS = 7
+
+
+@app.post("/api/payslips/<int:payslip_id>/raise")
+def payslip_raise(payslip_id):
+    """"Raise this": {to: "director" | "caseworker", ngo (TWC2 / MWC for a caseworker), month, owed, message,
+    attachments, lang}, or multipart with the same fields plus a `voice` note -> {status, sent_at, reply_due}.
+
+    To the director: it shows on the project director's alerts (the worker chose to send it).
+    To a caseworker: a case is shared with that NGO for this month (the case builder's statement only, so
+    the reply is quick; the worker can still share a full case from the Share screen)."""
+    conn = get_db()
+    b = body()
+    row = conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
+    if row is None:
+        fail(404, "payslip not found")
+    to = (b.get("to") or "").lower()
+    if to not in ("director", "caseworker"):
+        fail(400, "to must be director or caseworker")
+    ngo = (b.get("ngo") or "").strip() or None
+    if to == "caseworker" and ngo not in ("TWC2", "MWC"):
+        fail(400, "ngo must be TWC2 or MWC")
+    message = short_text(b.get("message"), "message", 2000) or fail(400, "message is required")
+    attachments = b.get("attachments") or []
+    if isinstance(attachments, str):
+        attachments = [a.strip() for a in attachments.split(",") if a.strip()]
+    voice = save_upload("voice", "voice")
+    month = row["month"]
+    check = json.loads(row["check_json"]) if row["check_json"] else {}
+    worker = get_worker(conn, row["worker_id"])
+    case_id = None
+    if to == "caseworker":
+        case_id = make_case(conn, worker, ngo, [month], list(SHAREABLE), use_ai=False)
+    sent = db.now()
+    due = (sent + timedelta(days=RAISE_REPLY_DAYS)).date().isoformat()
+    conn.execute("INSERT INTO raises (payslip_id, worker_id, to_whom, ngo, month, owed, message, attachments, "
+                 "voice_path, lang, case_id, status, sent_at, reply_due) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+                 (payslip_id, worker["id"], to, ngo if to == "caseworker" else None, month,
+                  check.get("owed", check.get("owed_total")), message, json.dumps(attachments), voice,
+                  b.get("lang"), case_id, db.iso(sent), due))
+    return jsonify(status="waiting", sent_at=db.iso(sent), reply_due=due, case_id=case_id), 201
 
 
 # --- cases (caseworker) --------------------------------------------------------
@@ -764,6 +909,12 @@ def create_case():
     if not isinstance(shared, list) or not shared or any(x not in SHAREABLE for x in shared):
         fail(400, "shared must list one or more of: " + ", ".join(SHAREABLE))
 
+    case_id = make_case(conn, worker, ngo, months, shared)
+    return jsonify(db.case_out(conn.execute("SELECT * FROM cases WHERE id=?", (case_id,)).fetchone())), 201
+
+
+def make_case(conn, worker, ngo, months, shared, use_ai=True):
+    """Builds the case from only what the worker ticked and stores it; returns the case id."""
     shifts = db.worker_shifts(conn, worker["id"])
     if months:
         shifts = [s for s in shifts if s["start"][:7] in months]
@@ -775,16 +926,17 @@ def create_case():
     case = case_builder.build(worker, shifts, checks)
     case["shared"] = [x for x in SHAREABLE if x in shared]
     # Saksi Reader drafts the caseworker statement; it may only repeat amounts that are in the case.
-    try:
-        statement = ai.summarise_case(summary_input(worker, case))
-    except Exception:  # noqa: BLE001  not yet hardened in ai.py; keep the case builder's statement
-        app.logger.exception("ai.summarise_case failed")
-        statement = None
+    statement = None
+    if use_ai:
+        try:
+            statement = ai.summarise_case(summary_input(worker, case))
+        except Exception:  # noqa: BLE001  not yet hardened in ai.py; keep the case builder's statement
+            app.logger.exception("ai.summarise_case failed")
     if isinstance(statement, str) and statement.strip():
         case["statement"] = statement.strip()
     cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, 'shared', ?, ?)",
                        (worker["id"], ngo, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
-    return jsonify(db.case_out(conn.execute("SELECT * FROM cases WHERE id=?", (cur.lastrowid,)).fetchone())), 201
+    return cur.lastrowid
 
 
 @app.get("/api/cases")

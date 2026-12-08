@@ -146,7 +146,7 @@
       date: (sh.start || x.created_at || "").slice(0, 10), opened: (x.created_at || "").slice(0, 10), status: x.status,
       open_days: x.open_days ?? 0, worker_end: hm(sh.end), manager_end: hm(x.manager_end), manager_report: x.report || "",
       worker_reply: x.worker_reply || "", voice: (sh.note_text || "").split("\n").filter(Boolean),
-      evidence: { checkout_m: x.checkout_m ?? null, coworkers_yes: x.coworkers_yes ?? 0, coworkers_of: x.coworkers_of ?? 0 },
+      evidence: { checkout_m: x.checkout_m ?? "?", coworkers_yes: x.coworkers_yes ?? 0, coworkers_of: x.coworkers_of ?? 0 },
       decision: x.decision ? { side: x.decision, note: x.decision_note || null } : null };
   }
 
@@ -188,9 +188,9 @@
       () => http("POST", "/api/auth/sms/send", typeof who === "string" ? { phone: who } : who),
       async () => { await sleep(700); mockTries = 3; return { resend_in: 60, tries: 3 }; }),
 
-    // POST /api/auth/sms/call {phone} -> {ok}: a voice call that reads the code out
-    smsCall: (phone) => call("POST /api/auth/sms/call",
-      () => http("POST", "/api/auth/sms/call", { phone }),
+    // POST /api/auth/sms/call {phone} or {company_code, employee_no} -> {ok}: a voice call that reads the code out
+    smsCall: (who) => call("POST /api/auth/sms/call",
+      () => http("POST", "/api/auth/sms/call", typeof who === "string" ? { phone: who } : who),
       async () => { await sleep(500); return { ok: true }; }),
 
     // POST /api/auth/sms/verify {phone or company_code + employee_no, code} -> {verify_token, me?}

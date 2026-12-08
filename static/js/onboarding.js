@@ -202,6 +202,8 @@ window.Onboarding = (function () {
     const { t, $, esc } = S();
     const d = { hours_per_day: 8, pay_day: 7, days_per_week: 6, ...draft.get() };
     const v = d.verified && d.me; // W3: name, employee number and site come from the staff list
+    // Someone already on Saksi (signing up again on a new phone): start from the pay details the server has.
+    if (v) ["basic_monthly", "hours_per_day", "pay_day", "days_per_week"].forEach((k) => { if (draft.get()[k] == null && v[k] != null) d[k] = v[k]; });
     const ord = (n) => S().lang !== "en" ? String(n) : n + (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
     frame(`
       ${v ? `<div class="staff-found"><span class="av">${esc(initials(v.name))}</span><div><b>${esc(v.name)}</b> <span class="tiny">· ${esc(v.employee_no)}</span>

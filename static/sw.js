@@ -1,6 +1,6 @@
 // Saksi service worker: caches the app shell so it opens without internet.
 // API calls always go to the network; offline check-ins are queued by app.js.
-const CACHE = "saksi-v18";
+const CACHE = "saksi-v19";
 const SHELL = [
   "/", "/static/css/app.css", "/static/js/api.js", "/static/js/app.js", "/static/js/onboarding.js", "/static/js/team.js", "/static/i18n/bn.json", "/static/i18n/ta.json", "/static/i18n/my.json", "/static/i18n/zh.json",
   "/static/i18n/en.json", "/static/fonts/fonts.css",

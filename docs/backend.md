@@ -155,6 +155,16 @@ Example shift:
 - Routes the worker app needed: `/workers/{id}/case-summary`, `/payslips/{id}/check`, `shared` on `POST /cases`, sign-up (`auth.py`); shifts carry `end_set_by`, `rest_day`, `manager_end`, `manager_report`, and `dispute` with `report`, `manager_end`, `worker_reply`, `decision_note`.
 - Worker columns for sign-up: `trade`, `phone` (unique), `hours_per_day`, `pay_day`, `days_per_week`, `company_code`, `consent_at`, `pin_hash` (salted PBKDF2, never returned); tables `sms_codes`, `verify_tokens`, `auth_tokens`. `.env` key `SMS_DEMO_CODE`.
 
+## Team screens and staff-list sign-up (merged with Alif's worker app, 8 Dec)
+
+- **Staff list.** `companies` (code, name) and `staff_list` (company_code + employee_no, role worker / manager / boss). `POST /api/auth/staff-lookup {company_code, employee_no}` gives a masked name and role. `sms/send`, `sms/call` and `sms/verify` take `{company_code, employee_no}` as well as `{phone}`; send returns `phone_last4`. For a manager or boss, verify returns a staff `token` (boss = director) and they need no PIN. `register` with `employee_no` takes the name and phone from the list and sets `verified=1`. `worker/login` also takes `{verify_token, pin}`.
+- **Sites.** `sites.py`: `sites` (circle or polygon), `site_workers`, `day_passes`. `location-check` and check-in use a worker's site, then a site of the same name, then the old `site_lat/site_lng`. A worker with no site gets `nosite` in the app instead of a wrong warning.
+- **Team routes** (`team.py`, manager or director): `GET /team/summary`, `/team/live`, `/team/alerts`, `POST /team/alerts/{id}/dismiss`, `GET /team/workers/{id}`, `/team/to-confirm`, `GET/POST /team/sites`, `PUT /team/sites/{id}`, `POST /team/sites/{id}/day-pass`, `GET /team/overview` (director only).
+- **Shift routes:** `POST /shifts/{id}/manager-checkout`, `POST /shifts/{id}/report`, `POST /disputes/{id}/decision {side}`. Check-out takes `reason`, `note` and a `selfie` (sealed only when set, so old hashes still verify).
+- **Pay check:** `check` now carries `record` (basic, OT, rest-day pay, total). The payslip figure `net` is shown as `total_paid`; `rest_days_worked` is still stored but not asked for. `POST /payslips/{id}/raise` sends the shortfall to the director, or to a caseworker (builds a case without AI). Reply due in 7 days.
+- **Privacy.** Team screens never show pay, cases or voice notes (`voice` is always null in `/team/live`; the onboarding promises managers never hear them). `overview.ngo_cases` is null on purpose. The `pay` alert goes to the director only.
+- **Demo logins** (seed): company `SBPL`, worker `E10427` (Rahim), manager `M00012` (Tan), boss `D00001` (Lim); SMS code `123456` with `SMS_DEMO_CODE`.
+
 ## Demo laptop and HTTPS (Day 3)
 
 Run Flask on the same laptop as Ollama (`SAKSI_URL=http://localhost:11434/v1/chat/completions`) and tunnel to it so the phone gets HTTPS (needed for camera and location):

@@ -243,7 +243,7 @@ def test_coworker_confirm_same_employer_not_own(client, tokens):
 def test_manager_sees_own_employer_only(client, tokens):
     m = tokens["manager"]
     workers = client.get("/api/workers", headers=h(m)).get_json()
-    assert sorted(w["id"] for w in workers) == [2, 3]
+    assert sorted(w["id"] for w in workers) == [2, 3, 4, 5]   # Karim, Rahim, Suresh, Hossain
     shifts = client.get("/api/shifts?date=2026-11-16", headers=h(m)).get_json()
     assert shifts and {s["worker_id"] for s in shifts} <= {2, 3}
     assert status(client, "GET", "/api/workers/3/shifts", m) == 200

@@ -6,7 +6,9 @@
     python seed.py --full   demo end state: also checks the November payslip and shares
                             Rahim's case with TWC2 (for building the caseworker screens).
 
-Workers: Murugan is 1, Karim 2, Rahim 3 (the worker app's demo worker; sign up with 8000 0003).
+Workers: Murugan is 1, Karim 2, Rahim 3 (the worker app's demo worker; sign up with 8000 0003, or with
+company code SBPL and employee number E10427), Suresh 4 and Hossain 5 (Sample Builders, for the team screens).
+Staff list (sign-up by company code + employee number, SMS code = SMS_DEMO_CODE): see STAFF_LIST.
 Rahim's numbers match the handover: 160 h unpaid overtime ($1,258.74) and 6 unpaid
 rest days ($461.52) over Jul-Nov 2026, total $1,720.26; November alone is $360.14.
 """
@@ -40,6 +42,29 @@ RAHIM = dict(name="Rahim Uddin", language="bn", basic_salary=1000.0, trade="reba
              employer="Sample Builders Pte Ltd", site="Tuas Block C",
              site_lat=1.3196, site_lng=103.6486, phone="+6580000003",
              hours_per_day=8, pay_day=7, days_per_week=6)
+SURESH = dict(name="Suresh Kumar", language="ta", basic_salary=1000.0, trade="formwork carpenter",
+              employer="Sample Builders Pte Ltd", site="Tuas Block C",
+              site_lat=1.3196, site_lng=103.6486, phone="+6580000004",
+              hours_per_day=8, pay_day=7, days_per_week=6)
+HOSSAIN = dict(name="Hossain Mia", language="bn", basic_salary=950.0, trade="general worker",
+               employer="Sample Builders Pte Ltd", site="Tuas Block C",
+               site_lat=1.3196, site_lng=103.6486, phone="+6580000005",
+               hours_per_day=8, pay_day=7, days_per_week=6)
+COMPANIES = [("SBPL", "Sample Builders Pte Ltd", "Sample Builders"),
+             ("SMPL", "Sample Marine Pte Ltd", "Sample Marine")]
+# (company code, employee no, role, name, phone, site, worker key or staff username). Sample data only.
+STAFF_LIST = [("SBPL", "E10427", "worker", "Rahim Uddin", "+6580000003", "Tuas Block C", "rahim"),
+              ("SBPL", "E10431", "worker", "Karim Hossain", "+6580000002", "Tuas Block C", "karim"),
+              ("SBPL", "E10433", "worker", "Suresh Kumar", "+6580000004", "Tuas Block C", "suresh"),
+              ("SBPL", "E10440", "worker", "Hossain Mia", "+6580000005", "Tuas Block C", "hossain"),
+              ("SBPL", "M00012", "manager", "Tan Wei Ming", "+6580000012", "Tuas Block C", "manager"),
+              ("SBPL", "D00001", "boss", "Lim Hui Ling", "+6580000101", "All sites", "director"),
+              ("SMPL", "E20001", "worker", "Murugan Selvam", "+6580000001", "Jurong Port Road", "murugan")]
+# (org, name, address, lat, lng, radius_m, worker keys)
+SITES = [("Sample Builders Pte Ltd", "Tuas Block C", "Tuas South Ave 2", 1.3196, 103.6486, 300,
+          ["karim", "rahim", "suresh", "hossain"]),
+         ("Sample Builders Pte Ltd", "Punggol grass cutting", "Punggol Way", 1.4103, 103.9026, 150, []),
+         ("Sample Marine Pte Ltd", "Jurong Port Road", "Jurong Port Road", 1.3080, 103.7180, 300, ["murugan"])]
 # (name, role, org, sign-in username). Every demo staff password is config.STAFF_DEMO_PASSWORD.
 STAFF = [("Tan Wei Ming", "manager", "Sample Builders Pte Ltd", "manager"),
          ("Lim Hui Ling", "director", "Sample Builders Pte Ltd", "director"),
@@ -256,6 +281,38 @@ def share_case(conn, worker, ngo, status, created_at):
     return case
 
 
+def seed_team(conn, workers, staff_ids):
+    """Companies, their staff lists and work sites (team screens and staff-list sign-up)."""
+    for code, name, short in COMPANIES:
+        conn.execute("INSERT INTO companies (code, name, short) VALUES (?, ?, ?)", (code, name, short))
+    for code, eno, role, name, phone, site, key in STAFF_LIST:
+        conn.execute("INSERT INTO staff_list (company_code, employee_no, role, name, phone, site, worker_id, staff_id) "
+                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     (code, eno, role, name, phone, site, workers[key]["id"] if role == "worker" else None,
+                      staff_ids[key] if role != "worker" else None))
+        if role == "worker":
+            conn.execute("UPDATE workers SET company_code=?, employee_no=?, verified=1 WHERE id=?",
+                         (code, eno, workers[key]["id"]))
+    for org, name, address, lat, lng, radius, keys in SITES:
+        sid = conn.execute("INSERT INTO sites (org, name, address, lat, lng, shape, radius_m) "
+                           "VALUES (?, ?, ?, ?, ?, 'circle', ?)", (org, name, address, lat, lng, radius)).lastrowid
+        for k in keys:
+            conn.execute("INSERT INTO site_workers (site_id, worker_id) VALUES (?, ?)", (sid, workers[k]["id"]))
+
+
+def seed_today(conn, suresh):
+    """Today at Tuas Block C for the manager's Live screen and alerts: Suresh checked in at 08:05 but
+    1.2 km from the site (sent elsewhere by his supervisor). Not seeded before 08:05 or on a Sunday."""
+    now = db.now()
+    start = now.replace(hour=8, minute=5, second=0)
+    if now.weekday() == 6 or now < start:
+        return
+    conn.execute("INSERT INTO shifts (worker_id, start, break_min, lat, lng, status, note_text) "
+                 "VALUES (?, ?, 60, ?, ?, 'pending', ?)",
+                 (suresh["id"], db.iso(start), round(suresh["site_lat"] + 0.0108, 6),
+                  round(suresh["site_lng"] + 0.0004, 6), "Sent to Punggol by the supervisor"))  # his own voice note
+
+
 def seed_murugan(conn, rng, worker):
     """Second case for the caseworker inbox: paid in cash, no payslips."""
     for d in range(2, 29):
@@ -279,9 +336,15 @@ def main(full=False):
     murugan = dict(MURUGAN, id=add_worker(conn, MURUGAN))
     karim = dict(KARIM, id=add_worker(conn, KARIM))
     rahim = dict(RAHIM, id=add_worker(conn, RAHIM))
+    suresh = dict(SURESH, id=add_worker(conn, SURESH))
+    hossain = dict(HOSSAIN, id=add_worker(conn, HOSSAIN))
+    staff_ids = {}
     for name, role, org, username in STAFF:
-        conn.execute("INSERT INTO staff (name, role, org, username, password_hash) VALUES (?, ?, ?, ?, ?)",
-                     (name, role, org, username, staff_password_hash(username)))
+        staff_ids[username] = conn.execute(
+            "INSERT INTO staff (name, role, org, username, password_hash) VALUES (?, ?, ?, ?, ?)",
+            (name, role, org, username, staff_password_hash(username))).lastrowid
+    seed_team(conn, {"murugan": murugan, "karim": karim, "rahim": rahim, "suresh": suresh, "hossain": hossain},
+              staff_ids)
 
     seed_rahim(conn, rng, rahim)
     seed_rahim_december(conn, rng, rahim)
@@ -295,6 +358,7 @@ def main(full=False):
         make_payslip_image(sample, "01-30 Nov 2026")
 
     seed_murugan(conn, rng, murugan)
+    seed_today(conn, suresh)
 
     if full:
         dest = config.UPLOAD_DIR / "payslips" / "seed_payslip_2026-11.png"
@@ -312,6 +376,8 @@ def main(full=False):
     print(f"Sample payslip photo for the demo: {sample}")
     print("Staff sign-in (POST /api/staff/login): usernames manager, director, twc2, mwc; "
           "password from STAFF_DEMO_PASSWORD in .env")
+    print("App sign-up by staff list: company SBPL, E10427 Rahim, M00012 manager, D00001 director "
+          "(SMS code = SMS_DEMO_CODE)")
     conn.close()
 
 

@@ -412,7 +412,7 @@ def demo_code(monkeypatch):
 
 def test_sms_code_flow(client, demo_code):
     r = client.post("/api/auth/sms/send", json={"phone": "9123 4567"}).get_json()
-    assert r == {"resend_in": 60, "tries": 3}
+    assert r == {"resend_in": 60, "tries": 3, "phone_last4": "4567"}
     again = client.post("/api/auth/sms/send", json={"phone": "91234567"}).get_json()
     assert again["resend_in"] <= 60 and again["tries"] == 3           # same code, no new SMS
     assert client.post("/api/auth/sms/call", json={"phone": "91234567"}).get_json() == {"ok": True}
@@ -524,18 +524,25 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
 def test_payslip_figures_list_for_app(client):
     p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
-    # Haaris's saved answer for the sample photo: no "rest days worked" line on it, so that figure is unread
-    assert p["payslip_id"] == p["id"] and p["missing"] == ["rest_days_worked"] and p["confidence"] == 0.83
+    # Haaris's saved answer for the sample photo: no "rest days worked" line on it. The pay check does not
+    # use that figure (rest days come from the shifts), so it is stored but not listed for the worker.
+    assert p["payslip_id"] == p["id"] and p["missing"] == [] and p["confidence"] == 0.83
     assert p["figures"] == [
         {"key": "basic_pay", "label": "Basic pay", "value": 1000.0, "unit": "$", "confidence": 0.83},
         {"key": "ot_hours", "label": "Overtime hours", "value": 40, "unit": "h", "confidence": 0.83},
         {"key": "ot_pay", "label": "Overtime pay", "value": 314.68, "unit": "$", "confidence": 0.83},
-        {"key": "rest_days_worked", "label": "Rest days worked", "value": None, "unit": "days", "confidence": 0.0},
         {"key": "rest_day_pay", "label": "Rest day pay", "value": 0.0, "unit": "$", "confidence": 0.83},
         {"key": "deductions", "label": "Deductions", "value": 0.0, "unit": "$", "confidence": 0.83},
-        {"key": "net_pay", "label": "Net pay", "value": 1314.68, "unit": "$", "confidence": 0.83},
+        {"key": "total_paid", "label": "Total paid", "value": 1314.68, "unit": "$", "confidence": 0.83},
     ]
+    assert p["figures_raw"]["rest_days_worked"] is None
     assert p["check"]["owed_total"] == 360.14
+    assert p["employer"] == "Sample Builders Pte Ltd"
+    # what the payslip should show by Rahim's record: the app's "Your record" column
+    assert p["check"]["record"] == {"basic_pay": 1000.0, "ot_hours": 76, "ot_pay": 597.9, "rest_day_pay": 76.92,
+                                    "allowances": 0.0, "deductions": 0.0, "total": 1674.82, "shifts": 26,
+                                    "hourly": 5.24, "ot_rate": 7.87}
+    assert round(p["check"]["record"]["total"] - 1314.68, 2) == p["check"]["owed"]
     # stored exactly as ai.extract_payslip() returned it
     assert p["figures_raw"]["basic"] == 1000 and p["figures_raw"]["net"] == 1314.68 and "basic_pay" not in p["figures_raw"]
     assert client.get(f"/api/payslips/{p['id']}").get_json()["figures"] == p["figures"]
@@ -549,9 +556,9 @@ def test_unread_figures_in_list(client, monkeypatch):
         "rest_day_pay": 0, "deductions": 0, "net": None, "confidence": 0.71, "missing": ["net", "ot_hours", "rest_days_worked"]})
     p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
-    assert p["missing"] == ["ot_hours", "rest_days_worked", "net_pay"]
+    assert p["missing"] == ["ot_hours", "total_paid"]
     by_key = {f["key"]: f for f in p["figures"]}
-    assert by_key["net_pay"]["value"] is None and by_key["net_pay"]["confidence"] == 0.0
+    assert by_key["total_paid"]["value"] is None and by_key["total_paid"]["confidence"] == 0.0
     assert by_key["basic_pay"]["confidence"] == 0.71
 
 

@@ -32,6 +32,9 @@ SEALED_FIELDS = (
     "lat", "lng", "end_lat", "end_lng", "selfie_path",
     "note_text", "note_facts", "seal_seq", "sealed_at",
 )
+# Check-out facts added later (check-out selfie, why the finish time was added by hand). Sealed too,
+# but only when set, so shifts sealed before these existed keep the same hash.
+SEALED_IF_SET = ("end_selfie_path", "end_reason", "end_note")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (
@@ -151,6 +154,80 @@ CREATE TABLE IF NOT EXISTS meta (
     value  TEXT
 );
 
+-- Companies and their staff list: a worker, manager or project director ("boss") signs up with the
+-- company code and their employee number; the SMS code goes to the phone number on the list.
+CREATE TABLE IF NOT EXISTS companies (
+    code   TEXT PRIMARY KEY,          -- 4 letters, e.g. SBPL
+    name   TEXT NOT NULL UNIQUE,      -- the same text as workers.employer and staff.org
+    short  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS staff_list (
+    company_code  TEXT NOT NULL REFERENCES companies(code),
+    employee_no   TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('worker','manager','boss')),
+    name          TEXT NOT NULL,
+    phone         TEXT NOT NULL,      -- +65XXXXXXXX
+    site          TEXT,
+    worker_id     INTEGER REFERENCES workers(id),   -- set for role worker once they have a record
+    staff_id      INTEGER REFERENCES staff(id),     -- set for manager / boss
+    PRIMARY KEY (company_code, employee_no)
+);
+
+-- Work sites (manager's "Work sites" screen). A worker's permanent site is in site_workers;
+-- a day pass lets a worker check in at another site on one date only.
+CREATE TABLE IF NOT EXISTS sites (
+    id        INTEGER PRIMARY KEY,
+    org       TEXT NOT NULL,          -- employer
+    name      TEXT NOT NULL,
+    address   TEXT,
+    lat       REAL NOT NULL,
+    lng       REAL NOT NULL,
+    shape     TEXT NOT NULL DEFAULT 'circle' CHECK (shape IN ('circle','polygon')),
+    radius_m  REAL NOT NULL DEFAULT 300,
+    boundary  TEXT                    -- JSON [[lat, lng], ...] when shape = polygon
+);
+
+CREATE TABLE IF NOT EXISTS site_workers (
+    site_id    INTEGER NOT NULL REFERENCES sites(id),
+    worker_id  INTEGER NOT NULL REFERENCES workers(id) UNIQUE,   -- one permanent site per worker
+    PRIMARY KEY (site_id, worker_id)
+);
+
+CREATE TABLE IF NOT EXISTS day_passes (
+    site_id    INTEGER NOT NULL REFERENCES sites(id),
+    worker_id  INTEGER NOT NULL REFERENCES workers(id),
+    date       TEXT NOT NULL,         -- YYYY-MM-DD
+    PRIMARY KEY (worker_id, date)
+);
+
+-- Alerts a manager or director cleared from their list (alerts themselves are worked out on each read).
+CREATE TABLE IF NOT EXISTS alert_dismissals (
+    staff_id    INTEGER NOT NULL,     -- 0 when sign-in is switched off
+    alert_id    TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (staff_id, alert_id)
+);
+
+-- "Raise this": the worker sends a short payslip to the project director or an NGO caseworker.
+CREATE TABLE IF NOT EXISTS raises (
+    id           INTEGER PRIMARY KEY,
+    payslip_id   INTEGER NOT NULL REFERENCES payslips(id),
+    worker_id    INTEGER NOT NULL REFERENCES workers(id),
+    to_whom      TEXT NOT NULL CHECK (to_whom IN ('director','caseworker')),
+    ngo          TEXT,
+    month        TEXT,
+    owed         REAL,
+    message      TEXT,
+    attachments  TEXT,                -- JSON list
+    voice_path   TEXT,
+    lang         TEXT,
+    case_id      INTEGER REFERENCES cases(id),   -- the case made for the NGO
+    status       TEXT NOT NULL DEFAULT 'waiting',
+    sent_at      TEXT NOT NULL,
+    reply_due    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cases (
     id          INTEGER PRIMARY KEY,
     worker_id   INTEGER NOT NULL REFERENCES workers(id),
@@ -205,6 +282,18 @@ WORKER_COLUMNS = {
     "company_code": "TEXT",
     "consent_at": "TEXT",
     "pin_hash": "TEXT",          # never returned by the API
+    "employee_no": "TEXT",       # from the company's staff list
+    "verified": "INTEGER",       # 1 = on the staff list; 0 = "Register anyway"
+}
+
+# Check-out and dispute columns added with the team screens.
+SHIFT_COLUMNS = {
+    "end_selfie_path": "TEXT",   # selfie taken at check-out
+    "end_reason": "TEXT",        # why the finish time was added by hand (battery, forgot, sent_home, ...)
+    "end_note": "TEXT",
+}
+DISPUTE_COLUMNS = {
+    "reported_by": "INTEGER",    # staff id of the manager who filed the report
 }
 
 
@@ -231,10 +320,16 @@ def migrate(conn: sqlite3.Connection) -> None:
         if col not in have:
             conn.execute(f"ALTER TABLE staff ADD COLUMN {col} {kind}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_staff_username ON staff(username)")
+    for table, cols in (("shifts", SHIFT_COLUMNS), ("disputes", DISPUTE_COLUMNS)):
+        have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col, kind in cols.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
 
 
 def drop_all(conn: sqlite3.Connection) -> None:
-    for t in ("login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
+    for t in ("raises", "alert_dismissals", "day_passes", "site_workers", "sites", "staff_list", "companies",
+              "login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
         conn.execute(f"DROP TABLE IF EXISTS {t}")
 
 
@@ -265,6 +360,7 @@ def set_meta(conn, key, value):
 
 def sealed_json(shift: dict) -> str:
     payload = {k: shift.get(k) for k in SEALED_FIELDS}
+    payload.update({k: shift[k] for k in SEALED_IF_SET if shift.get(k) is not None})
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
@@ -273,7 +369,8 @@ def compute_hash(prev_hash: str, shift: dict) -> str:
 
 
 def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
-               end_lat=None, end_lng=None, break_min=None, sealed_at=None) -> dict:
+               end_lat=None, end_lng=None, break_min=None, sealed_at=None,
+               end_selfie_path=None, end_reason=None, end_note=None) -> dict:
     """Set the end time and seal the shift into the worker's chain, atomically."""
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -292,6 +389,7 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
         seq = (last["seal_seq"] + 1) if last else 1
 
         shift.update(end=end, end_source=end_source, end_lat=end_lat, end_lng=end_lng,
+                     end_selfie_path=end_selfie_path, end_reason=end_reason, end_note=end_note,
                      seal_seq=seq, sealed_at=sealed_at or iso(now()))
         if break_min is not None:
             shift["break_min"] = int(break_min)
@@ -299,8 +397,10 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
 
         conn.execute(
             "UPDATE shifts SET end=?, end_source=?, end_lat=?, end_lng=?, break_min=?, "
+            "end_selfie_path=?, end_reason=?, end_note=?, "
             "seal_seq=?, sealed_at=?, prev_hash=?, hash=? WHERE id=?",
             (shift["end"], end_source, end_lat, end_lng, shift["break_min"],
+             end_selfie_path, end_reason, end_note,
              seq, shift["sealed_at"], prev_hash, h, shift_id))
         conn.execute("COMMIT")
     except Exception:
@@ -388,7 +488,8 @@ def shift_out(conn, row) -> dict:
         "start": s["start"], "end": s["end"], "end_source": s["end_source"],
         "break_min": s["break_min"], "hours": hours,
         "lat": s["lat"], "lng": s["lng"], "end_lat": s["end_lat"], "end_lng": s["end_lng"],
-        "selfie_path": s["selfie_path"],
+        "selfie_path": s["selfie_path"], "end_selfie_path": s.get("end_selfie_path"),
+        "reason": s.get("end_reason"), "end_note": s.get("end_note"),
         "status": s["status"], "sealed": bool(s["hash"]),
         "end_set_by": {"set_by_worker": "worker", "manager": "manager"}.get(s["end_source"], "device"),
         "rest_day": parse_time(s["start"]).weekday() == 6,  # Sunday

@@ -1456,7 +1456,8 @@
 
   async function loadWorker() {
     const me = store.get("profile", null);
-    if (["manager", "boss"].includes(me?.role)) { worker = { id: null, name: me.name, site: {} }; return; } // team screens only
+    if (!me) { worker = { id: null, name: "", site: {} }; return; } // not signed up yet: nothing to load (and no token)
+    if (["manager", "boss"].includes(me.role)) { worker = { id: null, name: me.name, site: {} }; return; } // team screens only
     try { worker = await API.worker(WORKER_ID); }
     catch (e) { // keep the app usable if the worker route is down
       worker = await fetch("/static/mock/worker.json").then((r) => r.json());

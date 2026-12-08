@@ -9,7 +9,7 @@ Who sees what:
               co-worker's shift (same employer, never their own).
   manager     shifts and disputes of workers at their own employer (staff.org == worker.employer);
               confirms or reports shifts. Never sees payslips or cases.
-  director    as manager, and decides disputes.
+  director    as manager, and decides disputes; the team overview (team.py).
   caseworker  only workers who shared a case with their NGO (cases.ngo == staff.org): those
               cases, and those workers' shifts and payslips. Moves the case status along.
 
@@ -28,7 +28,7 @@ from common import fail
 PUBLIC = {
     "health", "index", "service_worker", "manifest", "static", "uploads",
     "auth.sms_send", "auth.sms_call", "auth.sms_verify", "auth.register", "auth.pin_reset",
-    "auth.worker_login", "auth.staff_login",
+    "auth.worker_login", "auth.staff_login", "auth.staff_lookup",
 }
 EMPLOYER_ROLES = ("manager", "director")
 
@@ -122,6 +122,17 @@ def coworker(conn, who, shift_id):
             and who["row"].get("employer") is not None and who["row"]["employer"] == employer_of(conn, owner))
 
 
+def employer_of_shift(conn, who):
+    """Manager or director of the shift's worker (unknown shift: any of them, the route answers 404)."""
+    owner = worker_of_shift(conn, view("shift_id"))
+    return employer_staff(conn, who, owner) if owner is not None else is_staff(who, *EMPLOYER_ROLES)
+
+
+def director_of_dispute(conn, who):
+    owner = worker_of_dispute(conn, view("dispute_id"))
+    return employer_staff(conn, who, owner, "director") if owner is not None else is_staff(who, "director")
+
+
 def view(name):
     return (request.view_args or {}).get(name)
 
@@ -143,18 +154,30 @@ RULES = {
     "coworker_confirm": lambda c, w: coworker(c, w, view("shift_id")),
     # manager dashboard
     "manager_shifts": lambda c, w: is_staff(w, *EMPLOYER_ROLES),    # the route filters by employer
-    "manager_confirm": lambda c, w: (employer_staff(c, w, worker_of_shift(c, view("shift_id")))
-                                     if worker_of_shift(c, view("shift_id")) is not None
-                                     else is_staff(w, *EMPLOYER_ROLES)),
+    "manager_confirm": lambda c, w: employer_of_shift(c, w),
     "list_disputes": lambda c, w: is_staff(w, *EMPLOYER_ROLES),     # the route filters by employer
     "dispute_detail": lambda c, w: can_read_worker(c, w, worker_of_dispute(c, view("dispute_id"))),
     "dispute_reply": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_dispute(c, view("dispute_id"))),
-    "dispute_decide": lambda c, w: (employer_staff(c, w, worker_of_dispute(c, view("dispute_id")), "director")
-                                    if worker_of_dispute(c, view("dispute_id")) is not None
-                                    else is_staff(w, "director")),
+    "dispute_decide": lambda c, w: director_of_dispute(c, w),
+    "dispute_decision": lambda c, w: director_of_dispute(c, w),
+    "manager_checkout": lambda c, w: employer_of_shift(c, w),
+    "manager_report": lambda c, w: employer_of_shift(c, w),
+    # team screens (team.py): every route lists only the caller's own employer
+    "team.summary": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.live": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.alerts": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.dismiss": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.worker": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.to_confirm": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.list_sites": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.add_site": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.edit_site": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.day_pass": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "team.overview": lambda c, w: is_staff(w, "director"),
     # payslips: the worker, or their caseworker (read only)
     "payslip_check": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),
     "payslip_recheck": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_payslip(c, view("payslip_id"))),
+    "payslip_raise": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_payslip(c, view("payslip_id"))),
     "payslip_detail": lambda c, w: private_reader(c, w, worker_of_payslip(c, view("payslip_id"))),
     "worker_payslips": lambda c, w: private_reader(c, w, view("worker_id")),
     # cases: the worker and the NGO they shared it with; never the employer

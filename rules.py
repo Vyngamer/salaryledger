@@ -229,6 +229,15 @@ def check_pay(shifts, figures, basic):
         flags.append({"kind": "no_payslip"})
 
     owed = cents(sum(i["amount"] for i in items))
+    # What the payslip should show by the worker's record (the app's "Your record" column).
+    ot_pay_due = cents(ot_logged * r["ot_hourly"])
+    deductions = _num(figures, "deductions") or 0.0
+    allowances = _num(figures, "allowances") or 0.0
+    record = {"basic_pay": cents(basic), "ot_hours": _whole(ot_logged), "ot_pay": ot_pay_due,
+              "rest_day_pay": cents(rest_expected), "allowances": cents(allowances), "deductions": cents(deductions),
+              "total": cents(basic + ot_pay_due + rest_expected + allowances - deductions),
+              "shifts": sum(1 for x in shifts if x.get("end") and x.get("start")),
+              "hourly": round(r["hourly"], 2), "ot_rate": round(r["ot_hourly"], 2)}
     return {
         "month": figures.get("month"),
         "status": "underpaid" if owed > 0 else ("unknown" if ot_unknown or rest_unknown else "paid_correctly"),
@@ -240,5 +249,6 @@ def check_pay(shifts, figures, basic):
         "paid": {"ot_hours": None if ot_unknown else _whole(ot_hours_paid or 0),
                  "ot_pay": ot_pay, "rest_day_pay": rest_pay},
         "rates": rates(basic),
+        "record": record,
         "engine": ENGINE,
     }

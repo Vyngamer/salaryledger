@@ -12,7 +12,7 @@ How to run it: [README](../README.md).
 | `db.py` | Tables (older `saksi.db` files get new columns automatically), sealing, the 48-hour rule |
 | `config.py` | Reads `.env` |
 | `seed.py` | `python seed.py` resets the demo; `--full` gives the end state (November payslip checked, case shared with TWC2) |
-| `ai/ai.py` | Haaris: Saksi Reader. Called as `ai.extract_payslip`, `ai.transcribe`, `ai.summarise_case`. |
+| `ai/ai.py` | Haaris: Saksi Reader. Called as `ai.extract_payslip`, `ai.transcribe`, `ai.summarise_case` (`ai/__init__.py` also lets `import ai` call them directly). |
 | `rules.py`, `case_builder.py`, `templates/claim_summary.html` | **Placeholders for Fahim** (replace, don't edit): `check_pay(shifts, figures, basic)`, `build(worker, shifts, checks)`, Jinja vars `c`, `case`, `generated` |
 
 The placeholders follow the handover formulas, so the demo numbers come out right: Rahim's November payslip → **$360.14**
@@ -37,8 +37,12 @@ owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $46
 - `POST /cases` asks `summarise_case()` for the caseworker statement, sending the case in the shape the model was trained on
   (`ai/make_dataset.py` `make_case()`: worker, period, shift counts, checks with `ot_underpaid` / `rest_day_unpaid` items and
   `ot_cap_exceeded` / `day_over_12h` flags). `ai.py` rejects any summary that quotes an amount not in the case.
-- `ai/demo_answers/payslip.json` matches `sample_data/payslip_2026-11.png` (40 h overtime paid, $314.68), the photo used in the
-  demo, so the result is the same whether the AI reads the photo or falls back: about $360 owed.
+- `ai/demo_answers/payslip.json` (Haaris) matches `sample_data/payslip_2026-11.png`, the photo used in the demo: 40 h overtime paid,
+  $314.68, confidence 0.83, and "rest days worked" unread because that line is not on the payslip. A real Gemini read of the
+  photo gives the same figures, so the result is about $360 owed whether the AI reads the photo or falls back.
+- `rules.py` (placeholder): a figure the AI could not read is **unknown, not zero**. Unread rest-day pay leaves rest days out of
+  the amount owed and adds the flag `rest_day_pay_unread`; unread overtime hours and pay leave overtime out (`ot_pay_unread`).
+  Once the worker types the figure in, the re-check counts it. A missing payslip (paid in cash) still counts as nothing paid.
 
 ## Seed data
 

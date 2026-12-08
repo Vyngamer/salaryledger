@@ -97,7 +97,6 @@ def make_payslip_image(path: Path, month_label: str):
         ("Basic salary                 1,000.00", font),
         ("Overtime hours               40.0", font),
         ("Overtime pay                   314.68", font),
-        ("Rest days worked                    0", font),
         ("Rest day pay                     0.00", font),
         ("Allowances                       0.00", font),
         ("Deductions                       0.00", font), ("", font),
@@ -229,9 +228,11 @@ def add_payslip(conn, worker, month, figures, photo=None):
 
 
 def rahim_figures(month):
-    """Rahim's payslip for a month, in the shape ai.extract_payslip() returns (see the sample photo)."""
-    return {"month": month, "basic": 1000.0, "ot_hours": 40, "ot_pay": 314.68, "rest_days_worked": 0,
-            "rest_day_pay": 0.0, "deductions": 0.0, "net": 1314.68, "confidence": 0.9, "missing": []}
+    """Rahim's payslip for a month, as ai.extract_payslip() reads the sample photo (ai/demo_answers/payslip.json):
+    the payslip has no "rest days worked" line, so that figure is unread."""
+    return {"month": month, "basic": 1000.0, "ot_hours": 40, "ot_pay": 314.68, "rest_days_worked": None,
+            "rest_day_pay": 0.0, "deductions": 0.0, "net": 1314.68, "confidence": 0.83,
+            "missing": ["rest_days_worked"]}
 
 
 def share_case(conn, worker, ngo, status, created_at):

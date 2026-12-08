@@ -49,16 +49,26 @@ def check_pay(shifts, figures, basic):
     r = rates(basic)
     ot_logged, rest_logged, long_days = logged(shifts)
 
+    # A figure the AI could not read (None) is unknown, not zero: what it pays for is left out of
+    # the amount owed and flagged, until the worker types it in. No payslip at all (cash) is
+    # different: nothing on record was paid, so it counts as zero.
+    no_payslip = bool(figures.get("no_payslip"))
+    ot_unknown = rest_unknown = False
     if figures.get("ot_hours") is not None:
         ot_paid = float(figures["ot_hours"])
     elif figures.get("ot_pay") is not None:
         ot_paid = round(float(figures["ot_pay"]) / r["ot_hourly"], 2)
-    else:
+    elif no_payslip:
         ot_paid = 0.0
-    rest_paid = round(float(figures.get("rest_day_pay") or 0) / (2 * r["day_rate"]))
+    else:
+        ot_paid, ot_unknown = 0.0, True
+    if figures.get("rest_day_pay") is not None:
+        rest_paid = round(float(figures["rest_day_pay"]) / (2 * r["day_rate"]))
+    else:
+        rest_paid, rest_unknown = 0, not no_payslip
 
-    ot_unpaid = max(0.0, round(ot_logged - ot_paid, 2))
-    rest_unpaid = max(0, rest_logged - rest_paid)
+    ot_unpaid = 0.0 if ot_unknown else max(0.0, round(ot_logged - ot_paid, 2))
+    rest_unpaid = 0 if rest_unknown else max(0, rest_logged - rest_paid)
     ot_owed = round(ot_unpaid * r["ot_hourly"], 2)
     rest_owed = round(rest_unpaid * 2 * r["day_rate"], 2)
 
@@ -67,6 +77,10 @@ def check_pay(shifts, figures, basic):
         items.append({"kind": "unpaid_overtime", "hours": ot_unpaid, "rate": r["ot_hourly"], "amount": ot_owed})
     if rest_unpaid > 0:
         items.append({"kind": "unpaid_rest_day", "days": rest_unpaid, "rate": 2 * r["day_rate"], "amount": rest_owed})
+    if ot_unknown and ot_logged > 0:
+        flags.append({"kind": "ot_pay_unread", "hours": ot_logged})
+    if rest_unknown and rest_logged > 0:
+        flags.append({"kind": "rest_day_pay_unread", "days": rest_logged})
     if ot_logged > config.OT_MONTHLY_CAP:
         flags.append({"kind": "ot_over_monthly_cap", "hours": ot_logged, "cap": config.OT_MONTHLY_CAP})
     for d in long_days:

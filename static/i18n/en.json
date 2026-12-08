@@ -291,5 +291,7 @@
   "flag_no_payslip": "No payslip given",
   "case_shared": "New",
   "case_filed": "Claim filed",
-  "case_closed": "Closed"
+  "case_closed": "Closed",
+  "flag_rest_day_pay_unread": "Rest day pay could not be read, so rest days are not counted yet. Type it in to include them.",
+  "flag_ot_pay_unread": "Overtime pay could not be read, so overtime is not counted yet. Type it in to include it."
 }

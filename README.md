@@ -11,8 +11,8 @@ served by the Flask back end (Yisan: `app.py`, `auth.py`, `db.py`, SQLite), whic
 python -m venv env
 env\Scripts\activate
 pip install -r requirements.txt
-copy .env.example .env      :: then fill GEMINI_API_KEY and set AI_BACKEND=gemini until Saksi Reader runs;
-                            :: DEMO_MODE=true runs without any AI, DEMO_FALLBACK=false shows AI errors while testing
+copy .env.example .env      :: then fill GEMINI_API_KEY (AI_BACKEND=gemini until Saksi Reader runs);
+                            :: DEMO_MODE=true runs without any AI; set DEMO_FALLBACK=true only on stage
 python seed.py              :: demo data; run again before every rehearsal
 python app.py               :: http://localhost:5000
 python -m pytest -q tests   :: 34 back-end tests

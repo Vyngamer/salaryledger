@@ -522,16 +522,18 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
 def test_payslip_figures_list_for_app(client):
     p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
-    assert p["payslip_id"] == p["id"] and p["missing"] == [] and p["confidence"] == 0.9
+    # Haaris's saved answer for the sample photo: no "rest days worked" line on it, so that figure is unread
+    assert p["payslip_id"] == p["id"] and p["missing"] == ["rest_days_worked"] and p["confidence"] == 0.83
     assert p["figures"] == [
-        {"key": "basic_pay", "label": "Basic pay", "value": 1000, "unit": "$", "confidence": 0.9},
-        {"key": "ot_hours", "label": "Overtime hours", "value": 40, "unit": "h", "confidence": 0.9},
-        {"key": "ot_pay", "label": "Overtime pay", "value": 314.68, "unit": "$", "confidence": 0.9},
-        {"key": "rest_days_worked", "label": "Rest days worked", "value": 0, "unit": "days", "confidence": 0.9},
-        {"key": "rest_day_pay", "label": "Rest day pay", "value": 0, "unit": "$", "confidence": 0.9},
-        {"key": "deductions", "label": "Deductions", "value": 0, "unit": "$", "confidence": 0.9},
-        {"key": "net_pay", "label": "Net pay", "value": 1314.68, "unit": "$", "confidence": 0.9},
+        {"key": "basic_pay", "label": "Basic pay", "value": 1000.0, "unit": "$", "confidence": 0.83},
+        {"key": "ot_hours", "label": "Overtime hours", "value": 40, "unit": "h", "confidence": 0.83},
+        {"key": "ot_pay", "label": "Overtime pay", "value": 314.68, "unit": "$", "confidence": 0.83},
+        {"key": "rest_days_worked", "label": "Rest days worked", "value": None, "unit": "days", "confidence": 0.0},
+        {"key": "rest_day_pay", "label": "Rest day pay", "value": 0.0, "unit": "$", "confidence": 0.83},
+        {"key": "deductions", "label": "Deductions", "value": 0.0, "unit": "$", "confidence": 0.83},
+        {"key": "net_pay", "label": "Net pay", "value": 1314.68, "unit": "$", "confidence": 0.83},
     ]
+    assert p["check"]["owed_total"] == 360.14
     # stored exactly as ai.extract_payslip() returned it
     assert p["figures_raw"]["basic"] == 1000 and p["figures_raw"]["net"] == 1314.68 and "basic_pay" not in p["figures_raw"]
     assert client.get(f"/api/payslips/{p['id']}").get_json()["figures"] == p["figures"]
@@ -611,3 +613,42 @@ def test_settings_passed_to_ai(monkeypatch):
         for k in ("GEMINI_MODEL", "DEMO_FALLBACK", "AI_BACKEND"):
             monkeypatch.delenv(k, raising=False)
         importlib.reload(config)
+
+
+# --- Haaris's merge notes (8 Dec): an unread figure is unknown, not zero -------------
+
+def test_unread_pay_is_unknown_not_zero(client, monkeypatch):
+    import app as app_module
+    read = {"month": "2026-11", "basic": 1000.0, "ot_hours": 40, "ot_pay": 314.68, "rest_days_worked": None,
+            "rest_day_pay": 0.0, "deductions": 0.0, "net": 1314.68, "confidence": 0.83, "missing": ["rest_days_worked"]}
+
+    def post(fig):
+        monkeypatch.setattr(app_module.ai, "extract_payslip", lambda path: dict(fig))
+        return client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
+                           content_type="multipart/form-data").get_json()
+    # rest-day pay unread: the 15 Nov rest day is left out (not counted as unpaid) and flagged
+    p = post(dict(read, rest_day_pay=None, missing=["rest_days_worked", "rest_day_pay"]))
+    assert p["check"]["owed_total"] == 283.22
+    assert [i["kind"] for i in p["check"]["items"]] == ["unpaid_overtime"]
+    assert {"kind": "rest_day_pay_unread", "days": 1} in p["check"]["flags"]
+    # the worker types it in: the rest day counts again
+    q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": [{"key": "rest_day_pay", "value": 0}]}).get_json()
+    assert q["check"]["owed_total"] == 360.14
+    assert not [f for f in q["check"]["flags"] if f["kind"] == "rest_day_pay_unread"]
+    # overtime hours and pay both unread: overtime left out and flagged; ot_pay alone is enough
+    p = post(dict(read, ot_hours=None, ot_pay=None, missing=["ot_hours", "ot_pay"]))
+    assert p["check"]["owed_total"] == 76.92 and {"kind": "ot_pay_unread", "hours": 76.0} in p["check"]["flags"]
+    p = post(dict(read, ot_hours=None, missing=["ot_hours"]))
+    assert p["check"]["owed_total"] == 360.14
+
+
+def test_no_payslip_still_counts_as_unpaid(client):
+    p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "payment_method": "cash"}).get_json()
+    assert p["check"]["owed_total"] == round(round(76 * 7.8671, 2) + 76.92, 2)
+    assert not [f for f in p["check"]["flags"] if f["kind"].endswith("_unread")]
+
+
+def test_ai_package_import():
+    import ai as ai_pkg
+    from ai import ai as ai_module
+    assert ai_pkg.extract_payslip is ai_module.extract_payslip and ai_pkg.summarise_case is ai_module.summarise_case

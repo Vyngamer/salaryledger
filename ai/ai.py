@@ -411,8 +411,12 @@ def transcribe(audio_path, lang):
         j = _with_retry("voice_read",
                         lambda: _json_from(_understand(f"TASK: note\nlang: {lang}\n{text.strip()}", "note.txt")),
                         _check_note)
-    except AIError:
-        return _demo("voice.json")
+    except AIError as e:
+        # A made-up note must never be sealed into a real worker's record: only the stage demo
+        # (DEMO_FALLBACK=true) may show the saved answer; otherwise the app says "try again".
+        if _env("DEMO_FALLBACK", "true") == "true":
+            return _demo("voice.json")
+        raise AIBusy(str(e)) from e
     facts = {k: j.get(k) for k in ("start", "end", "break_min", "issue")}
     return {"text": text.strip(), "english": j["english"].strip(), "facts": facts}
 

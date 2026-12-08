@@ -289,7 +289,7 @@ def test_sites_and_day_pass(client, t):
 
 # --- worker app: check-out selfie, raise ---------------------------------------------------------
 
-def test_checkout_with_selfie_and_reason(client, t):
+def test_checkout_with_selfie_and_reason(client, t, monkeypatch):
     r = client.post("/api/shifts/checkin", data={"lat": str(TUAS[0]), "lng": str(TUAS[1]),
                                                  "taken_at": "2026-12-09T08:00", "selfie": (io.BytesIO(PNG), "s.jpg")},
                     content_type="multipart/form-data", headers=h(t["rahim"]))
@@ -298,11 +298,14 @@ def test_checkout_with_selfie_and_reason(client, t):
     bad = client.post(f"/api/shifts/{sid}/checkout", json={"end": "2026-12-09T19:00", "reason": "aliens"},
                       headers=h(t["rahim"]))
     assert bad.status_code == 400
+    monkeypatch.setattr(db, "now", lambda: datetime(2026, 12, 9, 19, 1))  # checking out live at the site
     out = client.post(f"/api/shifts/{sid}/checkout", data={"end": "2026-12-09T19:00", "set_by_worker": "false",
                                                            "lat": str(TUAS[0]), "lng": str(TUAS[1]),
                                                            "selfie": (io.BytesIO(PNG), "o.jpg")},
                       content_type="multipart/form-data", headers=h(t["rahim"])).get_json()
     assert out["end_selfie_path"].startswith("selfies/") and out["end_set_by"] == "device" and out["on_site"] is True
+    assert out["end"] == "2026-12-09T19:00"
+    monkeypatch.setattr(db, "now", lambda: NOW)
     added = client.post("/api/shifts/checkin", data={"lat": str(TUAS[0]), "lng": str(TUAS[1]), "taken_at": "2026-12-09T19:30"},
                         content_type="multipart/form-data", headers=h(t["rahim"])).get_json()["id"]
     late = client.post(f"/api/shifts/{added}/checkout", json={"end": "2026-12-09T21:04", "set_by_worker": True,

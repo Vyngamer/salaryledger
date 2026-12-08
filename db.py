@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import config
 
 GENESIS = "0" * 64
+MAX_SHIFT_HOURS = 24  # a longer "shift" is a wrong finish time, not work
 STATUSES = ("pending", "confirmed", "no_reply", "disputed", "decided")
 ISSUES = ("none", "stayed_late", "unpaid_ot", "rest_day_work", "no_break", "injury")
 
@@ -32,9 +33,11 @@ SEALED_FIELDS = (
     "lat", "lng", "end_lat", "end_lng", "selfie_path",
     "note_text", "note_facts", "seal_seq", "sealed_at",
 )
-# Check-out facts added later (check-out selfie, why the finish time was added by hand). Sealed too,
-# but only when set, so shifts sealed before these existed keep the same hash.
-SEALED_IF_SET = ("end_selfie_path", "end_reason", "end_note")
+# Check-out facts added later (check-out selfie, why the finish time was added by hand), whether the start
+# time came from an offline check-in, and the SHA-256 of each selfie photo (so a swapped or edited photo
+# breaks the chain too). Sealed, but only when set, so shifts sealed before these existed keep the same hash.
+SEALED_IF_SET = ("end_selfie_path", "end_reason", "end_note", "start_source", "selfie_sha256",
+                 "end_selfie_sha256")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (
@@ -293,6 +296,12 @@ SHIFT_COLUMNS = {
     "end_selfie_path": "TEXT",   # selfie taken at check-out
     "end_reason": "TEXT",        # why the finish time was added by hand (battery, forgot, sent_home, ...)
     "end_note": "TEXT",
+    "start_source": "TEXT",      # 'offline' when the check-in was made without internet and sent later
+    "selfie_sha256": "TEXT",     # SHA-256 of the check-in selfie file, sealed with the shift
+    "end_selfie_sha256": "TEXT", # SHA-256 of the check-out selfie file
+}
+CONFIRMATION_COLUMNS = {
+    "voter": "TEXT",             # keyed hash of (co-worker, shift): one answer each, but no identity stored
 }
 DISPUTE_COLUMNS = {
     "reported_by": "INTEGER",    # staff id of the manager who filed the report
@@ -326,7 +335,8 @@ def migrate(conn: sqlite3.Connection) -> None:
         if col not in have:
             conn.execute(f"ALTER TABLE staff ADD COLUMN {col} {kind}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_staff_username ON staff(username)")
-    for table, cols in (("shifts", SHIFT_COLUMNS), ("disputes", DISPUTE_COLUMNS), ("sites", SITE_COLUMNS)):
+    for table, cols in (("shifts", SHIFT_COLUMNS), ("disputes", DISPUTE_COLUMNS), ("sites", SITE_COLUMNS),
+                        ("confirmations", CONFIRMATION_COLUMNS)):
         have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         for col, kind in cols.items():
             if col not in have:
@@ -376,7 +386,7 @@ def compute_hash(prev_hash: str, shift: dict) -> str:
 
 def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
                end_lat=None, end_lng=None, break_min=None, sealed_at=None,
-               end_selfie_path=None, end_reason=None, end_note=None) -> dict:
+               end_selfie_path=None, end_reason=None, end_note=None, end_selfie_sha256=None) -> dict:
     """Set the end time and seal the shift into the worker's chain, atomically."""
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -387,6 +397,8 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
             raise ValueError("shift is already sealed")
         if parse_time(end) < parse_time(shift["start"]):
             raise ValueError("end must not be before start")
+        if parse_time(end) - parse_time(shift["start"]) > timedelta(hours=MAX_SHIFT_HOURS):
+            raise ValueError(f"a shift can't be longer than {MAX_SHIFT_HOURS} hours: check the finish time")
 
         last = conn.execute(
             "SELECT hash, seal_seq FROM shifts WHERE worker_id=? AND hash IS NOT NULL "
@@ -396,17 +408,17 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
 
         shift.update(end=end, end_source=end_source, end_lat=end_lat, end_lng=end_lng,
                      end_selfie_path=end_selfie_path, end_reason=end_reason, end_note=end_note,
-                     seal_seq=seq, sealed_at=sealed_at or iso(now()))
+                     end_selfie_sha256=end_selfie_sha256, seal_seq=seq, sealed_at=sealed_at or iso(now()))
         if break_min is not None:
             shift["break_min"] = int(break_min)
         h = compute_hash(prev_hash, shift)
 
         conn.execute(
             "UPDATE shifts SET end=?, end_source=?, end_lat=?, end_lng=?, break_min=?, "
-            "end_selfie_path=?, end_reason=?, end_note=?, "
+            "end_selfie_path=?, end_reason=?, end_note=?, end_selfie_sha256=?, "
             "seal_seq=?, sealed_at=?, prev_hash=?, hash=? WHERE id=?",
             (shift["end"], end_source, end_lat, end_lng, shift["break_min"],
-             end_selfie_path, end_reason, end_note,
+             end_selfie_path, end_reason, end_note, end_selfie_sha256,
              seq, shift["sealed_at"], prev_hash, h, shift_id))
         conn.execute("COMMIT")
     except Exception:
@@ -416,8 +428,31 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
     return shift
 
 
+def file_sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 16), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _photo_problems(row) -> list:
+    """A sealed selfie whose file is gone or no longer has the sealed SHA-256."""
+    out = []
+    for path_key, sha_key, label in (("selfie_path", "selfie_sha256", "check-in selfie"),
+                                     ("end_selfie_path", "end_selfie_sha256", "check-out selfie")):
+        if not row.get(sha_key) or not row.get(path_key):
+            continue
+        path = config.UPLOAD_DIR / row[path_key]
+        if not path.exists():
+            out.append(f"{label} photo is missing")
+        elif file_sha256(path) != row[sha_key]:
+            out.append(f"{label} photo was changed after sealing")
+    return out
+
+
 def verify_chain(conn, worker_id: int) -> dict:
-    """Re-compute the worker's chain and report every broken row."""
+    """Re-compute the worker's chain (and the sealed selfie photos) and report every broken row."""
     rows = [row_dict(r) for r in conn.execute(
         "SELECT * FROM shifts WHERE worker_id=? AND (hash IS NOT NULL OR seal_seq IS NOT NULL) "
         "ORDER BY seal_seq, id", (worker_id,))]
@@ -431,6 +466,7 @@ def verify_chain(conn, worker_id: int) -> dict:
             problems.append("prev_hash does not match the previous sealed shift (row removed, inserted or reordered)")
         if not row["hash"] or compute_hash(row["prev_hash"] or "", row) != row["hash"]:
             problems.append("contents do not match the hash (row edited after sealing)")
+        problems += _photo_problems(row)
         if problems:
             broken.append({"shift_id": row["id"], "seal_seq": row["seal_seq"],
                            "start": row["start"], "problems": problems})
@@ -511,6 +547,8 @@ def shift_out(conn, row) -> dict:
         "status": s["status"], "sealed": bool(s["hash"]),
         "confirm_by": iso(confirm_by(s)) if s["end"] else None,
         "end_set_by": {"set_by_worker": "worker", "manager": "manager"}.get(s["end_source"], "device"),
+        "start_set_by": "offline" if s.get("start_source") == "offline" else "device",
+        "selfie_reused": selfie_reused(conn, s),
         "rest_day": parse_time(s["start"]).weekday() == 6,  # Sunday
         "manager_end": dispute["manager_end"] if dispute else None,
         "manager_report": dispute["report"] if dispute else None,
@@ -520,6 +558,20 @@ def shift_out(conn, row) -> dict:
         "note_text": s["note_text"], "note_facts": _loads(s["note_facts"]),
         "hash": s["hash"], "prev_hash": s["prev_hash"],
     }
+
+
+def selfie_reused(conn, s) -> bool:
+    """True when this shift's selfie is the very same photo file as one sent for an earlier shift."""
+    shas = [x for x in (s.get("selfie_sha256"), s.get("end_selfie_sha256")) if x]
+    if not shas:
+        return False
+    if len(shas) == 2 and shas[0] == shas[1]:  # the check-in photo sent again at check-out
+        return True
+    marks = ",".join("?" * len(shas))
+    return conn.execute(
+        f"SELECT 1 FROM shifts WHERE worker_id=? AND id<>? AND (selfie_sha256 IN ({marks}) "
+        f"OR end_selfie_sha256 IN ({marks})) AND start<=? LIMIT 1",
+        (s["worker_id"], s["id"], *shas, *shas, s["start"])).fetchone() is not None
 
 
 def worker_shifts(conn, worker_id: int, month: str = None) -> list:

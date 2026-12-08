@@ -15,7 +15,7 @@ copy .env.example .env      :: then fill GEMINI_API_KEY (AI_BACKEND=gemini until
                             :: DEMO_MODE=true runs without any AI; set DEMO_FALLBACK=true only on stage
 python seed.py              :: demo data; run again before every rehearsal
 python app.py               :: http://localhost:5000
-python -m pytest -q tests   :: 125 back-end tests
+python -m pytest -q tests   :: 159 back-end tests
 ```
 
 First launch runs sign-up. To be the demo worker **Rahim Uddin**, sign up with phone **8000 0003**; the SMS
@@ -136,6 +136,22 @@ Vincent's dashboards may cover the same ground; these are here so the demo runs 
   the phone show in Past checks; "Reset phone data" clears them.
 - Not built: real corner detection (the camera chip only asks for all 4 corners), and the one-tap "send to a
   caseworker" after 7 days with no reply.
+
+## Keeping the record honest (9 Dec)
+
+- **Times:** the server's clock is the record. No check-in or check-out in the future, offline check-ins at most 7
+  days old and marked "offline" in the sealed record, no shift longer than 24 hours, and a "Check out now" that
+  reaches the server late gets the server's time.
+- **Photos:** each selfie's SHA-256 is sealed with the shift, so a swapped photo breaks the chain (`/verify`). The
+  same photo sent again for another shift is flagged to the manager ("sent the same selfie photo as before").
+- **Co-workers:** one answer each per shift; only a keyed hash is stored, never who answered.
+- **Payslip figures:** only from the photo. The API refuses any typed number; a misread line can only be marked
+  "not shown".
+- **Voice notes:** if the AI can't be reached, the worker is asked to try again; a saved sample sentence is used only
+  with `DEMO_FALLBACK=true` (stage).
+- **Pay rules:** overtime uses the higher of the contract basic and the basic printed on the payslip. Part 4 of the
+  Employment Act covers workmen earning up to $4,500 basic; above that Saksi checks the basic only and says so.
+- **Who sees what:** see the top of `guard.py`. Employers never see payslips, pay or cases.
 
 ## Screens
 

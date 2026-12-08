@@ -171,7 +171,9 @@ def test_staff_login(client):
     me = client.get("/api/auth/me", headers=h(body["token"])).get_json()
     assert me["kind"] == "staff" and me["staff"]["username"] == "manager"
     staff_list = client.get("/api/staff", headers=h(body["token"])).get_json()
-    assert len(staff_list) == 4 and all("password_hash" not in s for s in staff_list)
+    # only the manager's own employer: Tan (manager) and Lim (director), not the NGO caseworkers
+    assert {x["role"] for x in staff_list} == {"manager", "director"} and len(staff_list) == 2
+    assert all(x["org"] == body["staff"]["org"] and "password_hash" not in x for x in staff_list)
 
     e = client.post("/api/staff/login", json={"username": "manager", "password": "nope"})
     assert e.status_code == 401 and e.get_json()["error"] == "wrong_password" and e.get_json()["tries_left"] == 4

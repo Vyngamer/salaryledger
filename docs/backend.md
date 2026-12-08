@@ -100,22 +100,22 @@ Bodies are JSON **or** form fields; file uploads are `multipart/form-data`. Erro
 | POST | `/auth/pin-reset` | `{verify_token, pin}` | `{ok}`; `404 no_worker` |
 | GET | `/health` | | `ai_backend`, `demo_mode`, server time, `seed_id` (changes on every `seed.py`) |
 | GET | `/workers`, `/workers/{id}` | | worker (detail adds `open_shift_id`, `site_radius_m`) |
-| GET | `/staff` | | manager, director, caseworkers |
-| POST | `/shifts/checkin` | `worker_id`, `lat`, `lng`, `selfie` (file), `taken_at` or `start` (optional: time taken offline) | shift + `on_site` (true/false/null), `distance_m`, `location_check` {`result`: on_site / not_at_usual_site / no_location / unknown_site}. `409 already_checked_in` + `open_shift_id` if a shift is already open (checked and inserted in one transaction, so simultaneous requests cannot open two) |
+| GET | `/staff` | | staff of the caller's own employer or NGO |
+| POST | `/shifts/checkin` | `worker_id`, `lat`, `lng`, `selfie` (file), `taken_at` or `start` (optional: time taken offline; not in the future, at most 7 days old, not inside the last shift: `400 time_in_future` / `checkin_too_old` / `checkin_overlaps`; marked `start_set_by: offline` and sealed) | shift + `selfie_reused`, `on_site` (true/false/null), `distance_m`, `location_check` {`result`: on_site / not_at_usual_site / no_location / unknown_site}. `409 already_checked_in` + `open_shift_id` if a shift is already open (checked and inserted in one transaction, so simultaneous requests cannot open two) |
 | POST | `/shifts/{id}/voice` | `audio` (file), `language` or `lang` (default: worker's) | `{text, english, facts, shift, transcript, audio_path}`; `502 voice_failed` if the AI gave nothing. Use `facts.end` to offer the end time. 409 once sealed |
-| POST | `/shifts/{id}/checkout` | `end` (optional), `set_by_worker` (bool) or `end_source` = `live` \| `set_by_worker`, `lat`, `lng`, `break_min` | sealed shift with `end_set_by` (+ `on_site`, `location_check`). `end` may equal `start` (the app records whole minutes), not be before it |
+| POST | `/shifts/{id}/checkout` | `end` (optional), `set_by_worker` (bool) or `end_source` = `live` \| `set_by_worker`, `lat`, `lng`, `break_min` | sealed shift with `end_set_by` (+ `on_site`, `location_check`). `end` may equal `start` (the app records whole minutes), not be before it, not be in the future (`400 time_in_future`), and a shift is at most 24 h. A live check-out (`set_by_worker` false) more than 15 min old gets the server's time |
 | GET | `/shifts/{id}` | | shift |
 | GET | `/workers/{id}/shifts?month=YYYY-MM` | | shifts (48-hour rule applied first; each ended shift has `confirm_by`) |
 | GET | `/workers/{id}/timesheet?month=YYYY-MM` (`&format=csv`) | | the worker's month as a printable page (Print → Save as PDF) or a CSV: every shift with times, hours, OT, location check, manager status and seal, the pay check if a payslip was checked, and whether the chain still verifies. Worker only (it shows pay). `400` bad month (`timesheet.py`, `templates/timesheet.html`) |
 | GET | `/workers/{id}/verify` | | `{ok, checked, broken:[{shift_id, problems}], head}` |
 | GET | `/shifts?date=YYYY-MM-DD&status=&site=&open=1` | | manager dashboard: shifts for a day, with `worker_name` |
 | POST | `/shifts/{id}/confirm` | `{"decision":"confirm"}` or `{"decision":"report","report":"...","end":"optional"}` | confirm → shift; report → `{shift, dispute_id}`. A report on an open shift ends it (`end_source: manager`). More than 48 h after the shift ended → `409 confirm_window_closed` `{confirm_by}` |
-| POST | `/shifts/{id}/coworker` | `{"decision":"confirm"\|"deny","end":"optional"}` | `{shift_id, coworker_confirms, status}`. No identity is accepted or stored |
+| POST | `/shifts/{id}/coworker` | `{"decision":"confirm"\|"deny","end":"optional"}` | `{shift_id, coworker_confirms, status}`. One answer per co-worker per shift (`409 already_answered`); only a keyed hash (`voter`) is stored, never who it was |
 | GET | `/disputes?status=open`, `/disputes/{id}` | | dispute + `shift` + `worker` |
 | POST | `/disputes/{id}/reply` | `{"reply":"..."}` or `audio` (file) | dispute. 409 once decided |
 | POST | `/disputes/{id}/decide` | `{"decision":"worker"\|"manager","note":"..."}` | dispute; locked after this (409 on repeat) |
 | POST | `/payslips` | `worker_id` (or the sign-in token), `photo` (file), `month` (optional). No payslip: `worker_id`, `month`, `payment_method`=cash \| bank_no_payslip, `amount_paid` | `{id, payslip_id, month, figures (app list), missing, confidence, figures_raw (as ai.py read it), check, photo_path}`; `422 photo_unreadable` if nothing could be read |
-| POST | `/payslips/{id}/check` | `{"figures": [{"key": "ot_hours", "value": 76}, ...]}` (the app's list) or `{"figures": {"ot_hours": 76}}` (ai.py keys) | worker corrected figures: stored (keys listed in `figures_raw.edited_by_worker`), pay check re-run, payslip returned |
+| POST | `/payslips/{id}/check` | `{"figures": [{"key": "ot_pay", "value": null}, ...]}` (the app's list) or `{"figures": {"ot_pay": null}}` (ai.py keys) | the worker marks a misread line "not shown" (null, never $0): stored (`figures_raw.edited_by_worker`, `missing`), pay check re-run, payslip returned. Figures come only from the photo: any number other than the one read is `400 figures_from_photo` |
 | GET | `/workers/{id}/payslips`, `/payslips/{id}` | | payslips, same shape |
 | POST | `/cases` | `{"worker_id":1,"ngo":"TWC2"\|"MWC","months":[...] (optional),"shared":["shifts","voice_notes","payslips","pay_check"] (optional, default all)}` | case row + `case` (build() dict, with `shared`). Only what the worker ticked goes in: no `voice_notes` → notes removed; no `pay_check` → no amounts; no `shifts` → no timeline |
 | GET | `/workers/{id}/case-summary` | | totals for the worker's Share case screen: `months` ("Jul to Nov 2026"), `ot_unpaid_hours`, `ot_unpaid_amount`, `rest_days_unpaid`, `rest_days_amount`, `total_owed`, `shifts_logged`, `payslips`, `voice_notes` |
@@ -140,10 +140,12 @@ Example shift:
 ## Rules
 
 - **Sealing.** At check-out, `hash = sha256(prev_hash + shift as sorted JSON)`, chained per worker (first `prev_hash` is 64 zeros). The JSON covers every fact of the shift, `note_facts` included: start, end, end_source, break, both locations, selfie, note, chain position and sealed time. It does not cover `status`, which is supposed to change; those changes live in the append-only `confirmations` and `disputes` tables. A sealed shift's facts never change (its voice note route returns 409).
-- **verify** catches an edited row (hash mismatch) and a deleted, inserted or reordered row (`prev_hash` / position mismatch at the next row).
+- **verify** catches an edited row (hash mismatch), a deleted, inserted or reordered row (`prev_hash` / position mismatch at the next row), and a selfie photo that was swapped or deleted after sealing (each selfie's SHA-256 is sealed: `selfie_sha256`, `end_selfie_sha256`).
+- **Times from the phone.** The server's clock is the record: no check-in or check-out time in the future (2 minutes' leeway for a fast phone clock), offline check-ins at most 7 days old and marked `start_source = offline` (sealed), no shift longer than 24 h.
+- **Same selfie twice.** A selfie that is byte-for-byte the photo of an earlier shift sets `selfie_reused` and gives the manager an amber `selfie` alert (someone may be checking in for the worker).
 - **48-hour rule.** Whenever shifts are read, sealed `pending` shifts whose end is older than `CONFIRM_HOURS` become `no_reply`. The manager's window is enforced: confirming or reporting a sealed shift after `confirm_by` (end + `CONFIRM_HOURS`) gets `409 confirm_window_closed`, and the worker's times stand. `seed.py` leaves Hossain one shift from yesterday waiting, so the demo Confirm screen has something to confirm.
 - **Disputes.** A manager report sets the shift to `disputed`; the director's decision sets it to `decided` and locks the dispute.
-- **Co-workers** are anonymous: the `confirmations` table has no column for who confirmed.
+- **Co-workers** are anonymous: the `confirmations` table stores only `voter` = HMAC(server secret, co-worker id + shift id), enough to count one answer each but not to tell who answered.
 
 ## Additions beyond the handover table (small, all backwards compatible)
 
@@ -185,5 +187,5 @@ Switches: `AI_BACKEND=saksi` / `gemini`, `DEMO_MODE=true` (saved answers); `/api
 
 - Worker app screens not built yet (Alif): the forgotten check-out flow (`API.checkout(shift, end, true)` sends `set_by_worker`), replying to a dispute (`POST /disputes/{id}/reply`), and the break control: live shifts are sealed with `break_min` 0 until it exists.
 - Workers who sign up themselves have no work site until one is set (no `site_lat`/`site_lng`): their check-ins save the location without an on-site check.
-- Tokens are issued at sign-up but routes do not require them yet: any client can call any route. Before anything beyond the hackathon, caseworker routes (`/cases*`) and co-worker data must sit behind auth so nothing reaches an employer.
+- Uploaded photos and voice notes (`/uploads/...`) are served to anyone who has the link. The names are random (128 bits) and only appear in signed-in replies, but a real launch should check the token there too.
 - No SMS or voice-call provider: codes go to the server console (or `SMS_DEMO_CODE`).

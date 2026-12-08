@@ -64,6 +64,8 @@ DAYS_PER_WEEK = float(_get("DAYS_PER_WEEK", "6"))
 WEEKLY_HOURS = float(_get("WEEKLY_HOURS", "44"))
 OT_MULTIPLIER = float(_get("OT_MULTIPLIER", "1.5"))
 PAY_TOLERANCE = float(_get("PAY_TOLERANCE", "0.01"))  # smaller differences are payslip rounding
+# Part 4 (overtime, rest days) covers workmen earning up to this basic salary; above it no OT claim is made.
+PART4_BASIC_LIMIT = float(_get("PART4_BASIC_LIMIT", "4500"))
 SITE_RADIUS_M = float(_get("SITE_RADIUS_M", "300"))
 TIMEZONE = _get("TIMEZONE", "Asia/Singapore")
 

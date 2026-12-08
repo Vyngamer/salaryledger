@@ -27,9 +27,16 @@ Payslip comparison, per field:
     no payslip at all (cash, bank transfer without payslip): only what was paid counts;
         amount_paid above the basic salary is set against overtime, then rest-day pay.
 
+Rates use the higher of the contract basic and the basic printed on the payslip: overtime is paid on
+the actual basic rate, so an employer who prints a higher basic owes overtime at that rate.
+
+Part 4 (hours, overtime, rest days) covers workmen with a basic salary up to PART4_BASIC_LIMIT ($4,500).
+Above that, no overtime or rest-day pay is worked out (the law does not set it); the check is
+"unknown" with the flag above_part4, and only the basic salary is compared.
+
 Not covered yet (tell the caseworker, not the worker): the 44-hour weekly limit for 6-day
 workers, rest days worked at the employee's own request (half the pay), public holidays,
-and the $13.60/h OT cap for non-workmen earning $2,601-$4,500.
+and the $13.60/h OT cap for non-workmen earning $2,601-$4,500 (the app is for workmen).
 """
 from datetime import datetime
 
@@ -51,6 +58,7 @@ def settings():
         "ot_monthly_cap": _setting("OT_MONTHLY_CAP", 72),
         "max_day_hours": _setting("MAX_DAY_HOURS", 12),
         "tolerance": _setting("PAY_TOLERANCE", 0.01),
+        "part4_limit": _setting("PART4_BASIC_LIMIT", 4500),
     }
 
 
@@ -129,13 +137,18 @@ def check_pay(shifts, figures, basic):
     basic = float(basic or 0)
     cfg = settings()
     tol = cfg["tolerance"]
-    r = exact_rates(basic, cfg)
+    no_payslip = bool(figures.get("no_payslip"))
+    printed_basic = None if no_payslip else _num(figures, "basic")
+    rate_basic = max(basic, printed_basic or 0.0)   # overtime is paid on the actual basic rate
+    above_part4 = rate_basic > cfg["part4_limit"]
+    r = exact_rates(rate_basic, cfg)
     log = logged(shifts, cfg)
     ot_logged = log["ot_hours"]
     rest = log["rest_days"]
     # each rest day worked is its own payment, so it is rounded to cents day by day
     rest_expected = sum(cents(d["days_pay"] * r["day_rate"]) for d in rest)
-    no_payslip = bool(figures.get("no_payslip"))
+    if above_part4:  # Part 4 does not cover this salary: no overtime or rest-day pay is set by law
+        ot_logged, rest, rest_expected = 0.0, [], 0.0
 
     items, flags = [], []
 
@@ -178,6 +191,8 @@ def check_pay(shifts, figures, basic):
         ot_hours_paid = ot_pay / r["ot_hourly"] if r["ot_hourly"] else 0.0
     else:
         ot_owed, ot_unknown = 0.0, True
+    if above_part4:
+        ot_owed, ot_unknown = 0.0, False
 
     ot_amount = cents(max(0.0, ot_owed))
     if ot_amount > 0:
@@ -227,20 +242,24 @@ def check_pay(shifts, figures, basic):
         flags.append({"kind": "paid_in_cash"})
     if no_payslip:
         flags.append({"kind": "no_payslip"})
+    if above_part4:
+        flags.append({"kind": "above_part4", "limit": _whole(cfg["part4_limit"])})
 
     owed = cents(sum(i["amount"] for i in items))
     # What the payslip should show by the worker's record (the app's "Your record" column).
     ot_pay_due = cents(ot_logged * r["ot_hourly"])
     deductions = _num(figures, "deductions") or 0.0
     allowances = _num(figures, "allowances") or 0.0
-    record = {"basic_pay": cents(basic), "ot_hours": _whole(ot_logged), "ot_pay": ot_pay_due,
+    record = {"basic_pay": cents(rate_basic), "ot_hours": _whole(ot_logged), "ot_pay": ot_pay_due,
               "rest_day_pay": cents(rest_expected), "allowances": cents(allowances), "deductions": cents(deductions),
-              "total": cents(basic + ot_pay_due + rest_expected + allowances - deductions),
+              "total": cents(rate_basic + ot_pay_due + rest_expected + allowances - deductions),
               "shifts": sum(1 for x in shifts if x.get("end") and x.get("start")),
               "hourly": round(r["hourly"], 2), "ot_rate": round(r["ot_hourly"], 2)}
     return {
         "month": figures.get("month"),
-        "status": "underpaid" if owed > 0 else ("unknown" if ot_unknown or rest_unknown else "paid_correctly"),
+        "status": "underpaid" if owed > 0 else ("unknown" if (ot_unknown and ot_logged > 0) or (rest_unknown and rest)
+                                                 or above_part4
+                                                 else "paid_correctly"),
         "owed": owed,
         "owed_total": owed,
         "items": items,
@@ -248,7 +267,7 @@ def check_pay(shifts, figures, basic):
         "logged": {"ot_hours": _whole(ot_logged), "rest_days": len(rest)},
         "paid": {"ot_hours": None if ot_unknown else _whole(ot_hours_paid or 0),
                  "ot_pay": ot_pay, "rest_day_pay": rest_pay},
-        "rates": rates(basic),
+        "rates": rates(rate_basic),
         "record": record,
         "engine": ENGINE,
     }

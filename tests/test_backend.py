@@ -2,7 +2,7 @@ import io
 import json
 import os
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -16,6 +16,7 @@ import seed  # noqa: E402
 from app import app  # noqa: E402
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 64
+NOW = datetime(2026, 12, 9, 23, 0)
 
 
 @pytest.fixture()
@@ -23,6 +24,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATABASE_PATH", tmp_path / "test.db")
     monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(seed, "SAMPLE_DIR", tmp_path / "sample")
+    # A fixed "now" after the test shifts of 9 Dec: the server refuses times in the future.
+    monkeypatch.setattr(db, "now", lambda: NOW)
     # These tests cover what each route does; tests/test_auth.py covers who may call it.
     monkeypatch.setattr(config, "AUTH_REQUIRED", False)
     seed.main(full=False)
@@ -207,10 +210,11 @@ def test_bad_inputs(client):
     assert client.post("/api/shifts/checkin", json={"worker_id": 99}).status_code == 404
     assert client.post("/api/cases", json={"worker_id": 3, "ngo": "Employer"}).status_code == 400
     sid = client.post("/api/shifts/checkin", json={"worker_id": 2, "start": "2026-12-09T08:00"}).get_json()["id"]
-    assert client.post(f"/api/shifts/{sid}/checkout", json={"end": "2026-12-09T07:00"}).status_code == 400
+    by_hand = {"set_by_worker": True}
+    assert client.post(f"/api/shifts/{sid}/checkout", json={"end": "2026-12-09T07:00", **by_hand}).status_code == 400
     # same minute as check-in is allowed (the app records whole minutes)
     same = client.post("/api/shifts/checkin", json={"worker_id": 3, "start": "2026-12-09T08:00"}).get_json()["id"]
-    assert client.post(f"/api/shifts/{same}/checkout", json={"end": "2026-12-09T08:00"}).status_code == 200
+    assert client.post(f"/api/shifts/{same}/checkout", json={"end": "2026-12-09T08:00", **by_hand}).status_code == 200
     assert client.post(f"/api/shifts/{sid}/checkout", json={"end": "yesterday"}).status_code == 400
     r = client.post("/api/shifts/checkin", data={"worker_id": "3", "selfie": (io.BytesIO(b"x"), "evil.html")},
                     content_type="multipart/form-data")
@@ -268,11 +272,17 @@ def test_payslip_recheck(client):
                                            "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
     assert p["check"]["owed_total"] == 360.14
-    r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": 76, "ot_pay": 597.90, "rest_day_pay": 0}})
+    # Figures come only from the photo: a typed-in number is refused, even one that would lower the claim
+    for typed in ({"ot_hours": 76, "ot_pay": 597.90}, {"basic": 900}, {"rest_days_worked": 2}):
+        r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": typed})
+        assert r.status_code == 400 and r.get_json()["error"] == "figures_from_photo", typed
+    read = p["figures_raw"]
+    # the value that was read may be sent back unchanged; a line the reader got wrong is marked not shown (null)
+    r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"basic": read["basic"], "ot_pay": None}})
     q = r.get_json()
-    assert r.status_code == 200 and q["check"]["owed_total"] == 76.92
-    assert q["figures_raw"]["edited_by_worker"] == ["ot_hours", "ot_pay"] and q["figures_raw"]["ot_hours"] == 76
-    assert client.get(f"/api/payslips/{p['id']}").get_json()["check"]["owed_total"] == 76.92
+    assert r.status_code == 200 and q["figures_raw"]["edited_by_worker"] == ["ot_pay"]
+    assert q["figures_raw"]["ot_pay"] is None and "ot_pay" in q["figures_raw"]["missing"] and "ot_pay" in q["missing"]
+    assert client.get(f"/api/payslips/{p['id']}").get_json()["check"] == q["check"]
     assert client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": "lots"}}).status_code == 400
     assert client.post(f"/api/payslips/{p['id']}/check", json={}).status_code == 400
     assert client.post("/api/payslips/999/check", json={"figures": {"ot_hours": 1}}).status_code == 404
@@ -383,8 +393,10 @@ def test_recheck_clears_missing(client, monkeypatch):
     p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
     assert p["figures_raw"]["missing"] == ["ot_hours"] and p["missing"] == ["ot_hours"]
-    q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": 40}}).get_json()
-    assert q["figures_raw"]["missing"] == [] and q["missing"] == [] and q["check"]["owed_total"] == 360.14
+    r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": 40}})
+    assert r.status_code == 400 and r.get_json()["error"] == "figures_from_photo"   # never typed in
+    q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"deductions": None}}).get_json()
+    assert q["figures_raw"]["missing"] == ["deductions", "ot_hours"] and q["missing"] == ["ot_hours", "deductions"]
 
 
 def test_case_statement_from_saksi_reader(client, monkeypatch):
@@ -585,11 +597,12 @@ def test_unread_figures_in_list(client, monkeypatch):
 def test_recheck_with_app_list(client):
     p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
-    fix = {"ot_hours": 76, "ot_pay": 597.90}   # 76 OT hours, paid in full at $7.8671/h
-    edited = [dict(f, value=fix[f["key"]]) if f["key"] in fix else f for f in p["figures"]]
+    # the app sends its whole list back with the wrong line set to null ("not shown")
+    edited = [dict(f, value=None) if f["key"] == "ot_pay" else f for f in p["figures"]]
     q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": edited}).get_json()
-    assert q["check"]["owed_total"] == 76.92 and q["figures_raw"]["edited_by_worker"] == ["ot_hours", "ot_pay"]
-    assert {f["key"]: f["value"] for f in q["figures"]}["ot_hours"] == 76
+    assert q["figures_raw"]["edited_by_worker"] == ["ot_pay"] and {f["key"]: f["value"] for f in q["figures"]}["ot_pay"] is None
+    typed = [dict(f, value=597.90) if f["key"] == "ot_pay" else f for f in p["figures"]]
+    assert client.post(f"/api/payslips/{p['id']}/check", json={"figures": typed}).status_code == 400
     for bad in ([{"key": "salary", "value": 1}], [{"value": 1}], ["x"], {"confidence": 1}):
         r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": bad})
         assert r.status_code == 400, bad
@@ -665,10 +678,9 @@ def test_unread_pay_is_unknown_not_zero(client, monkeypatch):
     assert p["check"]["owed_total"] == 283.22
     assert [i["kind"] for i in p["check"]["items"]] == ["unpaid_overtime"]
     assert {"kind": "rest_day_pay_unread", "days": 1} in p["check"]["flags"]
-    # the worker types it in: the rest day counts again
-    q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": [{"key": "rest_day_pay", "value": 0}]}).get_json()
-    assert q["check"]["owed_total"] == 360.14
-    assert not [f for f in q["check"]["flags"] if f["kind"] == "rest_day_pay_unread"]
+    # the worker cannot type it in: only a clearer photo can add it
+    r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": [{"key": "rest_day_pay", "value": 0}]})
+    assert r.status_code == 400 and r.get_json()["error"] == "figures_from_photo"
     # overtime hours and pay both unread: overtime left out and flagged; ot_pay alone is enough
     p = post(dict(read, ot_hours=None, ot_pay=None, missing=["ot_hours", "ot_pay"]))
     assert p["check"]["owed_total"] == 76.92 and {"kind": "ot_pay_unread", "hours": 76.0} in p["check"]["flags"]

@@ -3,7 +3,10 @@
 Run:  python app.py            http://localhost:5000 (reads .env; see README.md)
       python app.py --https    https://<laptop IP>:5000 with a self-signed certificate
 """
+import hashlib
+import hmac
 import json
+import secrets
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -133,6 +136,26 @@ def upload_abspath(rel):
     return str(config.UPLOAD_DIR / rel)
 
 
+def upload_sha(rel):
+    """SHA-256 of an uploaded file, sealed with the shift so a swapped photo is caught (db.verify_chain)."""
+    return db.file_sha256(config.UPLOAD_DIR / rel) if rel else None
+
+
+# Times sent by the phone. The server's clock is the record; a phone's clock may be a little off.
+CLOCK_SKEW = timedelta(minutes=2)
+OFFLINE_DAYS = 7                     # an offline check-in older than this is not accepted
+LIVE_END_WINDOW = timedelta(minutes=15)  # "Check out now" -> selfie -> send takes a few minutes at most
+
+
+def not_future(t, name):
+    """t (ISO) as given, or now when it is within CLOCK_SKEW ahead; 400 when it is later than that."""
+    now = db.now()
+    when = db.parse_time(t)
+    if when > now + CLOCK_SKEW:
+        fail(400, f"{name} is in the future: check the phone's clock", "time_in_future")
+    return db.iso(min(when, now))
+
+
 def get_worker(conn, worker_id):
     w = db.row_dict(conn.execute("SELECT * FROM workers WHERE id=?", (worker_id,)).fetchone())
     if w is None:
@@ -221,7 +244,12 @@ def worker_detail(worker_id):
 
 @app.get("/api/staff")
 def list_staff():
-    rows = get_db().execute("SELECT * FROM staff ORDER BY id")
+    conn = get_db()
+    w = who()
+    if w and w["kind"] == "staff":  # only the caller's own employer or NGO
+        rows = conn.execute("SELECT * FROM staff WHERE org=? ORDER BY id", (w["row"].get("org"),))
+    else:
+        rows = conn.execute("SELECT * FROM staff ORDER BY id")
     return jsonify([db.public_staff(r) for r in rows])
 
 
@@ -237,7 +265,17 @@ def checkin():
     worker = get_worker(conn, worker_id)
     lat, lng = num(b.get("lat"), "lat"), num(b.get("lng"), "lng")
     # Offline check-ins keep the time they were taken on the phone ("taken_at" is the app's name for it).
-    start = time_value(b.get("start") or b.get("taken_at"), "taken_at") or db.iso(db.now())
+    # That time may not be in the future, nor more than OFFLINE_DAYS old, nor inside the worker's last shift;
+    # a time more than a few minutes old is marked start_source='offline' (sealed) so the manager can tell.
+    given = time_value(b.get("start") or b.get("taken_at"), "taken_at")
+    start, start_source = db.iso(db.now()), None
+    if given:
+        start = not_future(given, "the check-in time")
+        if db.parse_time(start) < db.now() - timedelta(days=OFFLINE_DAYS):
+            fail(400, f"this check-in is more than {OFFLINE_DAYS} days old; add the shift with your manager",
+                 "checkin_too_old")
+        if db.parse_time(start) < db.now() - CLOCK_SKEW:
+            start_source = "offline"
 
     # Check and insert in one write transaction, so two requests at once cannot open two shifts.
     conn.execute("BEGIN IMMEDIATE")
@@ -248,10 +286,15 @@ def checkin():
             conn.execute("ROLLBACK")
             fail(409, "worker already has an open shift; check out first",
                  "already_checked_in", open_shift_id=open_shift["id"])
+        last_end = conn.execute("SELECT MAX(end) FROM shifts WHERE worker_id=?", (worker["id"],)).fetchone()[0]
+        if last_end and db.parse_time(start) < db.parse_time(last_end):
+            conn.execute("ROLLBACK")
+            fail(400, "this check-in time is before the end of your last shift", "checkin_overlaps")
         selfie = save_upload("selfie", "selfies")
         cur = conn.execute(
-            "INSERT INTO shifts (worker_id, start, break_min, lat, lng, selfie_path, status) "
-            "VALUES (?, ?, 0, ?, ?, ?, 'pending')", (worker["id"], start, lat, lng, selfie))
+            "INSERT INTO shifts (worker_id, start, break_min, lat, lng, selfie_path, selfie_sha256, start_source, "
+            "status) VALUES (?, ?, 0, ?, ?, ?, ?, ?, 'pending')",
+            (worker["id"], start, lat, lng, selfie, upload_sha(selfie), start_source))
         conn.execute("COMMIT")
     except Exception:
         if conn.in_transaction:
@@ -289,19 +332,24 @@ def checkout(shift_id):
     row = get_shift_row(conn, shift_id)
     if row["hash"]:
         fail(409, "shift is already sealed")
-    end = time_value(b.get("end"), "end") or db.iso(db.now())
+    given = time_value(b.get("end"), "end")
+    end = not_future(given, "the finish time") if given else db.iso(db.now())
     # Forgotten check-out: the worker sets his real end time next morning -> "set_by_worker".
     # The app sends {"set_by_worker": true}; {"end_source": "set_by_worker"} works too.
     end_source = b.get("end_source") or ("set_by_worker" if truthy(b.get("set_by_worker")) else "live")
     if end_source not in ("live", "set_by_worker"):
         fail(400, "end_source must be live or set_by_worker")
+    if end_source == "live" and db.parse_time(end) < db.now() - LIVE_END_WINDOW:
+        # A "live" check-out is the time it reaches the server; an older time is one the worker set.
+        end = db.iso(db.now())
     reason, note = end_reason(b.get("reason")), short_text(b.get("note"), "note")
     selfie = save_upload("selfie", "selfies")
     try:
         db.seal_shift(conn, shift_id, end=end, end_source=end_source,
                       end_lat=num(b.get("lat"), "lat"), end_lng=num(b.get("lng"), "lng"),
                       break_min=num(b.get("break_min"), "break_min", cast=int),
-                      end_selfie_path=selfie, end_reason=reason, end_note=note)
+                      end_selfie_path=selfie, end_reason=reason, end_note=note,
+                      end_selfie_sha256=upload_sha(selfie))
     except ValueError as e:
         fail(409 if "sealed" in str(e) else 400, str(e))
     out = shift_json(conn, shift_id)
@@ -461,6 +509,8 @@ def file_report(conn, row, report, manager_end):
     now = db.iso(db.now())
     if manager_end and db.parse_time(manager_end) < db.parse_time(row["start"]):
         fail(400, "the manager's end time must not be before the start")
+    if manager_end and db.parse_time(manager_end) > db.now() + CLOCK_SKEW:
+        fail(400, "the manager's end time is in the future", "time_in_future")
     if not row["hash"]:
         try:
             db.seal_shift(conn, shift_id, end=manager_end or now, end_source="manager")
@@ -485,6 +535,18 @@ def manager_report(shift_id):
                        time_value(b.get("manager_end") or b.get("end"), "manager_end"))
 
 
+def voter_key(conn, shift_id):
+    """HMAC(server secret, co-worker id + shift id), or None when nobody is signed in (local testing)."""
+    me = who()
+    if not me or me["kind"] != "worker":
+        return None
+    secret = db.get_meta(conn, "voter_secret")
+    if not secret:
+        secret = secrets.token_hex(32)
+        db.set_meta(conn, "voter_secret", secret)
+    return hmac.new(bytes.fromhex(secret), f"{me['id']}:{shift_id}".encode(), hashlib.sha256).hexdigest()
+
+
 @app.post("/api/shifts/<int:shift_id>/coworker")
 def coworker_confirm(shift_id):
     """Anonymous: no name, phone or id of the co-worker is accepted or stored.
@@ -499,8 +561,14 @@ def coworker_confirm(shift_id):
         fail(400, "decision must be confirm or deny")
     stored = "denied" if decision == "deny" else ("confirmed_end" if b.get("end") else "confirmed")
     note = time_value(b.get("end"), "end") if b.get("end") else None
-    conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at) "
-                 "VALUES (?, 'coworker', ?, ?, ?)", (shift_id, stored, note, db.iso(db.now())))
+    # One answer per co-worker per shift, so one friend cannot confirm a shift ten times. Only a keyed hash
+    # is stored: nobody (the employer included) can work out which co-worker it was.
+    voter = voter_key(conn, shift_id)
+    if voter and conn.execute("SELECT 1 FROM confirmations WHERE shift_id=? AND kind='coworker' AND voter=?",
+                              (shift_id, voter)).fetchone():
+        fail(409, "You have already answered for this shift.", "already_answered")
+    conn.execute("INSERT INTO confirmations (shift_id, kind, decision, note, created_at, voter) "
+                 "VALUES (?, 'coworker', ?, ?, ?, ?)", (shift_id, stored, note, db.iso(db.now()), voter))
     s = shift_json(conn, row["id"])
     return jsonify({"shift_id": s["id"], "coworker_confirms": s["coworker_confirms"], "status": s["status"]}), 201
 
@@ -715,10 +783,13 @@ def payslip_check():
 
 @app.post("/api/payslips/<int:payslip_id>/check")
 def payslip_recheck(payslip_id):
-    """The worker corrected or filled in figures. Either the app's list
-    {"figures": [{"key": "basic_pay", "value": 1000}, ...]} or ai.py's keys {"figures": {"basic": 1000, ...}}.
+    """The worker marks lines the reader got wrong as "not shown": the app's list
+    {"figures": [{"key": "ot_pay", "value": null}, ...]} or ai.py's keys {"figures": {"ot_pay": null}}.
 
-    Updates the stored figures (keys listed in edited_by_worker) and re-runs the pay check.
+    Every number must come from the payslip photo, so the employer can never say the worker made one up:
+    a value may only be null (not shown, never counted as $0) or the value that was read. Typing in a new
+    number is refused (400 figures_from_photo); retake the photo instead. Updates the stored figures (keys
+    listed in edited_by_worker) and re-runs the pay check.
     """
     conn = get_db()
     row = conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
@@ -738,11 +809,18 @@ def payslip_recheck(payslip_id):
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
             fail(400, f"figures.{k} must be a number or null")
     figures = json.loads(row["figures_json"]) if row["figures_json"] else {}
+    for k, v in edits.items():
+        read = figures.get(k)
+        if v is not None and (not isinstance(read, (int, float)) or isinstance(read, bool)
+                              or abs(float(read) - float(v)) > 0.005):
+            fail(400, "Payslip figures come only from the photo. Take the photo again to read a line.",
+                 "figures_from_photo")
     changed = sorted(k for k, v in edits.items() if figures.get(k) != v)
     figures.update(edits)
     figures["edited_by_worker"] = sorted(set(figures.get("edited_by_worker") or []) | set(changed))
-    if isinstance(figures.get("missing"), list):  # a value the worker typed in is no longer missing
-        figures["missing"] = [k for k in figures["missing"] if figures.get(k) is None]
+    # A line the worker marked "not shown" is missing now (never counted as $0).
+    figures["missing"] = sorted({k for k in (figures.get("missing") or []) if figures.get(k) is None}
+                                | {k for k, v in edits.items() if v is None})
 
     worker = get_worker(conn, row["worker_id"])
     shifts = db.worker_shifts(conn, worker["id"], row["month"])

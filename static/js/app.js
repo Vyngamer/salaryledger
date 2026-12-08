@@ -168,7 +168,13 @@
             if (s.start !== item.takenAt) throw e;
           }
           if (state.openShift?.queued && state.openShift.start === item.takenAt) state.openShift = s;
-        } catch (e) { left.push(item); }
+        } catch (e) {
+          // The server will never take this one (too old, in the future, or inside the last shift): drop it.
+          if (["checkin_too_old", "checkin_overlaps", "time_in_future"].includes(e.code)) {
+            if (state.openShift?.queued && state.openShift.start === item.takenAt) state.openShift = null;
+            toast(errText(e), 5000);
+          } else left.push(item);
+        }
       }
       state.queue = left;
     } finally { flushing = false; }
@@ -1308,6 +1314,9 @@
     return first === last ? first : `${first} – ${last}`;
   }
 
+  // What else the check found (unread lines, limits); shown on both results.
+  const flagsCard = (c) => c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(t("flag_" + f) === "flag_" + f ? f : t("flag_" + f))}</div>`).join("")}</div>` : "";
+
   // P5 short / P5b paid right
   function showResult() {
     window.scrollTo(0, 0);
@@ -1315,9 +1324,12 @@
     $("#topbar").hidden = true; setTab(null);
     saveCheck(pay.month, { status: isShort(c) ? "short" : "paid_right", owed: Number(c.owed) || 0 });
     if (!isShort(c)) {
+      // "unknown": nothing short in the lines that were read, but a line was unread or the law's overtime rules
+      // don't cover this salary, so the app does not say "paid right".
+      const unsure = c.status === "unknown";
       main.innerHTML = `
         <div class="done-ic">✓</div>
-        <div><h1>${t("ps_right_title")}</h1>${biLine("ps_right_title")}<p class="muted small">${m} · ${t("ps_right_sub")}</p></div>
+        <div><h1>${t(unsure ? "ps_unknown_title" : "ps_right_title")}</h1>${biLine(unsure ? "ps_unknown_title" : "ps_right_title")}<p class="muted small">${m} · ${t(unsure ? "ps_unknown_sub" : "ps_right_sub")}</p></div>
         <div class="card sum">
           <div class="r head"><b>${t("ps_adds_up")}</b></div>
           <div class="r"><span>${t("fig_basic_pay")}</span><b>${money(r.basic_pay ?? figVal("basic_pay"))}</b></div>
@@ -1329,6 +1341,7 @@
           <div class="r paid"><span>${t("ps_payslip_says")}</span><b>${money(figVal("total_paid"))} ✓</b></div>
         </div>
         <p class="tiny">${t("ps_rate_note", { hourly: money(r.hourly), basic: roundDollars(r.basic_pay ?? figVal("basic_pay")) })}</p>
+        ${flagsCard(c)}
         <div class="ob-foot sticky"><button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button></div>`;
       return;
     }
@@ -1351,7 +1364,7 @@
         <div class="r total"><b>${t("total")}</b><b>${money(figVal("total_paid"))}</b><b>${money(r.total)}</b></div>
       </div>
       <div class="ps-note">${otDiff ? t("ps_ot_note", { h: r.ot_hours, n: r.shifts, rate: money(r.ot_rate), pay: money(r.ot_pay) }) : t("ps_gen_note", { n: r.shifts })}</div>
-      ${c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(t("flag_" + f) === "flag_" + f ? f : t("flag_" + f))}</div>`).join("")}</div>` : ""}
+      ${flagsCard(c)}
       <div class="row between ps-links"><button class="link-btn u" id="seeShifts">${t("ps_see_shifts", { month: monthOnly(pay.month) })}</button><button class="link-btn u" id="wrong">${t("ps_details_wrong")}</button></div>
       ${API.MOCK ? "" : `<button class="btn white" id="exportTs">${t("ts_export_proof")}</button>`}
       <div class="ob-foot sticky"><button class="btn primary" id="raise">${withL2(t("ps_raise"), "ps_raise")}</button></div>`;

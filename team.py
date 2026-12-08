@@ -221,6 +221,15 @@ def build_alerts(conn, employer, boss, now):
         elif s is None and now.weekday() != 6:  # Sunday is the rest day
             out.append(alert("notin", "grey", w, f"{name} hasn't checked in today", "No check-in yet", None, {},
                              id=f"notin-{w['id']}-{today}"))
+        # The very same selfie photo as an earlier shift: someone may be checking in for the worker.
+        since = (now - timedelta(days=LAPSED_DAYS)).date().isoformat()
+        for r in conn.execute("SELECT * FROM shifts WHERE worker_id=? AND start>=? AND "
+                              "(selfie_sha256 IS NOT NULL OR end_selfie_sha256 IS NOT NULL) ORDER BY start",
+                              (w["id"], since)).fetchall():
+            if db.selfie_reused(conn, dict(r)):
+                out.append(alert("selfie", "amber", w, f"{name} sent the same selfie photo as before",
+                                 f"{r['start'][:10]} · ask to see them on site", None, {"date": r["start"][:10]},
+                                 id=f"selfie-{r['id']}", shift_id=r["id"]))
         ot = month_ot(conn, w["id"], month)
         if ot >= cap - 8:
             out.append(alert("ot72", "amber", w, f"{name}'s overtime near the {cap:g} h limit", f"{ot:g}h this month",

@@ -297,8 +297,34 @@ window.Team = (function () {
     $("#add").onclick = () => siteEditor(null, W);
     document.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => siteEditor(W.sites.find((s) => String(s.id) === b.dataset.edit), W));
     document.querySelectorAll("[data-day]").forEach((b) => b.onclick = () => sendForDay(W, Number(b.dataset.day)));
+    drawSitesMap(W);
   }
+  // Real OneMap map (street map + land lots, each site outlined in blue) when it can load; the drawn map otherwise.
+  let siteFocus = null; // the site the map is zoomed to, kept while the screen repaints
   function sitesMap(W) {
+    if (!window.SaksiMap?.usable() || !W.sites.length) return drawnSites(W);
+    const pick = (id, label) => `<button class="tm-map-chip" data-focus="${id}">${label}</button>`;
+    return `<div class="card tm-map"><div class="tm-map-live" id="sitesMap" role="img" aria-label="${t("tm_sites")}"></div>
+      ${W.sites.length > 1 ? `<div class="tm-map-pick">${W.sites.map((s) => pick(s.id, esc(s.name))).join("")}</div>` : ""}</div>`;
+  }
+  function drawSitesMap(W) {
+    if (!document.getElementById("sitesMap")) return;
+    if (siteFocus != null && !W.sites.some((s) => String(s.id) === String(siteFocus))) siteFocus = null;
+    // One site at a time: sites can be across the island, and OneMap's tiles stop at zoom 11 (too close to fit them all on a phone)
+    if (siteFocus == null) siteFocus = W.sites[0].id;
+    const list = W.sites.map((s) => ({ id: s.id, name: esc(s.name), lat: s.lat, lng: s.lng, radius_m: s.radius_m,
+      boundary: s.shape === "polygon" ? s.boundary : null,
+      pins: s.passes.filter((p) => p.date === W.today).map((p) => esc(first(W.workers.find((w) => w.id === p.worker_id)?.name))) }));
+    const fallback = () => { const el = document.getElementById("sitesMap")?.closest(".tm-map"); if (el) el.outerHTML = drawnSites(W); };
+    const m = SaksiMap.sites("sitesMap", { sites: list, focus: siteFocus, onFail: fallback });
+    if (!m) return fallback();
+    const mark = () => document.querySelectorAll("[data-focus]").forEach((b) => b.classList.toggle("on", b.dataset.focus === String(siteFocus)));
+    mark();
+    document.querySelectorAll("[data-focus]").forEach((b) => b.onclick = () => {
+      siteFocus = b.dataset.focus; m.show(siteFocus); mark();
+    });
+  }
+  function drawnSites(W) {
     const pos = W.sites.map((s, i) => ({ s, x: 70 + i * 160, y: 80 }));
     return `<div class="card tm-map"><svg viewBox="0 0 300 160" role="img" aria-label="${t("tm_sites")}">
       <rect width="300" height="160" fill="#EEF0EE"/><path d="M0 120 C80 104 160 140 300 112" stroke="#BFD7E8" stroke-width="14" fill="none"/><path d="M0 30 L300 40 M120 0 L132 160" stroke="#fff" stroke-width="9"/>

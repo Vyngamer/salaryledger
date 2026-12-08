@@ -644,6 +644,11 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .sk-pin b { font-size: 9px; font-weight: 700; }
 .sk-pin span { position: absolute; top: 27px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 10px; font-weight: 600; color: #2D3B37; background: rgba(255,255,255,.88); padding: 0 4px; border-radius: 4px; }
 .tm-map p { margin-top: 6px; }
+.sk-site span { position: absolute; transform: translate(-50%, calc(-100% - 6px)); white-space: nowrap; font-size: 11px; font-weight: 700; color: #1E2FA8; background: rgba(255,255,255,.9); padding: 1px 6px; border-radius: 5px; box-shadow: 0 1px 2px rgba(15,26,23,.2); }
+.sk-pin.day { background: #1F6FA8; }
+.tm-map-pick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.tm-map-chip { font: inherit; font-size: 12px; font-weight: 600; border: 1px solid #D5DAD7; background: #fff; color: #2D3B37; border-radius: 999px; padding: 5px 11px; cursor: pointer; }
+.tm-map-chip.on { background: #2F4BE0; border-color: #2F4BE0; color: #fff; }
 .tm-x { border: 0; background: none; font-size: 24px; cursor: pointer; color: var(--ink-3); }
 .tm-who-card { display: flex; gap: 10px; align-items: center; background: var(--ground); border-radius: 12px; padding: 10px 12px; }
 .tm-in { display: block; width: 100%; border: 1.5px solid var(--line); border-radius: 10px; padding: 11px 12px; background: #fff; font-size: 15px; margin-top: 6px; }

@@ -10,8 +10,9 @@ window.SaksiMap = (function () {
   const ATTR = '<img src="https://www.onemap.gov.sg/web-assets/images/logo/om_logo.png" style="height:20px;width:20px;vertical-align:middle" alt="">&nbsp;'
     + '<a href="https://www.onemap.gov.sg/" target="_blank" rel="noopener noreferrer">OneMap</a>&nbsp;&copy;&nbsp;contributors&nbsp;&#124;&nbsp;'
     + '<a href="https://www.sla.gov.sg/" target="_blank" rel="noopener noreferrer">Singapore Land Authority</a>';
+  const LOTS = "https://www.onemap.gov.sg/maps/tiles/LandLot/{z}/{x}/{y}.png"; // land lots, laid over the street map
   const SG = [[1.13, 103.55], [1.50, 104.10]]; // OneMap covers Singapore only
-  const COLOR = { in: "#0B6B50", out: "#B3261E", wait: "#7C8884" };
+  const COLOR = { in: "#0B6B50", out: "#B3261E", wait: "#7C8884", site: "#2F4BE0" };
   let failed = false; // tiles did not load once: use the drawn map for the rest of this visit
   const maps = new Map(); // element id -> Leaflet map, so a repaint removes the old one first
 
@@ -116,10 +117,47 @@ window.SaksiMap = (function () {
     return map;
   }
 
+  // Manager's Work sites screen: OneMap's street map with its land-lot map laid over it (lot lines and
+  // lot numbers, as on OneMap's Land Query), and each site outlined in blue. Pins for workers sent there
+  // for the day sit at the site's centre (where they are is not known here). sites: [{id, name, lat, lng,
+  // radius_m, boundary, pins: [label]}], name and labels already HTML-escaped.
+  // Returns { show(siteId) } to zoom to one site (null: fit them all), or null when there is no map.
+  function sites(id, opts) {
+    try { return drawSites(id, opts); } catch (e) { console.error("[saksi] map", e); drop(id); return null; }
+  }
+  function drawSites(id, { sites: list, focus, onFail }) {
+    const all = list.filter(hasPoint);
+    if (!all.length) return null;
+    const map = base(id, onFail);
+    if (!map) return null;
+    L.tileLayer(LOTS, { detectRetina: true, maxZoom: 19, minZoom: 11, opacity: 0.45 }).addTo(map);
+    const each = new Map();
+    let every = null;
+    all.forEach((s) => {
+      const shape = siteShape(s, COLOR.site);
+      shape.layer.setStyle({ dashArray: null, weight: 3, fillOpacity: 0.18 });
+      shape.layer.addTo(map);
+      L.marker([shape.bounds.getNorth(), s.lng], { icon: L.divIcon({ className: "sk-site", html: `<span>${s.name}</span>`, iconSize: [0, 0] }),
+        interactive: false, keyboard: false }).addTo(map);
+      (s.pins || []).forEach((label, i) => {
+        const icon = L.divIcon({ className: "sk-pin day", html: `<b></b><span>${label}</span>`, iconSize: [16, 16], iconAnchor: [8, 8 - i * 22] });
+        L.marker([s.lat, s.lng], { icon, interactive: false, keyboard: false }).addTo(map);
+      });
+      each.set(String(s.id), shape.bounds);
+      every = every ? every.extend(shape.bounds) : L.latLngBounds(shape.bounds.getSouthWest(), shape.bounds.getNorthEast());
+    });
+    const show = (siteId) => {
+      const b = (siteId != null && each.get(String(siteId))) || every;
+      map.fitBounds(b, { paddingTopLeft: [36, 50], paddingBottomRight: [36, 30], maxZoom: 18 }); // top: room for the name
+    };
+    show(focus ?? null);
+    return { show };
+  }
+
   function drop(id) { maps.get(id)?.remove(); maps.delete(id); }
 
   // Remove any map still drawn (called when the screen changes).
   function clear() { maps.forEach((m) => m.remove()); maps.clear(); }
 
-  return { usable, checkin, live, clear };
+  return { usable, checkin, live, sites, clear };
 })();

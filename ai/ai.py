@@ -16,9 +16,13 @@ Who does what:
     SAKSI_MODEL=saksi-reader
     GEMINI_API_KEY=...        GEMINI_MODEL=gemini-3.5-flash-lite
     DEMO_MODE=false
+    AI_TIMEOUT=20             seconds for one HTTP call
+    AI_BUDGET=45              seconds for a whole public call, retries included
 Standard library only (urllib). No google-genai.
 """
 import base64
+import contextvars
+import functools
 import json
 import mimetypes
 import os
@@ -30,7 +34,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPTS = os.path.join(HERE, "prompts")
 DEMO = os.path.join(HERE, "demo_answers")
 LOG = os.path.join(HERE, "logs", "ai_errors.log")
-TIMEOUT = int(os.environ.get("AI_TIMEOUT", "60"))
+# Time limits, read at call time so a .env loaded after import still applies.
+#   AI_TIMEOUT: seconds for one HTTP call (default 20)
+#   AI_BUDGET : seconds for a whole extract_payslip / transcribe / summarise_case call,
+#               retries included (default 45, under the app's 60 s wait)
+_deadline = contextvars.ContextVar("ai_deadline", default=None)
 
 PAYSLIP_KEYS = ["month", "basic", "ot_hours", "ot_pay", "rest_days_worked",
                 "rest_day_pay", "deductions", "net"]
@@ -58,10 +66,37 @@ def _demo(name):
         return json.load(f)
 
 
+def _remaining():
+    d = _deadline.get()
+    return None if d is None else d - time.monotonic()
+
+
+def _call_timeout():
+    per_call = float(_env("AI_TIMEOUT", "20"))
+    left = _remaining()
+    if left is None:
+        return per_call
+    if left < 2:
+        raise AIError("time budget used up")
+    return min(per_call, left)
+
+
+def _budget(fn):
+    """Give one public call AI_BUDGET seconds in total, then it falls back."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        token = _deadline.set(time.monotonic() + float(_env("AI_BUDGET", "45")))
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _deadline.reset(token)
+    return wrapper
+
+
 def _post(url, body, headers):
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Content-Type": "application/json", **headers})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+    with urllib.request.urlopen(req, timeout=_call_timeout()) as r:
         return json.load(r)
 
 
@@ -149,6 +184,7 @@ def _check_payslip(fig):
             raise AIError(f"{k}={v} outside {lo}-{hi}")
 
 
+@_budget
 def extract_payslip(image_path):
     if _env("DEMO_MODE") == "true":
         return _demo("payslip.json")
@@ -180,6 +216,7 @@ def _check_note(j):
         raise AIError(f"issue {j.get('issue')} unknown")
 
 
+@_budget
 def transcribe(audio_path, lang):
     if _env("DEMO_MODE") == "true":
         return _demo("voice.json")
@@ -231,6 +268,7 @@ def _template_summary(case):
             f"records. See the timeline and pay check items below, and review the evidence before filing.")
 
 
+@_budget
 def summarise_case(case):
     if _env("DEMO_MODE") == "true":
         return _demo("summary.json")["summary"]

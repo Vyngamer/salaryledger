@@ -1,0 +1,232 @@
+{
+  "_about": "Rahim's seeded demo case (python seed.py --full). 'model_input' is exactly what app.summary_input() sends to ai.summarise_case(); 'case' is case_builder.build() without the 143-row timeline.",
+  "model_input": {
+    "worker": {
+      "name": "Rahim Uddin",
+      "trade": "rebar worker",
+      "basic_salary": 1000.0,
+      "employer": "Sample Builders Pte Ltd",
+      "site": "Tuas Block C"
+    },
+    "period": {
+      "from": "2026-07",
+      "to": "2026-11"
+    },
+    "shifts": {
+      "total": 143,
+      "confirmed": 128,
+      "no_reply": 14,
+      "disputed": 1
+    },
+    "checks": {
+      "owed": 1720.26,
+      "items": [
+        {
+          "type": "ot_underpaid",
+          "amount": 1258.74
+        },
+        {
+          "type": "rest_day_unpaid",
+          "amount": 461.52
+        }
+      ],
+      "flags": [
+        "ot_cap_exceeded",
+        "day_over_12h"
+      ]
+    }
+  },
+  "case": {
+    "worker": {
+      "id": 3,
+      "name": "Rahim Uddin",
+      "language": "bn",
+      "trade": "rebar worker",
+      "basic_salary": 1000.0,
+      "employer": "Sample Builders Pte Ltd",
+      "site": "Tuas Block C"
+    },
+    "period": "2026-07 to 2026-11",
+    "months": [
+      {
+        "month": "2026-07",
+        "owed": 312.93,
+        "items": [
+          {
+            "kind": "unpaid_overtime",
+            "type": "ot_underpaid",
+            "hours": 30,
+            "rate": 7.8671,
+            "amount": 236.01,
+            "rule": "OT at 1.5x hourly rate",
+            "detail": "70 overtime hours logged; the payslip covers 40 at $7.8671/h"
+          },
+          {
+            "kind": "unpaid_rest_day",
+            "type": "rest_day_unpaid",
+            "days": 1,
+            "rate": 76.92,
+            "amount": 76.92,
+            "rule": "Rest day worked at employer's request = 2 days' pay (1 day's pay for up to half a normal day)",
+            "detail": "1 rest day worked (2026-07-12), daily rate $38.46"
+          }
+        ],
+        "flags": []
+      },
+      {
+        "month": "2026-08",
+        "owed": 312.93,
+        "items": [
+          {
+            "kind": "unpaid_overtime",
+            "type": "ot_underpaid",
+            "hours": 30,
+            "rate": 7.8671,
+            "amount": 236.01,
+            "rule": "OT at 1.5x hourly rate",
+            "detail": "70 overtime hours logged; the payslip covers 40 at $7.8671/h"
+          },
+          {
+            "kind": "unpaid_rest_day",
+            "type": "rest_day_unpaid",
+            "days": 1,
+            "rate": 76.92,
+            "amount": 76.92,
+            "rule": "Rest day worked at employer's request = 2 days' pay (1 day's pay for up to half a normal day)",
+            "detail": "1 rest day worked (2026-08-16), daily rate $38.46"
+          }
+        ],
+        "flags": []
+      },
+      {
+        "month": "2026-09",
+        "owed": 328.67,
+        "items": [
+          {
+            "kind": "unpaid_overtime",
+            "type": "ot_underpaid",
+            "hours": 32,
+            "rate": 7.8671,
+            "amount": 251.75,
+            "rule": "OT at 1.5x hourly rate",
+            "detail": "72 overtime hours logged; the payslip covers 40 at $7.8671/h"
+          },
+          {
+            "kind": "unpaid_rest_day",
+            "type": "rest_day_unpaid",
+            "days": 1,
+            "rate": 76.92,
+            "amount": 76.92,
+            "rule": "Rest day worked at employer's request = 2 days' pay (1 day's pay for up to half a normal day)",
+            "detail": "1 rest day worked (2026-09-13), daily rate $38.46"
+          }
+        ],
+        "flags": []
+      },
+      {
+        "month": "2026-10",
+        "owed": 405.59,
+        "items": [
+          {
+            "kind": "unpaid_overtime",
+            "type": "ot_underpaid",
+            "hours": 32,
+            "rate": 7.8671,
+            "amount": 251.75,
+            "rule": "OT at 1.5x hourly rate",
+            "detail": "72 overtime hours logged; the payslip covers 40 at $7.8671/h"
+          },
+          {
+            "kind": "unpaid_rest_day",
+            "type": "rest_day_unpaid",
+            "days": 2,
+            "rate": 76.92,
+            "amount": 153.84,
+            "rule": "Rest day worked at employer's request = 2 days' pay (1 day's pay for up to half a normal day)",
+            "detail": "2 rest days worked (2026-10-11, 2026-10-25), daily rate $38.46"
+          }
+        ],
+        "flags": []
+      },
+      {
+        "month": "2026-11",
+        "owed": 360.14,
+        "items": [
+          {
+            "kind": "unpaid_overtime",
+            "type": "ot_underpaid",
+            "hours": 36,
+            "rate": 7.8671,
+            "amount": 283.22,
+            "rule": "OT at 1.5x hourly rate",
+            "detail": "76 overtime hours logged; the payslip covers 40 at $7.8671/h"
+          },
+          {
+            "kind": "unpaid_rest_day",
+            "type": "rest_day_unpaid",
+            "days": 1,
+            "rate": 76.92,
+            "amount": 76.92,
+            "rule": "Rest day worked at employer's request = 2 days' pay (1 day's pay for up to half a normal day)",
+            "detail": "1 rest day worked (2026-11-15), daily rate $38.46"
+          }
+        ],
+        "flags": [
+          {
+            "kind": "ot_over_monthly_cap",
+            "hours": 76,
+            "cap": 72
+          },
+          {
+            "kind": "day_over_limit",
+            "shift_id": 119,
+            "date": "2026-11-10",
+            "hours": 13.0,
+            "limit": 12
+          },
+          {
+            "kind": "day_over_limit",
+            "shift_id": 128,
+            "date": "2026-11-19",
+            "hours": 13.0,
+            "limit": 12
+          },
+          {
+            "kind": "day_over_limit",
+            "shift_id": 134,
+            "date": "2026-11-26",
+            "hours": 13.0,
+            "limit": 12
+          }
+        ]
+      }
+    ],
+    "total_owed": 1720.26,
+    "owed": 1720.26,
+    "totals_by_type": {
+      "ot_underpaid": 1258.74,
+      "rest_day_unpaid": 461.52
+    },
+    "unpaid_ot_hours": 160,
+    "unpaid_rest_days": 6,
+    "flags": [
+      "ot_over_monthly_cap",
+      "day_over_limit"
+    ],
+    "needs_figures": [],
+    "evidence_strength": 92,
+    "evidence_index": {
+      "shifts_logged": 143,
+      "status_counts": {
+        "confirmed": 128,
+        "no_reply": 14,
+        "disputed": 1
+      },
+      "payslips_checked": 5,
+      "coworker_confirmations": 6
+    },
+    "statement": "Rahim Uddin worked as a rebar worker at Tuas Block C for Sample Builders Pte Ltd on a basic salary of $1,000.00. From Jul 2026 to Nov 2026, the worker's own record of 143 shifts shows work that the pay records do not cover: 160 hours of overtime ($1,258.74); 6 rest days worked ($461.52). Total owed: $1,720.26.",
+    "disclaimer": "Claim preparation summary. Not an official TADM form.",
+    "builder": "case-v1"
+  }
+}

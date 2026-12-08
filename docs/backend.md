@@ -13,9 +13,9 @@ How to run it: [README](../README.md).
 | `config.py` | Reads `.env` |
 | `seed.py` | `python seed.py` resets the demo; `--full` gives the end state (November payslip checked, case shared with TWC2) |
 | `ai/ai.py` | Haaris: Saksi Reader. Called as `ai.extract_payslip`, `ai.transcribe`, `ai.summarise_case` (`ai/__init__.py` also lets `import ai` call them directly). |
-| `rules.py`, `case_builder.py`, `templates/claim_summary.html` | **Placeholders for Fahim** (replace, don't edit): `check_pay(shifts, figures, basic)`, `build(worker, shifts, checks)`, Jinja vars `c`, `case`, `generated` |
+| `rules.py`, `case_builder.py`, `templates/claim_summary.html` | Fahim's part: the rules engine and case builder (tests in `tests/test_rules.py`): `check_pay(shifts, figures, basic)`, `build(worker, shifts, checks)`, Jinja vars `c`, `case`, `generated`. Pay settings (`NORMAL_DAY_HOURS`, `DAYS_PER_WEEK`, `WEEKLY_HOURS`, `OT_MULTIPLIER`, `PAY_TOLERANCE`) come from `.env`. |
 
-The placeholders follow the handover formulas, so the demo numbers come out right: Rahim's November payslip → **$360.14**
+The rules engine follows the handover formulas, so the demo numbers come out right: Rahim's November payslip → **$360.14**
 owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $461.52), **92%** evidence strength.
 
 ## AI (ai/ai.py)
@@ -40,9 +40,9 @@ owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $46
 - `ai/demo_answers/payslip.json` (Haaris) matches `sample_data/payslip_2026-11.png`, the photo used in the demo: 40 h overtime paid,
   $314.68, confidence 0.83, and "rest days worked" unread because that line is not on the payslip. A real Gemini read of the
   photo gives the same figures, so the result is about $360 owed whether the AI reads the photo or falls back.
-- `rules.py` (placeholder): a figure the AI could not read is **unknown, not zero**. Unread rest-day pay leaves rest days out of
+- `rules.py`: a figure the AI could not read is **unknown, not zero**. Unread rest-day pay leaves rest days out of
   the amount owed and adds the flag `rest_day_pay_unread`; unread overtime hours and pay leave overtime out (`ot_pay_unread`).
-  Once the worker types the figure in, the re-check counts it. A missing payslip (paid in cash) still counts as nothing paid.
+  Once the worker types the figure in, the re-check counts it. A missing payslip (paid in cash) counts only `amount_paid`: anything above the basic is set against overtime, then rest-day pay. Overtime compares pay, not just hours: unpaid hours plus any shortfall in what the listed hours were paid (brief's example: 72 h, $420 paid → $146.43 owed); differences under one cent are payslip rounding.
 
 ## Seed data
 

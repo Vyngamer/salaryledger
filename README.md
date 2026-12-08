@@ -2,7 +2,7 @@
 
 Saksi: the worker app (Alif), an installable phone web app (PWA) in plain HTML, CSS and JavaScript in `static/`,
 served by the Flask back end (Yisan: `app.py`, `auth.py`, `db.py`, SQLite), which calls Saksi Reader
-(Haaris: `ai/ai.py`) and the rules engine and case builder (Fahim: `rules.py`, `case_builder.py`, still placeholders).
+(Haaris: `ai/ai.py`) and the rules engine and case builder (Fahim's part: `rules.py`, `case_builder.py`; tests in `tests/test_rules.py`).
 
 ## Run it
 

@@ -1,57 +1,126 @@
-"""PLACEHOLDER for Fahim (Person E). Replace with the real case builder.
+"""Saksi case builder: puts the worker, their shifts (with status) and pay checks into one case.
 
-Interface the back end relies on:
     build(worker, shifts, checks) -> case dict (stored as JSON in cases.summary)
 
-The real version puts Haaris's AI-drafted statement inside the dict; this
-stand-in writes a plain template statement and only quotes amounts it computed.
+Every dollar figure here comes from rules.check_pay(); nothing is recomputed. The case
+carries every amount a summary may mention (total_owed, each month's owed, each item's
+amount, totals by type) and the shift counts by status, because ai.summarise_case() may
+only repeat numbers that are in the case. app.create_case() asks the AI for the statement
+(app.summary_input() turns this case into the shape the model was trained on); the
+statement below is the plain fallback.
+
+Keep the keys stable: the trained summary model learned this shape.
 """
 from collections import Counter
 
+DISCLAIMER = "Claim preparation summary. Not an official TADM form."
+BUILDER = "case-v1"
+
+OT_KINDS = ("unpaid_overtime", "ot_underpaid")
+REST_KINDS = ("unpaid_rest_day", "rest_day_unpaid")
+TYPE_OF = {"unpaid_overtime": "ot_underpaid", "unpaid_rest_day": "rest_day_unpaid"}
+BACKED = ("confirmed", "decided")
+
+
+def _type(item):
+    return item.get("type") or TYPE_OF.get(item.get("kind"), item.get("kind"))
+
+
+def _flag_name(f):
+    return f if isinstance(f, str) else (f or {}).get("kind")
+
+
+def _money(x):
+    return f"${x:,.2f}"
+
+
+def _month_name(m):
+    y, mo = m.split("-")
+    return "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[int(mo) - 1] + " " + y
+
 
 def build(worker, shifts, checks):
-    months = sorted({c.get("month") for c in checks if c.get("month")})
-    by_month = [{"month": c.get("month"), "owed": c.get("owed_total", 0),
-                 "items": c.get("items", []), "flags": c.get("flags", [])}
-                for c in sorted(checks, key=lambda c: c.get("month") or "")]
+    checks = sorted((c for c in checks if c), key=lambda c: c.get("month") or "")
+    by_month = []
+    for c in checks:
+        items = c.get("items", [])
+        owed = c.get("owed_total", c.get("owed"))
+        if owed is None:
+            owed = sum(i.get("amount", 0) for i in items)
+        by_month.append({"month": c.get("month"), "owed": round(owed, 2), "items": items,
+                         "flags": c.get("flags", [])})
+    months = [m["month"] for m in by_month if m["month"]]
     total = round(sum(m["owed"] for m in by_month), 2)
-    ot_hours = round(sum(i.get("hours", 0) for c in checks for i in c.get("items", [])
-                         if i["kind"] == "unpaid_overtime"), 2)
-    rest_days = sum(i.get("days", 0) for c in checks for i in c.get("items", [])
-                    if i["kind"] == "unpaid_rest_day")
+
+    all_items = [i for m in by_month for i in m["items"]]
+    totals = {}
+    for i in all_items:
+        t = _type(i)
+        totals[t] = round(totals.get(t, 0) + (i.get("amount") or 0), 2)
+    ot_hours = round(sum(i.get("hours", 0) for i in all_items if i.get("kind") in OT_KINDS), 2)
+    rest_days = sum(i.get("days", 0) for i in all_items if i.get("kind") in REST_KINDS)
+    rest_days = int(rest_days) if rest_days == int(rest_days) else round(rest_days, 2)
+
+    flags = []
+    for m in by_month:
+        for f in m["flags"]:
+            name = _flag_name(f)
+            if name and name not in flags:
+                flags.append(name)
+    needs_figures = [{"month": m["month"], **f} for m in by_month for f in m["flags"]
+                     if isinstance(f, dict) and str(f.get("kind", "")).endswith("_unread")]
 
     sealed = [s for s in shifts if s.get("end")]
-    status_counts = Counter(s["status"] for s in sealed)
-    backed = sum(1 for s in sealed
-                 if s["status"] in ("confirmed", "decided") or s.get("coworker_confirms", 0) > 0)
+    status_counts = Counter(s.get("status") for s in sealed)
+    backed = sum(1 for s in sealed if s.get("status") in BACKED or (s.get("coworker_confirms") or 0) > 0)
     strength = round(100 * backed / len(sealed)) if sealed else 0
 
-    timeline = [{"shift_id": s["id"], "date": s["start"][:10], "start": s["start"], "end": s["end"],
-                 "hours": s.get("hours"), "status": s["status"],
-                 "coworker_confirms": s.get("coworker_confirms", 0),
+    timeline = [{"shift_id": s.get("id"), "date": str(s["start"])[:10], "start": s["start"], "end": s["end"],
+                 "hours": s.get("hours"), "status": s.get("status"),
+                 "coworker_confirms": s.get("coworker_confirms", 0) or 0,
                  "note": s.get("note_text"), "hash": s.get("hash")} for s in sealed]
 
     period = f"{months[0]} to {months[-1]}" if months else None
-    statement = (
-        f"{worker['name']} worked as a {worker.get('trade', 'worker')} at {worker.get('site')} for "
-        f"{worker.get('employer')} on a basic salary of ${worker['basic_salary']:,.2f}. "
-        f"Between {period}, his own record shows {ot_hours:g} hours of overtime and {rest_days} rest "
-        f"days worked that his payslips do not cover, a total of ${total:,.2f}."
-    ) if months else ""
+    statement = ""
+    if months:
+        span = _month_name(months[0]) if months[0] == months[-1] else \
+            f"{_month_name(months[0])} to {_month_name(months[-1])}"
+        parts = []
+        if ot_hours:
+            parts.append(f"{ot_hours:g} hours of overtime ({_money(totals.get('ot_underpaid', 0))})")
+        if rest_days:
+            parts.append(f"{rest_days:g} rest day{'s' if rest_days != 1 else ''} worked "
+                         f"({_money(totals.get('rest_day_unpaid', 0))})")
+        if totals.get("basic_underpaid"):
+            parts.append(f"basic salary short by {_money(totals['basic_underpaid'])}")
+        found = (" that the pay records do not cover: " + "; ".join(parts)) if parts else \
+            " and the pay records checked so far cover it"
+        statement = (
+            f"{worker['name']} worked as a {worker.get('trade') or 'worker'} at {worker.get('site')} for "
+            f"{worker.get('employer')} on a basic salary of {_money(worker['basic_salary'])}. "
+            f"From {span}, the worker's own record of {len(sealed)} shifts shows work{found}. "
+            f"Total owed: {_money(total)}."
+        )
+        if needs_figures:
+            statement += " Some payslip figures could not be read and are left out until the worker types them in."
 
     return {
-        "worker": {k: worker.get(k) for k in ("id", "name", "language", "basic_salary", "employer", "site")},
+        "worker": {k: worker.get(k) for k in ("id", "name", "language", "trade", "basic_salary", "employer", "site")},
         "period": period,
         "months": by_month,
         "total_owed": total,
+        "owed": total,
+        "totals_by_type": totals,
         "unpaid_ot_hours": ot_hours,
         "unpaid_rest_days": rest_days,
+        "flags": flags,
+        "needs_figures": needs_figures,
         "evidence_strength": strength,
         "evidence_index": {"shifts_logged": len(sealed), "status_counts": dict(status_counts),
                            "payslips_checked": len(checks),
-                           "coworker_confirmations": sum(s.get("coworker_confirms", 0) for s in sealed)},
+                           "coworker_confirmations": sum(s.get("coworker_confirms", 0) or 0 for s in sealed)},
         "timeline": timeline,
         "statement": statement,
-        "disclaimer": "Claim preparation summary. Not an official TADM form.",
-        "builder": "placeholder",
+        "disclaimer": DISCLAIMER,
+        "builder": BUILDER,
     }

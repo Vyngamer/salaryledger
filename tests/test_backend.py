@@ -246,10 +246,10 @@ def test_payslip_recheck(client):
                                            "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
     assert p["check"]["owed_total"] == 360.14
-    r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": 76, "rest_day_pay": 0}})
+    r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": 76, "ot_pay": 597.90, "rest_day_pay": 0}})
     q = r.get_json()
     assert r.status_code == 200 and q["check"]["owed_total"] == 76.92
-    assert q["figures_raw"]["edited_by_worker"] == ["ot_hours"] and q["figures_raw"]["ot_hours"] == 76
+    assert q["figures_raw"]["edited_by_worker"] == ["ot_hours", "ot_pay"] and q["figures_raw"]["ot_hours"] == 76
     assert client.get(f"/api/payslips/{p['id']}").get_json()["check"]["owed_total"] == 76.92
     assert client.post(f"/api/payslips/{p['id']}/check", json={"figures": {"ot_hours": "lots"}}).status_code == 400
     assert client.post(f"/api/payslips/{p['id']}/check", json={}).status_code == 400
@@ -556,9 +556,10 @@ def test_unread_figures_in_list(client, monkeypatch):
 def test_recheck_with_app_list(client):
     p = client.post("/api/payslips", data={"worker_id": "3", "month": "2026-11", "photo": (io.BytesIO(PNG), "p.png")},
                     content_type="multipart/form-data").get_json()
-    edited = [dict(f, value=76) if f["key"] == "ot_hours" else f for f in p["figures"]]
+    fix = {"ot_hours": 76, "ot_pay": 597.90}   # 76 OT hours, paid in full at $7.8671/h
+    edited = [dict(f, value=fix[f["key"]]) if f["key"] in fix else f for f in p["figures"]]
     q = client.post(f"/api/payslips/{p['id']}/check", json={"figures": edited}).get_json()
-    assert q["check"]["owed_total"] == 76.92 and q["figures_raw"]["edited_by_worker"] == ["ot_hours"]
+    assert q["check"]["owed_total"] == 76.92 and q["figures_raw"]["edited_by_worker"] == ["ot_hours", "ot_pay"]
     assert {f["key"]: f["value"] for f in q["figures"]}["ot_hours"] == 76
     for bad in ([{"key": "salary", "value": 1}], [{"value": 1}], ["x"], {"confidence": 1}):
         r = client.post(f"/api/payslips/{p['id']}/check", json={"figures": bad})

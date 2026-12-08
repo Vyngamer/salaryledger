@@ -41,7 +41,7 @@
     {% for m in case.months %}
     <tr>
       <td>{{ m.month }}</td>
-      <td>{% for i in m["items"] %}{{ i.kind|replace('_', ' ') }}: {% if i.hours %}{{ i.hours }} h{% else %}{{ i.days }} day(s){% endif %} = ${{ "%.2f"|format(i.amount) }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+      <td>{% for i in m["items"] %}{{ i.kind|replace('_', ' ') }}: {% if i.hours %}{{ i.hours }} h{% elif i.days %}{{ i.days }} day(s){% else %}{{ i.detail }}{% endif %} = ${{ "%.2f"|format(i.amount) }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
       <td class="n">${{ "%.2f"|format(m.owed) }}</td>
     </tr>
     {% endfor %}

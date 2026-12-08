@@ -56,6 +56,14 @@ UPLOAD_DIR = _path("UPLOAD_DIR", "uploads")
 CONFIRM_HOURS = float(_get("CONFIRM_HOURS", "48"))
 OT_MONTHLY_CAP = float(_get("OT_MONTHLY_CAP", "72"))
 MAX_DAY_HOURS = float(_get("MAX_DAY_HOURS", "12"))
+# Pay rules (rules.py). Employment Act Part 4, checked on mom.gov.sg in Dec 2026:
+# hourly = 12 x basic / (52 x WEEKLY_HOURS); OT = OT_MULTIPLIER x hourly;
+# daily = 12 x basic / (52 x DAYS_PER_WEEK); hours past NORMAL_DAY_HOURS are overtime.
+NORMAL_DAY_HOURS = float(_get("NORMAL_DAY_HOURS", "8"))
+DAYS_PER_WEEK = float(_get("DAYS_PER_WEEK", "6"))
+WEEKLY_HOURS = float(_get("WEEKLY_HOURS", "44"))
+OT_MULTIPLIER = float(_get("OT_MULTIPLIER", "1.5"))
+PAY_TOLERANCE = float(_get("PAY_TOLERANCE", "0.01"))  # smaller differences are payslip rounding
 SITE_RADIUS_M = float(_get("SITE_RADIUS_M", "300"))
 TIMEZONE = _get("TIMEZONE", "Asia/Singapore")
 

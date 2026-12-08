@@ -35,8 +35,25 @@
   const money = (n) => "$" + Number(n).toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const d = (iso) => new Date(iso);
   const time = (iso) => iso ? d(iso).toLocaleTimeString("en-SG", { hour: "numeric", minute: "2-digit" }) /* short "8:02 am" in every language */ : "—";
-  const dayLabel = (iso) => d(iso).toLocaleDateString(loc(), { weekday: "long", day: "numeric", month: "short" });
-  const monthLabel = (ym) => new Date(ym + "-01T00:00").toLocaleDateString(loc(), { month: "long", year: "numeric" });
+  // Dates in the worker's language. Phones' browsers know Bengali, Tamil and Chinese date names, but Chrome has
+  // none for Burmese (it falls back to English), so Burmese names come from this table (CLDR's, with 0-9 digits).
+  const MY_DATES = {
+    month: ["ဇန်နဝါရီ", "ဖေဖော်ဝါရီ", "မတ်", "ဧပြီ", "မေ", "ဇွန်", "ဇူလိုင်", "ဩဂုတ်", "စက်တင်ဘာ", "အောက်တိုဘာ", "နိုဝင်ဘာ", "ဒီဇင်ဘာ"],
+    monthShort: ["ဇန်", "ဖေ", "မတ်", "ဧ", "မေ", "ဇွန်", "ဇူ", "ဩ", "စက်", "အောက်", "နို", "ဒီ"],
+    weekday: ["တနင်္ဂနွေ", "တနင်္လာ", "အင်္ဂါ", "ဗုဒ္ဓဟူး", "ကြာသပတေး", "သောကြာ", "စနေ"],
+  };
+  const hasDates = (code) => { try { return Intl.DateTimeFormat.supportedLocalesOf([code]).length > 0; } catch { return false; } };
+  function fmtDate(dt, opts) {
+    if (!(native() && LANG === "my" && !hasDates("my"))) return dt.toLocaleDateString(loc(), opts);
+    const parts = [];
+    if (opts.weekday) parts.push(MY_DATES.weekday[dt.getDay()]);
+    if (opts.day) parts.push(String(dt.getDate()));
+    if (opts.month) parts.push((opts.month === "long" ? MY_DATES.month : MY_DATES.monthShort)[dt.getMonth()]);
+    if (opts.year) parts.push(String(dt.getFullYear()));
+    return parts.join(" ");
+  }
+  const dayLabel = (iso) => fmtDate(d(iso), { weekday: "long", day: "numeric", month: "short" });
+  const monthLabel = (ym) => fmtDate(new Date(ym + "-01T00:00"), { month: "long", year: "numeric" });
   const hours = (s) => s.end ? Math.max(0, (d(s.end) - d(s.start)) / 3.6e6 - (s.break_min || 0) / 60) : 0;
   const fmtH = (h) => (Math.round(h * 10) / 10).toString();
   const thisMonth = () => API.today().slice(0, 7);
@@ -208,9 +225,9 @@
     const day = profile().pay_day || 7, td = d(API.today() + "T00:00");
     let p = new Date(td.getFullYear(), td.getMonth(), day);
     if (p <= td) p = new Date(td.getFullYear(), td.getMonth() + 1, day);
-    return { date: p, label: p.toLocaleDateString(loc(), { day: "numeric", month: "short" }), inDays: Math.round((p - td) / 864e5) };
+    return { date: p, label: fmtDate(p, { day: "numeric", month: "short" }), inDays: Math.round((p - td) / 864e5) };
   }
-  const dayShort = (iso) => d(iso).toLocaleDateString(loc(), { weekday: "short", day: "numeric" });
+  const dayShort = (iso) => fmtDate(d(iso), { weekday: "short", day: "numeric" });
   const roundDollars = (n) => "$" + Math.round(n).toLocaleString("en-SG");
 
   screens.home = async () => {
@@ -233,7 +250,7 @@
 
     main.innerHTML = `
       <div>
-        <p class="muted small">${esc(d(API.today() + "T12:00").toLocaleDateString(loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", ""))}</p>
+        <p class="muted small">${esc(fmtDate(d(API.today() + "T12:00"), { weekday: "short", day: "numeric", month: "short" }).replace(",", ""))}</p>
         <h1>${t(titleKey, { name: first })}</h1>
         ${biLine(titleKey, { name: first })}
       </div>
@@ -265,7 +282,7 @@
 
   function monthCard(all, fresh) {
     const p = profile(), tot = monthTotals(all), pay = nextPayday();
-    const monthName = d(thisMonth() + "-01T00:00").toLocaleDateString(loc(), { month: "long" });
+    const monthName = fmtDate(d(thisMonth() + "-01T00:00"), { month: "long" });
     // GUESS: the hours bar is measured against a full month of normal days (hours a day x working days in the month).
     const [y, m] = thisMonth().split("-").map(Number);
     const dim = new Date(y, m, 0).getDate();
@@ -376,7 +393,7 @@
       const a = g.from.getDate(), b = g.to, sameMonth = true;
       // show the whole Mon–Sun week for the current week, as in the design ("7–13 Dec")
       const end = g.wk === ymd(thisMon) ? new Date(thisMon.getFullYear(), thisMon.getMonth(), thisMon.getDate() + 6) : b;
-      const endTxt = end.toLocaleDateString(loc(), { day: "numeric", month: "short" });
+      const endTxt = fmtDate(end, { day: "numeric", month: "short" });
       return `${a}–${endTxt}`;
     };
     return groups.filter((g) => g.rows.length).reverse().map((g) => {
@@ -468,14 +485,49 @@
 
   function menuSheet() {
     const p = store.get("profile", {}) || {};
+    const isWorker = !p.role || p.role === "worker";
     sheet(`
-      <h2>${esc(p.name || worker.name)}</h2>
-      <button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>
+      <h2>${esc(p.name || worker?.name || "")}</h2>
+      ${isWorker ? `<button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>` : ""}
+      <button class="btn ghost" id="mLang">🌐 ${t("menu_language")} · <span lang="${LANG}">${LANG_NATIVE[LANG] || "English"}</span></button>
       ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
-      <button class="btn ghost" id="mSet">⚙ ${t("menu_settings")}</button>`, (el, close) => {
-      $("#mHelp", el).addEventListener("click", close);
+      <button class="btn ghost" id="mSet">⚙ ${t("menu_settings")}</button>
+      <button class="btn ghost danger" id="mOut">↩ ${t("menu_logout")}</button>`, (el, close) => {
+      $("#mHelp", el)?.addEventListener("click", close);
+      $("#mLang", el).onclick = () => { close(); Onboarding.langSheet(route); };
       $("#mLock", el)?.addEventListener("click", () => { close(); sessionStorage.removeItem("saksi.unlocked"); route(); });
       $("#mSet", el).onclick = () => { close(); demoPanel(); };
+      $("#mOut", el).onclick = () => { close(); logOutSheet(); };
+    });
+  }
+
+  // ---------- log out (workers, managers, directors) ----------
+  // What this phone keeps about the person signed in. The language and the demo settings stay: they belong to
+  // the phone, so the next person still sees the app in the language that was chosen.
+  const PERSONAL = ["profile", "token", "teamView", "teamMock", "openShift", "localShifts", "queue", "case", "payChecks", "pinFails"];
+  function logOutSheet() {
+    const p = store.get("profile", {}) || {};
+    const waiting = state.queue.length;
+    if (waiting) flushQueue(); // try to send them now; if that works the worker can log out next time
+    sheet(`
+      <h2>${t("logout_title")}</h2>
+      ${waiting ? `<div class="status-banner warn" style="padding:12px 14px"><div class="icon" style="font-size:20px">⚠</div><p class="small">${t("logout_queued", { n: waiting })}</p></div>`
+        : `<p class="small muted">${t(p.role && p.role !== "worker" ? "logout_body_staff" : "logout_body")}</p>
+           <button class="btn primary" id="loGo">${t("menu_logout")}</button>`}
+      <button class="btn white" id="loNo">${t("cancel")}</button>`, (el, close) => {
+      $("#loNo", el).onclick = close;
+      $("#loGo", el)?.addEventListener("click", async () => {
+        $("#loGo", el).disabled = true; $("#loGo", el).innerHTML = `<div class="spinner"></div>`;
+        try { await API.logout(); } catch { /* offline: the phone still forgets the sign-in */ }
+        PERSONAL.forEach((k) => localStorage.removeItem("saksi." + k));
+        ["saksi.unlocked", "saksi.signup"].forEach((k) => sessionStorage.removeItem(k));
+        stopCam();
+        WORKER_ID = 3; worker = null;
+        close();
+        history.replaceState(null, "", location.pathname + location.search);
+        route();
+        toast(t("logged_out"));
+      });
     });
   }
 
@@ -502,7 +554,7 @@
   const yest = () => { const x = d(API.today() + "T12:00"); x.setDate(x.getDate() - 1); return ymd(x); };
   const nowMin = () => d(API.now());
   const elapsedMin = (start) => Math.max(0, Math.round((nowMin() - d(start)) / 60000));
-  const dateLine = (iso) => d(iso).toLocaleDateString(loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+  const dateLine = (iso) => fmtDate(d(iso), { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
   const tick = (txt) => `<span class="tickl">✓ ${txt}</span>`;
 
   // Is a point inside the work site, or inside the site the manager sent the worker to for today (day pass)?
@@ -985,7 +1037,7 @@
   function shiftItem(s) {
     const dt = d(s.start);
     return `<div class="shift-item">
-      <div class="date"><div class="d">${dt.getDate()}</div><div class="w">${dt.toLocaleDateString(loc(), { weekday: "short" })}</div></div>
+      <div class="date"><div class="d">${dt.getDate()}</div><div class="w">${fmtDate(dt, { weekday: "short" })}</div></div>
       <div class="body">
         <div class="row between"><b>${time(s.start)} – ${s.end ? time(s.end) : t("now")}</b><span class="badge ${s.status}">${t("st_" + s.status)}</span></div>
         <div class="tiny">${s.end ? t("h_worked", { h: fmtH(hours(s)) }) + " · " : ""}${esc(s.site)}${s.rest_day ? " · " + t("rest_day") : ""}${s.end_set_by === "worker" ? " · " + t("set_by_you") : s.end_set_by === "manager" ? " · " + t("set_by_manager") : ""}</div>
@@ -1012,8 +1064,8 @@
   };
   // The month to check: last month (pay for a month is paid by the 7th of the next one).
   const payMonth = () => { const td = d(API.today() + "T00:00"), p = new Date(td.getFullYear(), td.getMonth() - 1, 1); return `${p.getFullYear()}-${String(p.getMonth() + 1).padStart(2, "0")}`; };
-  const monthOnly = (ym) => d(ym + "-01T00:00").toLocaleDateString(loc(), { month: "long" });
-  const dayMon = (dt) => dt.toLocaleDateString(loc(), { day: "numeric", month: "short" });
+  const monthOnly = (ym) => fmtDate(d(ym + "-01T00:00"), { month: "long" });
+  const dayMon = (dt) => fmtDate(dt, { day: "numeric", month: "short" });
   // Checks done on this phone, by month: { status, owed, raised, sent_at, reply_due }
   const payChecks = () => store.get("payChecks", {}) || {};
   const saveCheck = (m, v) => store.set("payChecks", { ...payChecks(), [m]: { ...(payChecks()[m] || {}), ...v } });
@@ -1248,6 +1300,14 @@
     $("#goOn")?.addEventListener("click", () => showResult());
   }
 
+  // "June 2026 – October 2026" in the worker's language (the server's own text is English).
+  function caseMonths(sum) {
+    const list = sum.month_list || [];
+    if (!list.length) return sum.months || "";
+    const first = monthLabel(list[0]), last = monthLabel(list[list.length - 1]);
+    return first === last ? first : `${first} – ${last}`;
+  }
+
   // P5 short / P5b paid right
   function showResult() {
     window.scrollTo(0, 0);
@@ -1377,7 +1437,7 @@
     window.scrollTo(0, 0);
     $("#topbar").hidden = true; setTab(null);
     const dir = s.raised === "director";
-    const sent = d(s.sent_at), when = `${sent.toLocaleDateString(loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(s.sent_at)}`;
+    const sent = d(s.sent_at), when = `${fmtDate(sent, { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(s.sent_at)}`;
     main.innerHTML = `
       <span class="res-ic ok big">${PI.send}</span>
       <div><h1>${dir ? t("ps_sent_director") : t("ps_sent_ngo", { ngo: esc(s.ngo || "TWC2") })}</h1>${dir ? biLine("ps_sent_director") : biLine("ps_sent_ngo", { ngo: esc(s.ngo || "TWC2") })}
@@ -1413,7 +1473,7 @@
     let ngo = null;
     main.innerHTML = `
       <div class="card stack">
-        <div class="tiny">${t("your_case", { months: esc(sum.months) })}</div>
+        <div class="tiny">${t("your_case", { months: esc(caseMonths(sum)) })}</div>
         <div class="big-num" style="color:var(--red)">${money(sum.total_owed)}</div>
         <div class="small muted">${t("case_breakdown", { h: sum.ot_unpaid_hours, ot: money(sum.ot_unpaid_amount), d: sum.rest_days_unpaid, rd: money(sum.rest_days_amount) })}</div>
       </div>
@@ -1530,7 +1590,7 @@
 
   // Shared helpers for onboarding.js
   window.Saksi = {
-    t, l2, esc, money, store, toast, sheet, setTab, setLang, route, main, $, errText, loc,
+    t, l2, esc, money, store, toast, sheet, setTab, setLang, route, main, $, errText, loc, fmtDate,
     get lang() { return LANG; },
     async signedUp(profile) {
       if (API.MOCK) localStorage.setItem("saksi.sample", "empty"); // a new user has no shifts yet (Settings can switch to the sample)

@@ -10,7 +10,7 @@ window.Team = (function () {
   const hhmm = (iso) => iso ? iso.slice(11, 16) : "—";
   const dur = (mins) => `${Math.floor(mins / 60)}h ${String(Math.round(mins % 60)).padStart(2, "0")}m`;
   const minsBetween = (a, b) => Math.max(0, (d(b) - d(a)) / 60000);
-  const dayLbl = (iso) => d(iso.slice(0, 10) + "T12:00").toLocaleDateString(S().loc(), { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
+  const dayLbl = (iso) => S().fmtDate(d(iso.slice(0, 10) + "T12:00"), { weekday: "short", day: "numeric", month: "short" }).replace(",", "");
   const COLORS = ["#B3541E", "#0B6B50", "#2D3B37", "#7C8884", "#5B4BA0", "#1F6FA8"];
   const avatar = (w, cls = "") => `<span class="tm-av ${cls}" style="background:${COLORS[(w.id || 0) % COLORS.length]}">${esc(initials(w.name))}</span>`;
   const initials = (n) => String(n || "").split(" ").map((x) => x[0]).join("").slice(0, 2).toUpperCase();

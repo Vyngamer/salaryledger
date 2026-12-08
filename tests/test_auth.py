@@ -154,6 +154,13 @@ def test_logout_ends_the_token(client):
     assert status(client, "GET", "/api/workers/3", token) == 401
 
 
+def test_manager_logout_ends_the_token(client):
+    token = staff(client, "manager")
+    assert status(client, "GET", "/api/team/summary?as=manager", token) == 200
+    assert status(client, "POST", "/api/auth/logout", token) == 200
+    assert status(client, "GET", "/api/team/summary?as=manager", token) == 401
+
+
 # --- staff login ------------------------------------------------------------------------------
 
 def test_staff_login(client):

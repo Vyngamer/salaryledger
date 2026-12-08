@@ -94,7 +94,10 @@ unless Settings → **Demo date** says otherwise. Live mode always uses the real
 
 ## Sign-up and PIN (design of 8 Dec, v3)
 
-First launch: Welcome (pick a language at the top; "I'm a worker" or "I'm a manager"; "Already signed up? Log in").
+First launch: **Choose your language** (Bengali, Tamil, Burmese, Chinese, English; tapping one shows the screen in it
+straight away; a phone set to one of them starts on it), then **What's your job?** in that language ("I'm a worker" or
+"I'm a manager"; "Already signed up? Log in"). The language can be changed later: the ▾ button on that screen, or
+Menu → Language. Burmese dates use the app's own month and day names (phone browsers have none for Burmese).
 Workers: company code + employee number (looked up on the company staff list; "Register anyway" if not found) →
 6-digit SMS code to the number on file → your pay and work (from the list, editable) → PIN, with "Use fingerprint too" →
 confirm PIN → your record (who sees what) → Home. Managers: company code + employee number → SMS code → Live tracking
@@ -102,6 +105,9 @@ confirm PIN → your record (who sees what) → Home. Managers: company code + e
 Translations in `static/i18n/*.json` are machine or Claude translations and need a native reader's check.
 Mock: company `SBPL`, worker `E10427`, manager `M00012`, director `D00001`, SMS code `123456`.
 Settings → **Start sign-up again** clears the profile.
+Menu → **Log out** (workers, managers, directors): the server forgets the sign-in token, the phone forgets the
+person (profile, shifts, cases, PIN) but keeps the language, and the app goes back to "What's your job?". It won't
+log out while check-ins made offline are still waiting to be sent.
 
 ## Manager and project director screens (design of 8 Dec)
 

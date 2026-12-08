@@ -223,6 +223,11 @@
       () => http("POST", "/api/auth/login", data),
       async () => { await sleep(700); return { worker: { id: 3, name: "Rahim Uddin", basic_monthly: 1000, hours_per_day: 8, pay_day: 7, days_per_week: 6 }, token: "mock-token" }; }),
 
+    // POST /api/auth/logout -> {ok}: the server forgets this phone's sign-in token (worker or staff).
+    logout: () => call("POST /api/auth/logout",
+      () => http("POST", "/api/auth/logout", {}, 8000),
+      async () => ({ ok: true })),
+
     // POST /api/auth/pin-reset {verify_token, pin} -> {ok}: new PIN after a "forgot PIN" SMS check
     pinReset: (verifyToken, pin) => call("POST /api/auth/pin-reset",
       () => http("POST", "/api/auth/pin-reset", { verify_token: verifyToken, pin }),

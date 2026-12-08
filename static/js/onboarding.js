@@ -106,34 +106,90 @@ window.Onboarding = (function () {
     return "d" + h.toString(16);
   }
 
-  // ---------- 0 · Welcome: language picker, I'm a worker / I'm a manager ----------
+  // ---------- 0 · Choose your language: the first thing anyone sees ----------
+  // Shown once on a new phone, before "What's your job?". Tapping a language shows this screen in it straight
+  // away, so a worker who can't read English sees their own script; Continue makes it the language of the whole
+  // app (sign-up, check-in and out, payslip, the manager screens). It can be changed later from the menu.
+  const TEXTS = {}; // code -> that language's strings, for this screen only
+  async function loadTexts() {
+    await Promise.all(LANGS.map(async ([code]) => {
+      if (!TEXTS[code]) TEXTS[code] = await fetch(`/static/i18n/${code}.json`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    }));
+  }
+  const tIn = (code, key) => (TEXTS[code] || {})[key] || (TEXTS.en || {})[key] || S().t(key);
+  // The phone's own language, if it is one of ours (a Bengali phone starts on Bengali). Otherwise nothing is
+  // picked, and the label above the list is shown in all five languages.
+  const phoneLang = () => (navigator.languages || [navigator.language || ""]).map((l) => String(l).slice(0, 2).toLowerCase())
+    .find((c) => LANGS.some(([code]) => code === c && code !== "en")) || null;
+
+  async function chooseLang() {
+    const { $, store, setLang } = S();
+    frame(`<div class="ob-brand"><span class="ob-logo">✓</span> Saksi</div><div class="spinner" id="langWait" style="margin:40px auto"></div>`);
+    await loadTexts();
+    if (!$("#langWait")) return; // another screen took over while the texts loaded
+    let pick = store.get("langChosen", false) ? S().lang : phoneLang();
+    frame(`
+      <div class="ob-brand"><span class="ob-logo">✓</span> Saksi</div>
+      <div class="ob-hero lang-hero"><h1 id="lhTitle"></h1><p class="lh-en" id="lhEn"></p><p class="muted small" id="lhSub"></p></div>
+      <p class="lang-lbl" id="lhChoose"></p>
+      <div class="stack lang-list" role="radiogroup">
+        ${LANGS.map(([code, native, en]) => `<button type="button" class="lang-opt" role="radio" data-code="${code}" lang="${code}">
+          <span class="native">${native}</span><span class="tiny">${en}</span><span class="radio"></span></button>`).join("")}
+      </div>
+      <div class="ob-foot"><button class="btn primary" id="langGo"></button><p class="tiny" style="text-align:center" id="lhVoice"></p></div>`);
+    const paint = () => {
+      const c = pick || "en";
+      $("#lhTitle").textContent = tIn(c, "lang_hero"); $("#lhTitle").lang = c;
+      $("#lhEn").textContent = c === "en" ? "" : tIn("en", "lang_hero"); $("#lhEn").hidden = c === "en";
+      $("#lhSub").textContent = tIn(c, "lang_hero_sub"); $("#lhSub").lang = c;
+      $("#lhChoose").innerHTML = pick ? S().esc(tIn(pick, "ob_choose_lang"))
+        : LANGS.map(([code]) => `<span lang="${code}">${S().esc(tIn(code, "ob_choose_lang"))}</span>`).join(" · ");
+      $("#lhVoice").textContent = tIn(c, "ob_voice_any");
+      const go = $("#langGo"); go.disabled = !pick;
+      go.textContent = c === "en" ? tIn("en", "continue") : `${tIn(c, "continue")} · ${tIn("en", "continue")}`;
+      document.querySelectorAll(".lang-list .lang-opt").forEach((b) => {
+        b.classList.toggle("on", b.dataset.code === pick); b.setAttribute("aria-checked", String(b.dataset.code === pick));
+      });
+    };
+    document.querySelectorAll(".lang-list .lang-opt").forEach((b) => b.onclick = () => { pick = b.dataset.code; paint(); });
+    $("#langGo").onclick = async () => {
+      if (!pick) return;
+      await setLang(pick); store.set("showL2", true); store.set("langChosen", true);
+      welcome();
+    };
+    paint();
+  }
+
+  // ---------- 1 · What's your job? I'm a worker / I'm a manager ----------
   // Sign-up is by company code + employee number from the company's staff list; the role comes from that list.
   function welcome() {
     const { t, lang, $ } = S();
     const cur = LANGS.find(([c]) => c === lang) || LANGS[4];
     frame(`
       <div class="row between"><div class="ob-brand"><span class="ob-logo">✓</span> Saksi</div>
-        <button class="lang-pick" id="lp" lang="${cur[0]}">${cur[0] === "en" ? "EN" : `EN · ${cur[1]}`} ▾</button></div>
-      <div class="ob-hero"><h1>${t("ob_welcome_title")}</h1><p class="muted small">${t("ob_welcome_sub")}</p></div>
+        <button class="lang-pick" id="lp" lang="${cur[0]}" aria-label="${t("ob_choose_lang")}">${cur[0] === "en" ? "EN" : cur[1]} ▾</button></div>
+      <div class="ob-hero"><h1>${t("ob_job_title")}</h1><p class="muted small">${t("ob_job_sub")}</p></div>
       <button class="role-card dark" id="asWorker"><span class="ri">👷</span><span><b>${t("ob_im_worker")}</b><span class="tiny">${t("ob_im_worker_sub")}</span></span></button>
       <button class="role-card" id="asManager"><span class="ri">✓</span><span><b>${t("ob_im_manager")}</b><span class="tiny">${t("ob_im_manager_sub")}</span></span></button>
       <div class="ob-foot">
         <div class="card tight row tiny" style="align-items:flex-start"><span>🔒</span><span>${t("ob_staff_only")}</span></div>
         <p class="tiny" style="text-align:center">${t("ob_already")} <button class="link-btn u" id="login">${t("ob_login")}</button></p>
       </div>`);
-    $("#lp").onclick = langSheet;
+    $("#lp").onclick = () => langSheet(welcome);
     $("#asWorker").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "worker" }); staff("worker"); };
     $("#asManager").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "manager" }); staff("manager"); };
     $("#login").onclick = () => { draft.clear(); draft.set({ language: S().lang, role: "worker", login: true }); staff("worker"); };
   }
-  function langSheet() {
-    const { t, sheet, setLang, lang } = S();
+  // Change the language later: the EN ▾ button on "What's your job?" and Language in the app menu.
+  // then() redraws the screen underneath in the new language.
+  function langSheet(then) {
+    const { t, sheet, setLang, lang, store } = S();
     sheet(`<h2>${t("ob_choose_lang")}</h2><div class="stack" style="gap:8px">
       ${LANGS.map(([code, native, en]) => `<button type="button" class="lang-opt ${lang === code ? "on" : ""}" data-code="${code}" lang="${code}">
         <span class="native">${native}</span><span class="tiny">${en}</span><span class="radio"></span></button>`).join("")}</div>
       <p class="tiny" style="text-align:center">${t("ob_voice_any")}</p>`, (el, close) => {
       el.querySelectorAll(".lang-opt").forEach((b) => b.onclick = async () => {
-        await setLang(b.dataset.code); localStorage.setItem("saksi.showL2", "true"); close(); welcome();
+        await setLang(b.dataset.code); store.set("showL2", true); store.set("langChosen", true); close(); then?.();
       });
     });
   }
@@ -219,7 +275,7 @@ window.Onboarding = (function () {
           <span class="hint">${t("ob_basic_hint")}</span></label>
         <div class="row" style="gap:12px;align-items:flex-start">
           <div style="flex:1"><div class="lbl">${bi("ob_hours")}</div>
-            <div class="stepper"><button type="button" id="hMinus" aria-label="Fewer hours">−</button><span id="hVal">${d.hours_per_day} ${t("hours_unit")}</span><button type="button" id="hPlus" aria-label="More hours">+</button></div></div>
+            <div class="stepper"><button type="button" id="hMinus" aria-label="${t("ob_fewer_hours")}">−</button><span id="hVal">${d.hours_per_day} ${t("hours_unit")}</span><button type="button" id="hPlus" aria-label="${t("ob_more_hours")}">+</button></div></div>
           <label style="flex:1">${bi("ob_payday")}
             <select id="payday">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}" ${d.pay_day === i + 1 ? "selected" : ""}>${ord(i + 1)}</option>`).join("")}</select>
             <span class="hint">${t("ob_payday_hint")}</span></label>
@@ -570,8 +626,9 @@ window.Onboarding = (function () {
     if (d.verify_token) return setPin(d.login ? "login" : "signup"); // the PIN itself is never saved, so ask for it again
     if (d.name && d.phone) return details();
     if (d.role && d.company_code) return staff(d.role === "worker" ? "worker" : "manager");
+    if (!S().store.get("langChosen", false)) return chooseLang();
     welcome();
   }
 
-  return { start, lock };
+  return { start, lock, langSheet };
 })();

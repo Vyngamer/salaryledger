@@ -51,7 +51,7 @@ owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $46
 | worker 1 | Murugan Selvam, Tamil, phone 8000 0001 | Paid in cash, no payslip; case already shared with MWC (fills the inbox) |
 | worker 2 | Karim Hossain, phone 8000 0002 | Rahim's co-worker, no shifts (use for live tests) |
 | worker 3 | Rahim Uddin, Bengali, $1,000, Tuas Block C, phone **8000 0003** | 137 sealed shifts Jul–Nov 2026 (Nov: 3 days over 12 h, 1 `no_reply` on 6 Nov, 1 `disputed` with an open dispute on 19 Nov, voice notes on the long days) and 6 in December (3 Dec `no_reply`). Payslips Jul–Oct checked. |
-| staff 1–4 | Manager, director, TWC2 caseworker, MWC caseworker | `GET /api/staff` |
+| staff 1–4 | Manager, director, TWC2 caseworker, MWC caseworker | Sign in with usernames `manager`, `director`, `twc2`, `mwc` and `STAFF_DEMO_PASSWORD` |
 
 All names, phone numbers and employers are sample data.
 
@@ -62,6 +62,29 @@ All names, phone numbers and employers are sample data.
 - Every `python seed.py` writes a new `seed_id` (`GET /api/health`). On its next load a phone forgets its open shift, offline
   queue and shared case, and goes back to sign-up if its worker no longer exists. It also takes the server's open shift as the truth.
 - No SMS provider is connected. Codes are printed in the server console; with `SMS_DEMO_CODE` set, that code works for every phone.
+
+## Sign-in and who may see what (auth.py, guard.py)
+
+Every `/api` route needs `Authorization: Bearer <token>`, except health, the SMS code routes, sign-up
+(`POST /workers`), PIN reset and the two log-in routes. No token or a bad one → **401** `unauthorized`;
+a token that may not use the route → **403** `forbidden`. A route with no rule in `guard.RULES` is refused,
+and a test fails until it gets one. `AUTH_REQUIRED=false` turns all checks off (local testing only).
+
+| Route | Body | Returns |
+|---|---|---|
+| POST `/auth/login` | `{"phone":"80000003","pin":"4826"}` | `{worker, token}`. Wrong PIN → 401 `wrong_pin` `{tries_left}`; 5 wrong in a row → 429 `locked` `{retry_in}` for 15 min (PIN reset clears it) |
+| POST `/staff/login` | `{"username":"manager","password":"..."}` | `{staff, token, expires_at}` (12 h). Wrong → 401 `wrong_password` `{tries_left}`; 5 wrong → 429 `locked` |
+| GET `/auth/me` | | `{kind:"worker", worker}` or `{kind:"staff", staff}` |
+| POST `/auth/logout` | | `{ok}`; the token stops working |
+
+- **Worker:** only their own record. `checkin`, `POST /payslips` and `POST /cases` take the worker from the token
+  when `worker_id` is left out; another worker's id → 403. May confirm a co-worker's shift (same employer, not their own).
+- **Manager / director:** shifts, disputes and workers of their own employer (`staff.org` = `workers.employer`);
+  `GET /shifts`, `/disputes` and `/workers` are filtered to it. Only the **director** decides disputes. Never payslips or cases.
+- **Caseworker:** only workers who shared a case with their NGO (`cases.ngo` = `staff.org`): those cases (status too),
+  shifts and payslips. `GET /cases` is filtered to their NGO.
+- **Claim summary page:** `GET /cases/{id}/export?token=<token>` (a browser tab cannot send a header).
+- Not covered: `/uploads/...` files stay open (random 128-bit names); tokens are not rate-limited per IP.
 
 ## API (prefix `/api`)
 

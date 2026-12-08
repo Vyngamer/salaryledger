@@ -88,3 +88,7 @@ os.environ["GEMINI_MODEL"] = GEMINI_MODEL
 HOST = _get("HOST", "0.0.0.0")
 PORT = int(_get("PORT", "5000"))
 CORS_ORIGINS = _get("CORS_ORIGINS", "*")
+# Sign-in checks on every /api route (guard.py). false = everything open: local testing only.
+AUTH_REQUIRED = _bool("AUTH_REQUIRED", "true")
+# Password of the seeded staff accounts (manager, director, twc2, mwc). Demo data only.
+STAFF_DEMO_PASSWORD = _get("STAFF_DEMO_PASSWORD", "saksi-demo").strip() or "saksi-demo"

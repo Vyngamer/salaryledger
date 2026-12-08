@@ -130,6 +130,21 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
     created_at  TEXT NOT NULL
 );
 
+-- Staff sign-in (manager, director, caseworkers): tokens expire; only hashes are stored.
+CREATE TABLE IF NOT EXISTS staff_tokens (
+    token_hash  TEXT PRIMARY KEY,
+    staff_id    INTEGER NOT NULL REFERENCES staff(id),
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL
+);
+
+-- Wrong PIN / password counter per phone or staff username, for the lock-out.
+CREATE TABLE IF NOT EXISTS login_attempts (
+    key           TEXT PRIMARY KEY,
+    failures      INTEGER NOT NULL DEFAULT 0,
+    locked_until  TEXT
+);
+
 -- Small key/value store. seed.py writes seed_id so phones can tell the demo was reset.
 CREATE TABLE IF NOT EXISTS meta (
     key    TEXT PRIMARY KEY,
@@ -193,6 +208,13 @@ WORKER_COLUMNS = {
 }
 
 
+# Staff sign-in columns, added by migrate() so older databases get them too.
+STAFF_COLUMNS = {
+    "username": "TEXT",          # unique when set
+    "password_hash": "TEXT",     # never returned by the API
+}
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     migrate(conn)
@@ -204,10 +226,15 @@ def migrate(conn: sqlite3.Connection) -> None:
         if col not in have:
             conn.execute(f"ALTER TABLE workers ADD COLUMN {col} {kind}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_workers_phone ON workers(phone)")
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(staff)")}
+    for col, kind in STAFF_COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE staff ADD COLUMN {col} {kind}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_staff_username ON staff(username)")
 
 
 def drop_all(conn: sqlite3.Connection) -> None:
-    for t in ("auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
+    for t in ("login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
         conn.execute(f"DROP TABLE IF EXISTS {t}")
 
 
@@ -329,6 +356,14 @@ def public_worker(w) -> dict:
     if w is not None:
         w.pop("pin_hash", None)
     return w
+
+
+def public_staff(s) -> dict:
+    """A staff row as the API returns it: never the password hash."""
+    s = row_dict(s)
+    if s is not None:
+        s.pop("password_hash", None)
+    return s
 
 
 def shift_out(conn, row) -> dict:

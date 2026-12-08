@@ -23,6 +23,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATABASE_PATH", tmp_path / "test.db")
     monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(seed, "SAMPLE_DIR", tmp_path / "sample")
+    # These tests cover what each route does; tests/test_auth.py covers who may call it.
+    monkeypatch.setattr(config, "AUTH_REQUIRED", False)
     seed.main(full=False)
     app.config["TESTING"] = True
     with app.test_client() as c:

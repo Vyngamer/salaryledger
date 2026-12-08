@@ -14,6 +14,7 @@ from werkzeug.exceptions import HTTPException
 import config  # first: loads .env into the environment that ai/ai.py reads
 import case_builder
 import db
+import guard
 import rules
 from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
 from auth import auth_bp, token_worker_id
@@ -57,6 +58,25 @@ def cors(resp):
 def preflight():
     if request.method == "OPTIONS":
         return app.make_default_options_response()
+
+
+@app.before_request
+def sign_in_check():
+    """401 without a valid token, 403 when this caller may not use this route (guard.py)."""
+    guard.check(get_db())
+
+
+def who():
+    """The signed-in caller (guard.py), or None when AUTH_REQUIRED is off."""
+    return g.get("who")
+
+
+def staff_org(*roles):
+    """The caller's organisation when they are staff with one of these roles, else None."""
+    w = who()
+    if w and w["kind"] == "staff" and (not roles or w["row"]["role"] in roles):
+        return w["row"].get("org")
+    return None
 
 
 @app.errorhandler(ApiError)
@@ -177,7 +197,17 @@ def health():
 
 @app.get("/api/workers")
 def list_workers():
-    rows = get_db().execute("SELECT * FROM workers ORDER BY id")
+    """Staff: a manager or director sees their employer's workers, a caseworker the workers who
+    shared a case with their NGO."""
+    conn = get_db()
+    w = who()
+    if w and w["kind"] == "staff" and w["row"]["role"] == "caseworker":
+        rows = conn.execute("SELECT * FROM workers WHERE id IN (SELECT worker_id FROM cases WHERE ngo=?) "
+                            "ORDER BY id", (w["row"].get("org"),))
+    elif w and w["kind"] == "staff":
+        rows = conn.execute("SELECT * FROM workers WHERE employer=? ORDER BY id", (w["row"].get("org"),))
+    else:
+        rows = conn.execute("SELECT * FROM workers ORDER BY id")
     return jsonify([db.public_worker(r) for r in rows])
 
 
@@ -195,7 +225,7 @@ def worker_detail(worker_id):
 @app.get("/api/staff")
 def list_staff():
     rows = get_db().execute("SELECT * FROM staff ORDER BY id")
-    return jsonify([dict(r) for r in rows])
+    return jsonify([db.public_staff(r) for r in rows])
 
 
 # --- worker: check in / out / voice -------------------------------------------
@@ -204,7 +234,10 @@ def list_staff():
 def checkin():
     conn = get_db()
     b = body()
-    worker = get_worker(conn, num(b.get("worker_id"), "worker_id", True, int))
+    worker_id = num(b.get("worker_id"), "worker_id", cast=int) or token_worker_id(conn)
+    if worker_id is None:
+        fail(400, "worker_id is required")
+    worker = get_worker(conn, worker_id)
     lat, lng = num(b.get("lat"), "lat"), num(b.get("lng"), "lng")
     # Offline check-ins keep the time they were taken on the phone ("taken_at" is the app's name for it).
     start = time_value(b.get("start") or b.get("taken_at"), "taken_at") or db.iso(db.now())
@@ -312,6 +345,9 @@ def manager_shifts():
     sql = ("SELECT s.* FROM shifts s JOIN workers w ON w.id=s.worker_id "
            "WHERE substr(s.start,1,10)=?")
     args = [date]
+    if staff_org():  # a manager or director sees their own employer's workers only
+        sql += " AND w.employer=?"
+        args.append(staff_org())
     if request.args.get("status"):
         sql += " AND s.status=?"
         args.append(request.args["status"])
@@ -411,8 +447,14 @@ def get_dispute_row(conn, dispute_id):
 def list_disputes():
     conn = get_db()
     status = request.args.get("status")
-    rows = conn.execute("SELECT * FROM disputes" + (" WHERE status=?" if status else "") + " ORDER BY id DESC",
-                        (status,) if status else ())
+    sql, args, where = "SELECT d.* FROM disputes d JOIN shifts s ON s.id=d.shift_id JOIN workers w ON w.id=s.worker_id", [], []
+    if status:
+        where.append("d.status=?")
+        args.append(status)
+    if staff_org():  # a manager or director sees their own employer's disputes only
+        where.append("w.employer=?")
+        args.append(staff_org())
+    rows = conn.execute(sql + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY d.id DESC", args)
     return jsonify([dispute_out(conn, r) for r in rows])
 
 
@@ -706,7 +748,8 @@ def create_case():
     """
     conn = get_db()
     b = body()
-    worker = get_worker(conn, num(b.get("worker_id"), "worker_id", True, int))
+    worker = get_worker(conn, num(b.get("worker_id"), "worker_id", cast=int) or token_worker_id(conn)
+                        or num(None, "worker_id", True, int))
     ngo = (b.get("ngo") or "").strip()
     if ngo not in ("TWC2", "MWC"):
         fail(400, "ngo must be TWC2 or MWC")
@@ -749,9 +792,10 @@ def list_cases():
     conn = get_db()
     sql, args = ("SELECT c.*, w.name AS worker_name, w.language AS worker_language FROM cases c "
                  "JOIN workers w ON w.id=c.worker_id"), []
-    if request.args.get("ngo"):
+    ngo = staff_org("caseworker") or request.args.get("ngo")  # a caseworker sees their NGO's cases only
+    if ngo:
         sql += " WHERE c.ngo=?"
-        args.append(request.args["ngo"])
+        args.append(ngo)
     sql += " ORDER BY c.created_at DESC, c.id DESC"
     return jsonify([db.case_out(r, full=False) for r in conn.execute(sql, args)])
 

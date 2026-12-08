@@ -40,10 +40,20 @@ RAHIM = dict(name="Rahim Uddin", language="bn", basic_salary=1000.0, trade="reba
              employer="Sample Builders Pte Ltd", site="Tuas Block C",
              site_lat=1.3196, site_lng=103.6486, phone="+6580000003",
              hours_per_day=8, pay_day=7, days_per_week=6)
-STAFF = [("Tan Wei Ming", "manager", "Sample Builders Pte Ltd"),
-         ("Lim Hui Ling", "director", "Sample Builders Pte Ltd"),
-         ("Priya Nair", "caseworker", "TWC2"),
-         ("Daniel Ong", "caseworker", "MWC")]
+# (name, role, org, sign-in username). Every demo staff password is config.STAFF_DEMO_PASSWORD.
+STAFF = [("Tan Wei Ming", "manager", "Sample Builders Pte Ltd", "manager"),
+         ("Lim Hui Ling", "director", "Sample Builders Pte Ltd", "director"),
+         ("Priya Nair", "caseworker", "TWC2", "twc2"),
+         ("Daniel Ong", "caseworker", "MWC", "mwc")]
+_staff_hashes = {}  # hashing is slow on purpose: once per username per process
+
+
+def staff_password_hash(username):
+    from auth import hash_pin
+    key = (username, config.STAFF_DEMO_PASSWORD)
+    if key not in _staff_hashes:
+        _staff_hashes[key] = hash_pin(config.STAFF_DEMO_PASSWORD)
+    return _staff_hashes[key]
 
 # Overtime logged per month (hours over 8 net, Mon-Sat). Payslips pay 40 h each month,
 # so unpaid = 30, 30, 32, 32, 36 = 160 h. Rest days worked (Sundays), none paid: 6.
@@ -269,8 +279,9 @@ def main(full=False):
     murugan = dict(MURUGAN, id=add_worker(conn, MURUGAN))
     karim = dict(KARIM, id=add_worker(conn, KARIM))
     rahim = dict(RAHIM, id=add_worker(conn, RAHIM))
-    for name, role, org in STAFF:
-        conn.execute("INSERT INTO staff (name, role, org) VALUES (?, ?, ?)", (name, role, org))
+    for name, role, org, username in STAFF:
+        conn.execute("INSERT INTO staff (name, role, org, username, password_hash) VALUES (?, ?, ?, ?, ?)",
+                     (name, role, org, username, staff_password_hash(username)))
 
     seed_rahim(conn, rng, rahim)
     seed_rahim_december(conn, rng, rahim)
@@ -299,6 +310,8 @@ def main(full=False):
           f"Murugan (id {murugan['id']}); {len(shifts)} shifts for Rahim; chain ok={chain['ok']}")
     print(f"November check (not stored unless --full): owed ${nov['owed_total']:.2f}")
     print(f"Sample payslip photo for the demo: {sample}")
+    print("Staff sign-in (POST /api/staff/login): usernames manager, director, twc2, mwc; "
+          "password from STAFF_DEMO_PASSWORD in .env")
     conn.close()
 
 

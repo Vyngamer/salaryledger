@@ -1,0 +1,187 @@
+"""Who may call which API route. app.py runs check() before every request.
+
+Every /api route needs 'Authorization: Bearer <token>' (from sign-up, POST /api/auth/login or
+POST /api/staff/login), except the public ones in PUBLIC. A route that is not listed in RULES
+is refused, so a new route stays closed until someone decides who may use it.
+
+Who sees what:
+  worker      only their own record: shifts, payslips, cases, disputes. May confirm a
+              co-worker's shift (same employer, never their own).
+  manager     shifts and disputes of workers at their own employer (staff.org == worker.employer);
+              confirms or reports shifts. Never sees payslips or cases.
+  director    as manager, and decides disputes.
+  caseworker  only workers who shared a case with their NGO (cases.ngo == staff.org): those
+              cases, and those workers' shifts and payslips. Moves the case status along.
+
+The claim summary page (GET /api/cases/<id>/export) opens in a browser tab, which cannot send a
+header, so that one route also takes ?token=.
+
+AUTH_REQUIRED=false in .env switches all of this off (local testing only, never on a demo
+that other people can reach).
+"""
+from flask import g, request
+
+import config
+from auth import principal
+from common import fail
+
+PUBLIC = {
+    "health", "index", "service_worker", "manifest", "static", "uploads",
+    "auth.sms_send", "auth.sms_call", "auth.sms_verify", "auth.register", "auth.pin_reset",
+    "auth.worker_login", "auth.staff_login",
+}
+EMPLOYER_ROLES = ("manager", "director")
+
+
+# --- who owns what ------------------------------------------------------------
+
+def _one(conn, sql, args):
+    row = conn.execute(sql, args).fetchone()
+    return row[0] if row else None
+
+
+def worker_of_shift(conn, shift_id):
+    return _one(conn, "SELECT worker_id FROM shifts WHERE id=?", (shift_id,))
+
+
+def worker_of_payslip(conn, payslip_id):
+    return _one(conn, "SELECT worker_id FROM payslips WHERE id=?", (payslip_id,))
+
+
+def worker_of_dispute(conn, dispute_id):
+    return _one(conn, "SELECT s.worker_id FROM disputes d JOIN shifts s ON s.id=d.shift_id WHERE d.id=?",
+                (dispute_id,))
+
+
+def employer_of(conn, worker_id):
+    return _one(conn, "SELECT employer FROM workers WHERE id=?", (worker_id,))
+
+
+def body_worker_id():
+    data = request.get_json(silent=True)
+    value = (data if isinstance(data, dict) else request.form).get("worker_id")
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None  # the route itself answers 400 for a bad worker_id
+
+
+# --- checks -------------------------------------------------------------------
+
+def is_worker(who, worker_id=None):
+    return who["kind"] == "worker" and (worker_id is None or who["id"] == worker_id)
+
+
+def is_staff(who, *roles):
+    return who["kind"] == "staff" and (not roles or who["row"]["role"] in roles)
+
+
+def employer_staff(conn, who, worker_id, *roles):
+    """Manager or director (or the roles given) of this worker's employer."""
+    roles = roles or EMPLOYER_ROLES
+    return (is_staff(who, *roles) and worker_id is not None
+            and who["row"].get("org") is not None and employer_of(conn, worker_id) == who["row"]["org"])
+
+
+def caseworker_for(conn, who, worker_id):
+    """A caseworker whose NGO this worker shared a case with."""
+    return (is_staff(who, "caseworker") and worker_id is not None
+            and _one(conn, "SELECT 1 FROM cases WHERE worker_id=? AND ngo=?", (worker_id, who["row"]["org"])) == 1)
+
+
+def can_read_worker(conn, who, worker_id):
+    if worker_id is None:
+        return True  # unknown id: let the route answer 404
+    return is_worker(who, worker_id) or employer_staff(conn, who, worker_id) or caseworker_for(conn, who, worker_id)
+
+
+def owner_only(conn, who, worker_id):
+    return worker_id is None or is_worker(who, worker_id)
+
+
+def private_reader(conn, who, worker_id):
+    """Payslips: the worker, or a caseworker they shared a case with. Never the employer."""
+    return worker_id is None or is_worker(who, worker_id) or caseworker_for(conn, who, worker_id)
+
+
+def case_reader(conn, who, case_id, write=False):
+    row = conn.execute("SELECT worker_id, ngo FROM cases WHERE id=?", (case_id,)).fetchone()
+    if row is None:
+        return True  # let the route answer 404
+    caseworker = is_staff(who, "caseworker") and who["row"].get("org") == row["ngo"]
+    return caseworker if write else (caseworker or is_worker(who, row["worker_id"]))
+
+
+def coworker(conn, who, shift_id):
+    owner = worker_of_shift(conn, shift_id)
+    if owner is None:
+        return True
+    return (is_worker(who) and who["id"] != owner
+            and who["row"].get("employer") is not None and who["row"]["employer"] == employer_of(conn, owner))
+
+
+def view(name):
+    return (request.view_args or {}).get(name)
+
+
+RULES = {
+    "auth.me": lambda c, w: True,
+    "auth.logout": lambda c, w: True,
+    # workers and staff
+    "list_workers": lambda c, w: is_staff(w),                       # the route filters by employer / NGO
+    "list_staff": lambda c, w: is_staff(w),
+    "worker_detail": lambda c, w: can_read_worker(c, w, view("worker_id")),
+    "worker_shifts": lambda c, w: can_read_worker(c, w, view("worker_id")),
+    "verify": lambda c, w: can_read_worker(c, w, view("worker_id")),
+    # the worker's own actions
+    "checkin": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),
+    "checkout": lambda c, w: owner_only(c, w, worker_of_shift(c, view("shift_id"))) and is_worker(w),
+    "voice": lambda c, w: owner_only(c, w, worker_of_shift(c, view("shift_id"))) and is_worker(w),
+    "shift_detail": lambda c, w: can_read_worker(c, w, worker_of_shift(c, view("shift_id"))),
+    "coworker_confirm": lambda c, w: coworker(c, w, view("shift_id")),
+    # manager dashboard
+    "manager_shifts": lambda c, w: is_staff(w, *EMPLOYER_ROLES),    # the route filters by employer
+    "manager_confirm": lambda c, w: (employer_staff(c, w, worker_of_shift(c, view("shift_id")))
+                                     if worker_of_shift(c, view("shift_id")) is not None
+                                     else is_staff(w, *EMPLOYER_ROLES)),
+    "list_disputes": lambda c, w: is_staff(w, *EMPLOYER_ROLES),     # the route filters by employer
+    "dispute_detail": lambda c, w: can_read_worker(c, w, worker_of_dispute(c, view("dispute_id"))),
+    "dispute_reply": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_dispute(c, view("dispute_id"))),
+    "dispute_decide": lambda c, w: (employer_staff(c, w, worker_of_dispute(c, view("dispute_id")), "director")
+                                    if worker_of_dispute(c, view("dispute_id")) is not None
+                                    else is_staff(w, "director")),
+    # payslips: the worker, or their caseworker (read only)
+    "payslip_check": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),
+    "payslip_recheck": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_payslip(c, view("payslip_id"))),
+    "payslip_detail": lambda c, w: private_reader(c, w, worker_of_payslip(c, view("payslip_id"))),
+    "worker_payslips": lambda c, w: private_reader(c, w, view("worker_id")),
+    # cases: the worker and the NGO they shared it with; never the employer
+    "case_summary": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
+    "create_case": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),
+    "list_cases": lambda c, w: is_staff(w, "caseworker"),            # the route filters by NGO
+    "case_detail": lambda c, w: case_reader(c, w, view("case_id")),
+    "case_export": lambda c, w: case_reader(c, w, view("case_id")),
+    "case_status": lambda c, w: case_reader(c, w, view("case_id"), write=True),
+}
+
+
+def check(conn):
+    """Sets g.who, or answers 401 (no or bad token) / 403 (not allowed)."""
+    g.who = None
+    if request.method == "OPTIONS" or not getattr(config, "AUTH_REQUIRED", True):
+        return
+    endpoint = request.endpoint
+    if endpoint is None or endpoint in PUBLIC:
+        return  # unknown paths 404 by themselves
+    token = None
+    if endpoint == "case_export":
+        token = request.args.get("token")
+    who = principal(conn, token)
+    if who is None:
+        fail(401, "Please sign in again.", "unauthorized")
+    g.who = who
+    rule = RULES.get(endpoint)
+    if rule is None or not rule(conn, who):
+        fail(403, "You do not have access to this.", "forbidden")

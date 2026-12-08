@@ -9,6 +9,16 @@ Flow:  POST /api/auth/sms/send  -> POST /api/auth/sms/verify -> {verify_token}
 
 Signing up with a phone that already belongs to a worker (e.g. Rahim's seeded +65 8000 0003)
 signs in to that worker on the new phone: their record is kept, only the PIN and language change.
+
+Signing in again:
+       POST /api/auth/login {phone, pin} -> {worker, token}            (worker, 4-digit PIN)
+       POST /api/staff/login {username, password} -> {staff, token, expires_at}   (manager,
+            director, caseworker; the token lasts STAFF_TOKEN_HOURS)
+       GET  /api/auth/me -> {kind: "worker"|"staff", worker|staff}
+       POST /api/auth/logout -> {ok}                                    (ends this token)
+After LOGIN_TRIES wrong PINs or passwords in a row, that phone or username is locked for
+LOGIN_LOCK_MINUTES (error "locked", with retry_in seconds). Every other /api route needs
+'Authorization: Bearer <token>' (see guard.py for who may call what).
 """
 import hashlib
 import hmac
@@ -16,7 +26,7 @@ import re
 import secrets
 from datetime import timedelta
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, g, jsonify, request
 
 import config
 import db
@@ -29,6 +39,9 @@ RESEND_AFTER = 60          # seconds before a new code can be sent
 CODE_TRIES = 3
 VERIFY_TTL = timedelta(minutes=30)
 LANGUAGES = ("bn", "ta", "my", "zh", "en")
+LOGIN_TRIES = 5            # wrong PINs / passwords in a row before a lock-out (the app's PIN_TRIES)
+LOGIN_LOCK = timedelta(minutes=15)
+STAFF_TOKEN_TTL = timedelta(hours=12)
 
 
 # --- helpers -------------------------------------------------------------------
@@ -48,9 +61,24 @@ def sha(text):
 
 
 def hash_pin(pin):
+    """Salted PBKDF2 hash of a PIN or a staff password."""
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 200_000).hex()
     return f"pbkdf2_sha256$200000${salt}${digest}"
+
+
+# Compared against when the phone or username does not exist, so both cases take the same time.
+_DUMMY_HASH = hash_pin("0000")
+
+
+def check_pin(pin, stored):
+    """True if `pin` (or password) matches a hash_pin() value."""
+    try:
+        algo, rounds, salt, digest = (stored or _DUMMY_HASH).split("$")
+        test = hashlib.pbkdf2_hmac("sha256", str(pin).encode(), bytes.fromhex(salt), int(rounds)).hex()
+    except (ValueError, TypeError):
+        return False
+    return bool(stored) and algo == "pbkdf2_sha256" and hmac.compare_digest(test, digest)
 
 
 def valid_pin(value):
@@ -60,14 +88,59 @@ def valid_pin(value):
     return pin
 
 
+def bearer_token():
+    """The request's 'Authorization: Bearer <token>', or None."""
+    header = request.headers.get("Authorization", "")
+    if header.startswith("Bearer ") and header[7:].strip():
+        return header[7:].strip()
+    return None
+
+
+def principal(conn, token=None):
+    """Who is calling: {"kind": "worker", "id", "row"} or {"kind": "staff", ...}, or None."""
+    token = token or bearer_token()
+    if not token:
+        return None
+    h = sha(token)
+    row = conn.execute("SELECT w.* FROM auth_tokens t JOIN workers w ON w.id=t.worker_id "
+                       "WHERE t.token_hash=?", (h,)).fetchone()
+    if row:
+        return {"kind": "worker", "id": row["id"], "row": dict(row)}
+    row = conn.execute("SELECT s.* FROM staff_tokens t JOIN staff s ON s.id=t.staff_id "
+                       "WHERE t.token_hash=? AND t.expires_at > ?", (h, db.iso(db.now()))).fetchone()
+    if row:
+        return {"kind": "staff", "id": row["id"], "row": dict(row)}
+    return None
+
+
 def token_worker_id(conn):
     """Worker id for the request's 'Authorization: Bearer <token>', or None."""
-    header = request.headers.get("Authorization", "")
-    if not header.startswith("Bearer "):
-        return None
-    row = conn.execute("SELECT worker_id FROM auth_tokens WHERE token_hash=?",
-                       (sha(header[7:].strip()),)).fetchone()
-    return row["worker_id"] if row else None
+    who = g.get("who") or principal(conn)
+    return who["id"] if who and who["kind"] == "worker" else None
+
+
+def _locked(conn, key):
+    row = conn.execute("SELECT * FROM login_attempts WHERE key=?", (key,)).fetchone()
+    if row and row["locked_until"] and row["locked_until"] > db.iso(db.now()):
+        wait = (db.parse_time(row["locked_until"]) - db.now()).total_seconds()
+        fail(429, "Too many wrong tries. Try again later or reset with an SMS code.", "locked",
+             retry_in=max(1, int(wait)))
+    return row
+
+
+def _wrong(conn, key, row, message, error):
+    failures = (row["failures"] if row else 0) + 1
+    if row and row["locked_until"]:  # an old lock-out has run out: count afresh
+        failures = 1
+    locked_until = db.iso(db.now() + LOGIN_LOCK) if failures >= LOGIN_TRIES else None
+    conn.execute("INSERT INTO login_attempts (key, failures, locked_until) VALUES (?, ?, ?) "
+                 "ON CONFLICT(key) DO UPDATE SET failures=excluded.failures, locked_until=excluded.locked_until",
+                 (key, failures, locked_until))
+    conn.execute("COMMIT")
+    if locked_until:
+        fail(429, "Too many wrong tries. Try again later or reset with an SMS code.", "locked",
+             retry_in=int(LOGIN_LOCK.total_seconds()))
+    fail(401, message, error, tries_left=LOGIN_TRIES - failures)
 
 
 def new_code(phone):
@@ -229,8 +302,83 @@ def pin_reset():
         if row is None:
             fail(404, "No worker has this phone number. Sign up first.", "no_worker")
         conn.execute("UPDATE workers SET pin_hash=? WHERE id=?", (hash_pin(pin), row["id"]))
+        conn.execute("DELETE FROM login_attempts WHERE key=?", ("worker:" + phone,))
         conn.execute("COMMIT")
     finally:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
+    return jsonify(ok=True)
+
+
+# --- signing in again ---------------------------------------------------------------
+
+@auth_bp.post("/api/auth/login")
+def worker_login():
+    """{phone, pin} -> {worker, token}. Errors: wrong_pin {tries_left}, locked {retry_in}."""
+    conn = get_db()
+    b = body()
+    phone = norm_phone(b.get("phone"))
+    pin = str(b.get("pin") or "")
+    key = "worker:" + phone
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = _locked(conn, key)
+        w = conn.execute("SELECT * FROM workers WHERE phone=?", (phone,)).fetchone()
+        if not check_pin(pin, w["pin_hash"] if w else None):
+            _wrong(conn, key, row, "Wrong phone number or PIN.", "wrong_pin")
+        conn.execute("DELETE FROM login_attempts WHERE key=?", (key,))
+        token = secrets.token_urlsafe(32)
+        conn.execute("INSERT INTO auth_tokens (token_hash, worker_id, created_at) VALUES (?, ?, ?)",
+                     (sha(token), w["id"], db.iso(db.now())))
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+    return jsonify(worker=db.public_worker(w), token=token)
+
+
+@auth_bp.post("/api/staff/login")
+def staff_login():
+    """{username, password} -> {staff, token, expires_at}. Errors: wrong_password {tries_left}, locked."""
+    conn = get_db()
+    b = body()
+    username = str(b.get("username") or "").strip().lower()
+    password = str(b.get("password") or "")
+    if not username or not password:
+        fail(400, "username and password are required", "bad_login")
+    key = "staff:" + username
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        row = _locked(conn, key)
+        s = conn.execute("SELECT * FROM staff WHERE username=?", (username,)).fetchone()
+        if not check_pin(password, s["password_hash"] if s else None):
+            _wrong(conn, key, row, "Wrong username or password.", "wrong_password")
+        conn.execute("DELETE FROM login_attempts WHERE key=?", (key,))
+        token = secrets.token_urlsafe(32)
+        expires = db.now() + STAFF_TOKEN_TTL
+        conn.execute("INSERT INTO staff_tokens (token_hash, staff_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                     (sha(token), s["id"], db.iso(db.now()), db.iso(expires)))
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+    return jsonify(staff=db.public_staff(s), token=token, expires_at=db.iso(expires))
+
+
+@auth_bp.get("/api/auth/me")
+def me():
+    who = g.get("who") or principal(get_db())
+    if who is None:
+        fail(401, "Please sign in again.", "unauthorized")
+    if who["kind"] == "worker":
+        return jsonify(kind="worker", worker=db.public_worker(who["row"]))
+    return jsonify(kind="staff", staff=db.public_staff(who["row"]))
+
+
+@auth_bp.post("/api/auth/logout")
+def logout():
+    conn = get_db()
+    h = sha(bearer_token() or "")
+    conn.execute("DELETE FROM auth_tokens WHERE token_hash=?", (h,))
+    conn.execute("DELETE FROM staff_tokens WHERE token_hash=?", (h,))
     return jsonify(ok=True)

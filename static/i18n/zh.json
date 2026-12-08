@@ -42,5 +42,11 @@
   "ob_err_basic_neg": "工资不能是负数。请去掉负号再输入。",
   "ob_err_basic_nan": "只能输入数字，例如 1000。",
   "ob_err_basic_zero": "工资必须大于 $0。",
-  "ob_err_basic_high": "这个金额对一个月来说太高了，请检查一下。"
+  "ob_err_basic_high": "这个金额对一个月来说太高了，请检查一下。",
+  "welcome_name": "欢迎你，{name}",
+  "my_shifts": "我的班次",
+  "no_shifts_yet": "还没有班次",
+  "good_morning": "早上好，{name}",
+  "good_afternoon": "下午好，{name}",
+  "good_evening": "晚上好，{name}"
 }

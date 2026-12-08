@@ -303,3 +303,50 @@ main:has(.ob-foot), main:has(.keypad) { padding-bottom: calc(18px + var(--safe-b
 .stats3 .tile.bad .v { color: var(--red); }
 .stats3 .tile.ok .v { color: var(--green); }
 main { padding-bottom: calc(110px + var(--safe-b)); }
+
+/* ---- Dashboard v3 (8 Dec): check-in card, How Saksi works, month card, recent shifts; My shifts page ---- */
+.topbar .bi { margin-top: 0; }
+.ci-dark { background: var(--ink); color: #fff; border-radius: 20px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.ci-dark .site { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #D5DBD9; }
+.ci-dark .site svg { width: 16px; height: 16px; }
+.ci-dark .pill { font-size: 12px; background: rgba(255,255,255,.12); color: #C9D0CE; border-radius: 999px; padding: 3px 9px; }
+.ci-dark .btn.primary { min-height: 56px; font-size: 18px; gap: 8px; }
+.how { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+.how-step { display: flex; gap: 12px; align-items: flex-start; }
+.how-step .num { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 2px; }
+.how-step b { font-size: 15px; }
+.card.month { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+.card.month h3 { font-size: 15px; }
+.bar { height: 7px; border-radius: 99px; background: #ECEEED; overflow: hidden; margin-bottom: 4px; }
+.bar span { display: block; height: 100%; border-radius: 99px; }
+.bar .g { background: var(--green); } .bar .a { background: #E39A2D; } .bar .r { background: var(--red); }
+b.amber { color: #B7791F; } b.red { color: var(--red); }
+.pay-row { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
+.pay-row .cash { color: var(--green); flex: none; display: flex; }
+.pay-row > div:nth-child(2) { flex: 1; }
+.pay-row .right { text-align: right; max-width: 45%; }
+.card.recent, .card.wk { padding: 6px 16px; }
+.card.recent > .row { padding: 10px 0 4px; }
+.card.recent h3 { font-size: 15px; }
+.see-all { font-size: 13px; color: var(--green); font-weight: 600; }
+.srow { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+.card.wk .srow:first-child { border-top: 0; }
+.srow .day { width: 58px; flex: none; font-size: 13px; color: var(--ink-2); }
+.srow .mid { flex: 1; }
+.srow .mid b { font-size: 15px; }
+.srow .ot { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.srow .ot.g { color: var(--green); } .srow .ot.a { color: #B7791F; }
+.srow.rest .day, .srow.rest .mid { color: var(--ink-3); }
+.month-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px; }
+.month-bar button { border: 0; background: var(--ground); border-radius: 10px; width: 36px; height: 36px; font-size: 18px; cursor: pointer; }
+.month-bar button:disabled { opacity: .35; }
+.totals { display: grid; grid-template-columns: repeat(3, 1fr); padding: 12px 0; text-align: center; margin-top: 14px; }
+.totals > div { display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+.totals > div:first-child { border-left: 0; }
+.totals b { font-family: var(--head); font-size: 22px; }
+.wk-head { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); margin: 16px 2px 6px; }
+.empty { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 12px 24px; }
+.empty .ic { width: 72px; height: 72px; border-radius: 20px; background: #E4E7E5; color: var(--ink-2); display: flex; align-items: center; justify-content: center; margin-bottom: 8px; }
+.pay-row b { font-size: 15px; white-space: nowrap; }
+.pay-row .right.nw { max-width: none; white-space: nowrap; flex: none; }
+.topbar .back { width: 40px; height: 40px; border-radius: 12px; background: var(--card); padding: 0; font-size: 18px; box-shadow: 0 1px 2px rgba(15,26,23,.06); flex: none; }

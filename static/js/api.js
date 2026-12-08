@@ -75,6 +75,17 @@
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
     return Math.round(2 * R * Math.asin(Math.sqrt(h)));
   }
+  // Mock only: a new sign-up starts with no shifts ("empty"); Settings can switch to the "after a few weeks" sample.
+  const sampleEmpty = () => localStorage.getItem("saksi.sample") === "empty";
+  // The date the screens treat as today. In mock mode with the sample shifts it is Sat 12 Dec 2026 (the day after the
+  // last sample shift, as in the design) unless the real date is later, or Settings sets another demo date.
+  const today = () => {
+    const real = nowLocal().slice(0, 10);
+    const dd = demo().date;
+    if (SOURCE === "mock" && dd) return dd;
+    if (SOURCE === "mock" && !sampleEmpty()) return real > "2026-12-12" ? real : "2026-12-12";
+    return real;
+  };
   const nowLocal = () => { const d = new Date(); d.setSeconds(0, 0); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
   // Mock SMS: the code is always 123456, 3 tries per code, 60 s before a new code can be sent.
@@ -117,7 +128,7 @@
       () => http("POST", "/api/auth/pin-reset", { verify_token: verifyToken, pin }),
       async () => { await sleep(500); return { ok: true }; }),
 
-    SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, demo,
+    SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, today, sampleEmpty, demo,
 
     // GUESS: not in the API list. Name and site come from here.
     worker: (id) => call("GET /api/workers/{id}",
@@ -157,7 +168,7 @@
     // GET /api/workers/{id}/shifts?month=YYYY-MM -> [Shift]
     shifts: (workerId, month) => call("GET /api/workers/{id}/shifts",
       () => http("GET", `/api/workers/${workerId}/shifts?month=${month}`),
-      async () => { await sleep(250); return (await mockFile("shifts"))[month] || []; }),
+      async () => { await sleep(250); return sampleEmpty() ? [] : (await mockFile("shifts"))[month] || []; }),
 
     // POST /api/payslips (photo, month) -> figures + missing + pay check
     payslip: (photo, month) => call("POST /api/payslips", () => {

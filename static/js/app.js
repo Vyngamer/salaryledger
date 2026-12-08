@@ -37,7 +37,10 @@
   const monthLabel = (ym) => new Date(ym + "-01T00:00").toLocaleDateString("en-SG", { month: "long", year: "numeric" });
   const hours = (s) => s.end ? Math.max(0, (d(s.end) - d(s.start)) / 3.6e6 - (s.break_min || 0) / 60) : 0;
   const fmtH = (h) => (Math.round(h * 10) / 10).toString();
-  const thisMonth = () => API.nowLocal().slice(0, 7);
+  const thisMonth = () => API.today().slice(0, 7);
+  // "12h 38m" from hours
+  const hm = (h) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };
+  const ymd = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 
   // ---------- local state ----------
   const store = {
@@ -72,10 +75,10 @@
     bind?.(bg.firstElementChild, () => bg.remove());
     return bg;
   }
-  function setTop({ title, back } = {}) {
+  function setTop({ title, back, sub } = {}) {
     $("#topbar").innerHTML = `
       ${back ? `<button class="back" aria-label="${t("back")}" data-go="${back}">←</button>` : ""}
-      ${title ? `<h2>${esc(title)}</h2>` : `<div class="brand">Saks<b>i</b></div>`}
+      ${title ? `<div><h2>${esc(title)}</h2>${sub ? `<div class="bi">${sub}</div>` : ""}</div>` : `<div class="brand">Saks<b>i</b></div>`}
       <div class="spacer"></div>
       <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>`;
     $("#demoBtn")?.addEventListener("click", demoPanel);
@@ -164,8 +167,34 @@
     mic: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`,
     stop: `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`,
     pin: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>`,
+    clock: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+    clockBig: `<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+    cash: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9.5v5M18 9.5v5"/></svg>`,
     cam: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
   };
+
+  // ---------- Today (dashboard) ----------
+  // New user (no shifts yet): "Welcome", How Saksi works, month at 0h. After a few weeks: progress bars,
+  // pay estimate and the last 3 shifts with "See all" (My shifts). Check in opens the check-in screen.
+  const profile = () => store.get("profile", {}) || {};
+  const basicPay = () => Number(profile().basic_monthly || worker.basic_monthly || 0);
+  // Employment Act: hourly basic = 12 x monthly basic / (52 x 44); overtime = 1.5 x hourly.
+  const otRate = () => (12 * basicPay()) / (52 * 44) * 1.5;
+  // GUESS at a simple rule until the rules engine answers: overtime = hours past the normal day, and every hour on a rest day.
+  const otOf = (s) => !s.end ? 0 : s.rest_day ? hours(s) : Math.max(0, hours(s) - (profile().hours_per_day || 8));
+  function monthTotals(all) {
+    const done = all.filter((s) => s.end);
+    return { worked: done.reduce((a, s) => a + hours(s), 0), ot: done.reduce((a, s) => a + otOf(s), 0), days: new Set(done.map((s) => s.start.slice(0, 10))).size };
+  }
+  // Next payday on the worker's pay day (default 7th), after today.
+  function nextPayday() {
+    const day = profile().pay_day || 7, td = d(API.today() + "T00:00");
+    let p = new Date(td.getFullYear(), td.getMonth(), day);
+    if (p <= td) p = new Date(td.getFullYear(), td.getMonth() + 1, day);
+    return { date: p, label: p.toLocaleDateString("en-SG", { day: "numeric", month: "short" }), inDays: Math.round((p - td) / 864e5) };
+  }
+  const dayShort = (iso) => d(iso).toLocaleDateString("en-SG", { weekday: "short", day: "numeric" });
+  const roundDollars = (n) => "$" + Math.round(n).toLocaleString("en-SG");
 
   screens.home = async () => {
     $("#topbar").hidden = true; setTab("home");
@@ -175,8 +204,11 @@
     let list = [];
     try { list = await API.shifts(WORKER_ID, month); } catch { /* offline: show local only */ }
     const all = mergeLocal(list, month);
+    const fresh = !all.length && !state.localShifts.length && !open; // brand-new user
     const q = state.queue.length;
     const showToggle = LANG !== "en" && LANG_NATIVE[LANG];
+    const first = esc(worker.name.split(" ")[0]);
+    const titleKey = fresh ? "welcome_name" : greetKey();
 
     main.innerHTML = `
       <div class="dash-top">
@@ -186,38 +218,167 @@
         ${showToggle ? `<button class="lang-toggle" id="langT" aria-label="${t("lang_toggle")}"><span class="${showL2() ? "" : "on"}">EN</span> / <span class="${showL2() ? "on" : ""}">${LANG_NATIVE[LANG]}</span></button>` : ""}
       </div>
       <div>
-        <p class="muted small">${esc(d(API.nowLocal()).toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }))} · ${t(greetKey(), { name: esc(worker.name.split(" ")[0]) })}</p>
-        <h1>${t(open ? "on_shift_title" : "start_shift")}</h1>
-        ${biLine(open ? "on_shift_title" : "start_shift")}
+        <p class="muted small">${esc(d(API.today() + "T12:00").toLocaleDateString("en-SG", { weekday: "short", day: "numeric", month: "short" }).replace(",", ""))}</p>
+        <h1>${t(titleKey, { name: first })}</h1>
+        ${biLine(titleKey, { name: first })}
       </div>
       ${q ? `<div class="status-banner warn"><div class="icon">⏳</div><div><h3>${t("queue_title", { n: q })}</h3><p class="small">${t("queue_body")}</p></div></div>` : ""}
-      ${open ? onShiftCard(open) : `<div class="card ci-card" id="ciCard"></div>`}
-      ${statsRow(all)}`;
+      ${open ? onShiftCard(open) : checkinCard()}
+      ${fresh ? howCard() : ""}
+      ${monthCard(all, fresh)}
+      ${fresh ? "" : recentCard(all)}`;
 
     $("#menu").onclick = menuSheet;
     $("#demoBtn").onclick = demoPanel;
     $("#langT")?.addEventListener("click", () => { store.set("showL2", !showL2()); screens.home(); });
-    if (open) bindOnShift(open); else renderCiCard();
+    if (open) bindOnShift(open);
   };
 
-  function statsRow(all) {
-    const p = store.get("profile", {}) || {};
-    const normal = p.hours_per_day || 8;
-    const total = all.reduce((a, s) => a + hours(s), 0);
-    // GUESS at a simple rule for the tile: hours past the normal day, and all hours on a rest day.
-    // The rules engine decides the real overtime.
-    const ot = all.reduce((a, s) => a + (s.rest_day ? hours(s) : Math.max(0, hours(s) - normal)), 0);
-    const confirmed = all.filter((s) => s.status === "confirmed").length;
-    const attention = all.filter((s) => s.status === "no_response" || s.status === "disputed").length;
-    const short = d(thisMonth() + "-01T00:00").toLocaleDateString("en-SG", { month: "short" });
+  function checkinCard() {
     return `
-      <div class="stats3">
-        <div class="tile"><div class="tiny">${t("hours_tile", { month: short })}</div><div class="v">${fmtH(total)}</div></div>
-        <div class="tile ${ot > 72 ? "bad" : "warn"}"><div class="tiny">${t("overtime")}</div><div class="v">${Math.round(ot)}<small> / 72h</small></div></div>
-        <div class="tile ok"><div class="tiny">${t("confirmed_tile")}</div><div class="v">${confirmed}<small> / ${all.length} ${t("days_unit")}</small></div></div>
-      </div>
-      ${attention ? `<button class="btn link" data-go="#record" style="justify-content:flex-start;padding-left:0;color:var(--amber)">⚠ ${t("need_attention", { n: attention })} →</button>` : ""}`;
+      <div class="ci-dark">
+        <div class="row between"><span class="site">${ICON.pin} ${esc(worker.site?.name || "")}</span><span class="pill">${t("not_checked_in")}</span></div>
+        <button class="btn primary" data-go="#checkin">${ICON.clock} ${withL2(t("check_in"), "check_in")}</button>
+      </div>`;
   }
+
+  function howCard() {
+    return `
+      <div class="card how">
+        <h3>${t("how_title")}</h3>
+        ${[1, 2, 3].map((n) => `<div class="how-step"><span class="num">${n}</span><div><b>${t("how_" + n)}</b><div class="tiny">${t("how_" + n + "_sub")}</div></div></div>`).join("")}
+      </div>`;
+  }
+
+  function monthCard(all, fresh) {
+    const p = profile(), tot = monthTotals(all), pay = nextPayday();
+    const monthName = d(thisMonth() + "-01T00:00").toLocaleDateString("en-SG", { month: "long" });
+    // GUESS: the hours bar is measured against a full month of normal days (hours a day x working days in the month).
+    const [y, m] = thisMonth().split("-").map(Number);
+    const dim = new Date(y, m, 0).getDate();
+    let workDays = 0; for (let i = 1; i <= dim; i++) if (new Date(y, m - 1, i).getDay() !== 0 || (p.days_per_week || 6) > 6) workDays++;
+    const fullH = (p.hours_per_day || 8) * workDays;
+    const bar = (v, max, cls) => `<div class="bar"><span class="${cls}" style="width:${Math.min(100, (v / max) * 100).toFixed(1)}%"></span></div>`;
+    const otPay = Math.round(tot.ot * otRate());
+    return `
+      <div class="card month">
+        <div class="row between"><h3>${t("month_so_far", { month: monthName })}</h3><span class="tiny">${t(tot.days === 1 ? "day_worked_1" : "days_worked", { n: tot.days })}</span></div>
+        <div class="row between small"><span class="muted">${t("hours_worked")}</span><b>${Math.round(tot.worked)}h</b></div>
+        ${bar(tot.worked, fullH, "g")}
+        <div class="row between small"><span class="muted">${t("ot_legal")}</span><b class="${tot.ot > 72 ? "red" : "amber"}">${Math.round(tot.ot)}h</b></div>
+        ${bar(tot.ot, 72, tot.ot > 72 ? "r" : "a")}
+        <div class="pay-row">
+          <span class="cash">${ICON.cash}</span>
+          ${fresh ? `
+            <div><div class="tiny">${t("basic_line", { amount: roundDollars(basicPay()) })}</div><b>${t("payday_on", { date: pay.label })}</b></div>
+            <div class="tiny right">${t("est_later")}</div>` : `
+            <div><div class="tiny">${t("payday_in", { date: pay.label, n: pay.inDays })}</div><b>${t("est_pay", { amount: roundDollars(basicPay() + otPay) })}</b></div>
+            <div class="tiny right nw">${t("basic_short", { amount: roundDollars(basicPay()) })}<br>${t("ot_short", { amount: roundDollars(otPay) })}</div>`}
+        </div>
+      </div>`;
+  }
+
+  function recentCard(all) {
+    const recent = all.filter((s) => s.end).slice(-3).reverse();
+    if (!recent.length) return "";
+    return `
+      <div class="card recent">
+        <div class="row between"><h3>${t("recent_shifts")}</h3><a href="#shifts" class="see-all">${t("see_all")}</a></div>
+        ${recent.map((s) => shiftRow(s, "g")).join("")}
+      </div>`;
+  }
+
+  // One line of a shift list: "Fri 11 | 8:02 am – 9:40 pm / 12h 38m worked | +4h 38m OT"
+  function shiftRow(s, otCls) {
+    return `<div class="srow">
+      <span class="day">${esc(dayShort(s.start))}</span>
+      <div class="mid"><b>${time(s.start)} – ${s.end ? time(s.end) : t("now")}</b><div class="tiny">${s.end ? t("worked_dur", { d: hm(hours(s)) }) : esc(s.site)}${s.rest_day ? " · " + t("rest_day") : ""}</div></div>
+      ${s.end ? `<span class="ot ${otCls}">${t("ot_dur", { d: hm(otOf(s)) })}</span>` : ""}
+    </div>`;
+  }
+
+  // ---------- My shifts ("See all") ----------
+  let shiftsMonth = null;
+  screens.shifts = async () => {
+    setTop({ title: t("my_shifts"), back: "#home", sub: l2("my_shifts") }); setTab(null);
+    const cur = thisMonth();
+    // GUESS: months the worker can page through. Mock data has Nov and Dec; live shows the last 3 months.
+    const months = [];
+    { const [y, m] = cur.split("-").map(Number); for (let i = API.MOCK ? 1 : 2; i >= 0; i--) { const dt = new Date(y, m - 1 - i, 1); months.push(ymd(dt).slice(0, 7)); } }
+    shiftsMonth = months.includes(shiftsMonth) ? shiftsMonth : cur;
+    const i = months.indexOf(shiftsMonth);
+    main.innerHTML = `
+      <div class="card month-bar">
+        <button id="prev" ${i <= 0 ? "disabled" : ""} aria-label="${t("prev_month")}">‹</button>
+        <b>${esc(monthLabel(shiftsMonth))}</b>
+        <button id="next" ${i >= months.length - 1 ? "disabled" : ""} aria-label="${t("next_month")}">›</button>
+      </div>
+      <div id="sl"><div class="card"><div class="spinner dark"></div></div></div>`;
+    $("#prev").onclick = () => { shiftsMonth = months[i - 1]; screens.shifts(); };
+    $("#next").onclick = () => { shiftsMonth = months[i + 1]; screens.shifts(); };
+    let list = [];
+    try { list = await API.shifts(WORKER_ID, shiftsMonth); } catch (e) { toast(errText(e)); }
+    const all = mergeLocal(list, shiftsMonth);
+    const tot = monthTotals(all);
+    const totals = `
+      <div class="card totals">
+        <div><b>${Math.round(tot.worked)}h</b><span class="tiny">${t("worked_lbl")}</span></div>
+        <div><b>${Math.round(tot.ot)}h</b><span class="tiny">${t("overtime_lbl")}</span></div>
+        <div><b>${tot.days}</b><span class="tiny">${t("days_lbl")}</span></div>
+      </div>`;
+    if (!all.length) {
+      $("#sl").style.cssText = "display:flex;flex-direction:column;flex:1";
+      $("#sl").innerHTML = `${totals}
+        <div class="empty">
+          <div class="ic">${ICON.clockBig}</div>
+          <h2>${t("no_shifts_yet")}</h2>${biLine("no_shifts_yet")}
+          <p class="muted">${t("no_shifts_body")}</p>
+        </div>
+        <div class="ob-foot"><button class="btn primary" data-go="#checkin">${ICON.clock} ${t("check_in_now")}</button></div>`;
+      return;
+    }
+    $("#sl").innerHTML = totals + weeks(all, shiftsMonth);
+  };
+
+  // Group a month's shifts by week (Monday to Sunday), newest first, with rest days (Sundays with no shift, up to today).
+  function weeks(all, month) {
+    const [y, m] = month.split("-").map(Number);
+    const today = API.today(), last = new Date(y, m, 0).getDate();
+    const byDay = {}; all.forEach((s) => (byDay[s.start.slice(0, 10)] ??= []).push(s));
+    const groups = [];
+    for (let day = 1; day <= last; day++) {
+      const dt = new Date(y, m - 1, day), key = ymd(dt);
+      if (key > today) break;
+      const monday = new Date(dt); monday.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
+      const wk = ymd(monday);
+      let g = groups.find((x) => x.wk === wk);
+      if (!g) groups.push(g = { wk, from: dt, to: dt, rows: [] });
+      g.to = dt;
+      if (byDay[key]) byDay[key].forEach((s) => g.rows.push(shiftRow(s, "a")));
+      else if (dt.getDay() === 0) g.rows.push(`<div class="srow rest"><span class="day">${esc(dayShort(key + "T12:00"))}</span><div class="mid tiny">${t("rest_day")}</div></div>`);
+    }
+    const tdM = d(today + "T00:00"); const thisMon = new Date(tdM); thisMon.setDate(tdM.getDate() - ((tdM.getDay() + 6) % 7));
+    const lastMon = new Date(thisMon); lastMon.setDate(thisMon.getDate() - 7);
+    const range = (g) => {
+      const a = g.from.getDate(), b = g.to, sameMonth = true;
+      // show the whole Mon–Sun week for the current week, as in the design ("7–13 Dec")
+      const end = g.wk === ymd(thisMon) ? new Date(thisMon.getFullYear(), thisMon.getMonth(), thisMon.getDate() + 6) : b;
+      const endTxt = end.toLocaleDateString("en-SG", { day: "numeric", month: "short" });
+      return `${a}–${endTxt}`;
+    };
+    return groups.filter((g) => g.rows.length).reverse().map((g) => {
+      const name = g.wk === ymd(thisMon) ? t("this_week") : g.wk === ymd(lastMon) ? t("last_week") : "";
+      return `<div class="wk-head">${name ? esc(name) + " · " : ""}${esc(range(g))}</div><div class="card wk">${g.rows.reverse().join("")}</div>`;
+    }).join("");
+  }
+
+  // ---------- Check in (selfie, optional voice note, location) ----------
+  screens.checkin = () => {
+    if (state.openShift) { location.hash = "#home"; return; }
+    setTop({ title: t("check_in"), back: "#home", sub: l2("check_in") }); setTab(null);
+    main.innerHTML = `<div class="card ci-card" id="ciCard"></div>`;
+    renderCiCard();
+  };
 
   function renderCiCard() {
     const card = $("#ciCard"); if (!card) return;
@@ -407,10 +568,9 @@
       ${voice || kind === "done" || kind === "away" ? `<div class="card"><div class="voice-row" id="voice"></div></div>` : ""}
       ${kind === "offline" && voice ? `<p class="tiny">${t("voice_offline")}</p>` : ""}
       ${kind === "unclear" ? `<button class="btn primary" id="again">${t("retake")}</button>` : `<button class="btn primary" data-go="#home" id="doneBtn">${t("done")}</button>`}`;
-    $("#again")?.addEventListener("click", () => { ci.photo = null; screens.home(); });
+    $("#again")?.addEventListener("click", () => { ci.photo = null; screens.checkin(); });
     if (kind !== "unclear") {
       resetCi();
-      $("#doneBtn").addEventListener("click", () => screens.home());
       if ($("#voice")) {
         if (voice && kind !== "offline") { ci.voice = { state: "ready", ...voice }; uploadVoice($("#voice"), s); }
         else renderVoice($("#voice"), { shift: s });
@@ -484,8 +644,6 @@
     });
   }
 
-  // Check-in now happens on the Today screen (Figma dashboard); old links land there.
-  screens.checkin = () => { location.hash = "#home"; };
 
   let recordMonth = null;
   screens.record = async () => {
@@ -726,7 +884,11 @@
       <label class="small"><b>Check-in result</b>
         <select id="dCheckin">${opt("checkin", "", "Use real location vs site")}${opt("checkin", "onsite", "Verified on site")}${opt("checkin", "away", "Away from site")}${opt("checkin", "offline", "No internet (saved for later)")}${opt("checkin", "unclear", "Photo unclear")}</select></label>
       <label class="small"><b>Payslip result</b>
-        <select id="dPay">${opt("payslip", "", "Money owed")}${opt("payslip", "correct", "Paid correctly")}${opt("payslip", "unreadable", "Photo unreadable")}</select></label>` : ""}
+        <select id="dPay">${opt("payslip", "", "Money owed")}${opt("payslip", "correct", "Paid correctly")}${opt("payslip", "unreadable", "Photo unreadable")}</select></label>
+      <label class="small"><b>Shifts</b>
+        <select id="dSample"><option value="weeks" ${API.sampleEmpty() ? "" : "selected"}>After a few weeks (sample: 10 days, 102h)</option><option value="empty" ${API.sampleEmpty() ? "selected" : ""}>New user (no shifts yet)</option></select></label>
+      <label class="small"><b>Demo date</b> <span class="tiny">(blank = 12 Dec with sample shifts, else today)</span>
+        <input id="dDate" type="date" value="${esc(dm.date || "")}" style="display:block;width:100%;margin-top:6px;padding:10px;border-radius:10px;border:1.5px solid var(--line)"></label>` : ""}
       <button class="btn primary" id="dSave">Save</button>
       <button class="btn ghost" id="dReset">Reset phone data (shifts, case, queue)</button>
       <button class="btn ghost" id="dSignup">Start sign-up again</button>`, (el, close) => {
@@ -735,14 +897,17 @@
         sessionStorage.removeItem("saksi.unlocked"); close(); route();
       };
       $("#dSave", el).onclick = () => {
-        if ($("#dCheckin", el)) store.set("demo", { checkin: $("#dCheckin", el).value, payslip: $("#dPay", el).value });
+        if ($("#dCheckin", el)) {
+          store.set("demo", { checkin: $("#dCheckin", el).value, payslip: $("#dPay", el).value, date: $("#dDate", el).value || undefined });
+          localStorage.setItem("saksi.sample", $("#dSample", el).value);
+        }
         const newSrc = $("input[name=src]:checked", el).value, newBase = $("#dBase", el).value.trim().replace(/\/$/, "");
         if (newSrc !== API.SOURCE || newBase !== API.BASE) {
           localStorage.setItem("saksi.source", newSrc);
           localStorage.setItem("saksi.apiBase", newBase);
           location.reload(); return;
         }
-        close(); toast("Saved");
+        close(); toast("Saved"); route();
       };
       $("#dReset", el).onclick = () => {
         ["openShift", "localShifts", "queue", "case"].forEach((k) => localStorage.removeItem("saksi." + k));
@@ -765,7 +930,10 @@
   window.Saksi = {
     t, l2, esc, money, store, toast, sheet, setTab, setLang, route, main, $, errText,
     get lang() { return LANG; },
-    async signedUp(profile) { WORKER_ID = profile.worker_id; await loadWorker(); location.hash = "#home"; route(); },
+    async signedUp(profile) {
+      if (API.MOCK) localStorage.setItem("saksi.sample", "empty"); // a new user has no shifts yet (Settings can switch to the sample)
+      WORKER_ID = profile.worker_id; await loadWorker(); location.hash = "#home"; route();
+    },
   };
 
   // ---------- router ----------

@@ -1,23 +1,23 @@
 {
-  "_note": "GET /api/workers/{id}/shifts?month=YYYY-MM returns the list for one month. Status values are a guess: pending, confirmed, no_response, disputed.",
+  "_note": "GET /api/workers/{id}/shifts?month=YYYY-MM returns the list for one month. Status values are a guess: pending, confirmed, no_response, disputed. December matches the 'after a few weeks' design: 10 days, 102h worked, 22h overtime (past 8h a day, 60 min break), Sunday 6 Dec rest day.",
   "2026-12": [
     {
       "id": 1,
       "worker_id": 3,
-      "site": "Tuas Block C",
-      "start": "2026-12-01T07:58",
-      "end": "2026-12-01T20:05",
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-01T07:57",
+      "end": "2026-12-01T19:35",
       "break_min": 60,
       "status": "confirmed",
-      "coworker_confirms": 2,
+      "coworker_confirms": 1,
       "note_text": null
     },
     {
       "id": 2,
       "worker_id": 3,
-      "site": "Tuas Block C",
-      "start": "2026-12-02T08:01",
-      "end": "2026-12-02T20:30",
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-02T08:00",
+      "end": "2026-12-02T18:20",
       "break_min": 60,
       "status": "confirmed",
       "coworker_confirms": 1,
@@ -26,56 +26,99 @@
     {
       "id": 3,
       "worker_id": 3,
-      "site": "Tuas Block C",
-      "start": "2026-12-03T07:55",
-      "end": "2026-12-03T21:10",
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-03T08:03",
+      "end": "2026-12-03T19:00",
       "break_min": 60,
       "status": "no_response",
       "coworker_confirms": 1,
-      "note_text": "Told to stay until 9pm to finish the slab"
+      "note_text": "Told to stay until 7pm to finish the slab"
     },
     {
       "id": 4,
       "worker_id": 3,
-      "site": "Tuas Block C",
-      "start": "2026-12-04T08:02",
-      "end": "2026-12-04T20:15",
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-04T07:59",
+      "end": "2026-12-04T20:45",
       "break_min": 60,
       "status": "disputed",
       "coworker_confirms": 1,
-      "note_text": "Told to stay until 8pm",
+      "note_text": "Told to stay until 8:45pm",
       "manager_end": "2026-12-04T17:00",
       "manager_report": "Worker left site at 5pm. Overtime was not approved."
     },
     {
       "id": 5,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-12-05T08:00",
-      "end": "2026-12-05T19:45",
+      "end": "2026-12-05T17:30",
       "break_min": 60,
       "status": "confirmed",
-      "coworker_confirms": 0,
+      "coworker_confirms": 1,
       "note_text": null
     },
     {
       "id": 6,
       "worker_id": 3,
-      "site": "Tuas Block C",
-      "start": "2026-12-06T08:04",
-      "end": "2026-12-06T16:30",
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-07T07:55",
+      "end": "2026-12-07T18:00",
+      "break_min": 60,
+      "status": "confirmed",
+      "coworker_confirms": 1,
+      "note_text": null
+    },
+    {
+      "id": 7,
+      "worker_id": 3,
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-08T08:05",
+      "end": "2026-12-08T20:15",
+      "break_min": 60,
+      "status": "confirmed",
+      "coworker_confirms": 1,
+      "note_text": null
+    },
+    {
+      "id": 8,
+      "worker_id": 3,
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-09T08:00",
+      "end": "2026-12-09T18:05",
       "break_min": 60,
       "status": "pending",
-      "coworker_confirms": 1,
-      "note_text": "Sunday. Supervisor asked us to come in",
-      "rest_day": true
+      "coworker_confirms": 0,
+      "note_text": null
+    },
+    {
+      "id": 9,
+      "worker_id": 3,
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-10T07:58",
+      "end": "2026-12-10T19:10",
+      "break_min": 60,
+      "status": "pending",
+      "coworker_confirms": 0,
+      "note_text": null
+    },
+    {
+      "id": 10,
+      "worker_id": 3,
+      "site": "Tuas South Ave 2",
+      "start": "2026-12-11T08:02",
+      "end": "2026-12-11T21:40",
+      "break_min": 60,
+      "status": "pending",
+      "coworker_confirms": 0,
+      "note_text": null
     }
   ],
   "2026-11": [
     {
       "id": 100,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-02T08:05",
       "end": "2026-11-02T20:10",
       "break_min": 60,
@@ -86,7 +129,7 @@
     {
       "id": 101,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-03T07:55",
       "end": "2026-11-03T19:40",
       "break_min": 60,
@@ -97,7 +140,7 @@
     {
       "id": 102,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-04T07:58",
       "end": "2026-11-04T19:40",
       "break_min": 60,
@@ -108,7 +151,7 @@
     {
       "id": 103,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-05T08:05",
       "end": "2026-11-05T19:30",
       "break_min": 60,
@@ -119,7 +162,7 @@
     {
       "id": 104,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-06T08:05",
       "end": "2026-11-06T20:00",
       "break_min": 60,
@@ -130,7 +173,7 @@
     {
       "id": 105,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-07T07:55",
       "end": "2026-11-07T19:10",
       "break_min": 60,
@@ -141,7 +184,7 @@
     {
       "id": 106,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-09T07:55",
       "end": "2026-11-09T19:10",
       "break_min": 60,
@@ -152,7 +195,7 @@
     {
       "id": 107,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-10T07:58",
       "end": "2026-11-10T20:30",
       "break_min": 60,
@@ -163,7 +206,7 @@
     {
       "id": 108,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-11T07:58",
       "end": "2026-11-11T20:40",
       "break_min": 60,
@@ -174,7 +217,7 @@
     {
       "id": 109,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-12T07:55",
       "end": "2026-11-12T20:15",
       "break_min": 60,
@@ -185,7 +228,7 @@
     {
       "id": 110,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-13T07:58",
       "end": "2026-11-13T19:40",
       "break_min": 60,
@@ -196,7 +239,7 @@
     {
       "id": 111,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-14T08:05",
       "end": "2026-11-14T21:15",
       "break_min": 60,
@@ -207,7 +250,7 @@
     {
       "id": 112,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-16T07:58",
       "end": "2026-11-16T20:15",
       "break_min": 60,
@@ -218,7 +261,7 @@
     {
       "id": 113,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-17T08:02",
       "end": "2026-11-17T20:00",
       "break_min": 60,
@@ -229,7 +272,7 @@
     {
       "id": 114,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-18T08:02",
       "end": "2026-11-18T20:30",
       "break_min": 60,
@@ -240,7 +283,7 @@
     {
       "id": 115,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-19T08:05",
       "end": "2026-11-19T19:40",
       "break_min": 60,
@@ -251,7 +294,7 @@
     {
       "id": 116,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-20T08:05",
       "end": "2026-11-20T20:10",
       "break_min": 60,
@@ -262,7 +305,7 @@
     {
       "id": 117,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-21T08:02",
       "end": "2026-11-21T19:00",
       "break_min": 60,
@@ -273,7 +316,7 @@
     {
       "id": 118,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-22T08:05",
       "end": "2026-11-22T20:40",
       "break_min": 60,
@@ -285,7 +328,7 @@
     {
       "id": 119,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-23T08:02",
       "end": "2026-11-23T19:00",
       "break_min": 60,
@@ -296,7 +339,7 @@
     {
       "id": 120,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-24T08:02",
       "end": "2026-11-24T19:00",
       "break_min": 60,
@@ -307,7 +350,7 @@
     {
       "id": 121,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-25T08:02",
       "end": "2026-11-25T20:30",
       "break_min": 60,
@@ -318,7 +361,7 @@
     {
       "id": 122,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-26T07:58",
       "end": "2026-11-26T21:15",
       "break_min": 60,
@@ -329,7 +372,7 @@
     {
       "id": 123,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-27T07:58",
       "end": "2026-11-27T21:00",
       "break_min": 60,
@@ -340,7 +383,7 @@
     {
       "id": 124,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-28T08:05",
       "end": "2026-11-28T20:10",
       "break_min": 60,
@@ -351,7 +394,7 @@
     {
       "id": 125,
       "worker_id": 3,
-      "site": "Tuas Block C",
+      "site": "Tuas South Ave 2",
       "start": "2026-11-30T07:58",
       "end": "2026-11-30T21:00",
       "break_min": 60,

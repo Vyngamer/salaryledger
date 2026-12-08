@@ -37,15 +37,29 @@ URL shortcuts: `?source=mock|mixed|live`, and `?api=https://...` when the API is
 
 What the app needs from the back end, route by route: [docs/worker-app-api.md](docs/worker-app-api.md).
 
-## Today screen (Figma dashboard)
+## Today screen and My shifts (design of 8 Dec)
 
-Home is the "7 · Dashboard" design: greeting, "Start today's shift", one card with the selfie frame (step 1),
-an optional voice note (recorded with MediaRecorder, sent after check-in, then shown with its English translation)
-and the on-site row (location checked once when the selfie is taken), then "Check in at 7:58 am". Below it:
-hours this month, overtime out of 72h and confirmed days. The overtime tile is a rough guide (hours past the
-worker's normal day, plus rest days); the rules engine decides real overtime. The EN / বাংলা pill turns the second
-language on or off. The menu (☰) has Get help, Lock Saksi and Settings. On shift, the card shows the timer,
-a voice note and Check out.
+**New user (no shifts yet):** "Welcome, Rahim", a dark card with the site and **Check in**, "How Saksi works"
+(3 steps), and "December so far" at 0h with "Payday 7 Jan" and "We'll estimate your pay after your first shift".
+"I agree, start" at the end of sign-up lands here.
+
+**After a few weeks:** greeting, the same check-in card, "December so far" with bars for hours worked and overtime
+out of the legal 72h, "Payday 7 Jan · in 26 days" and "You should get about $1,176" ($1,000 basic + $176 OT), and
+the last 3 shifts with "See all", which opens **My shifts** (`#shifts`): month switcher, totals (102h worked,
+22h overtime, 10 days) and shifts grouped by week with times, hours worked, overtime and rest days. With no
+shifts it shows "No shifts yet" and **Check in now**.
+
+**Check in** opens `#checkin`: selfie (step 1), optional voice note and the on-site check, then "Check in at 7:58 am".
+On shift, Today shows the timer, voice note and Check out. The old **Record** tab (statuses, disputes) is unchanged.
+
+Rough rules until the rules engine answers (GUESSES): overtime = hours past the worker's normal day (60 min break
+taken off), plus every hour on a rest day; pay estimate = basic + overtime hours × 1.5 × (12 × basic / 2288); the
+hours bar is out of a full month of normal days.
+
+Mock data: `static/mock/shifts.json` December matches the design (10 days, 102h, 22h OT, rest day Sun 6 Dec).
+In mock mode a fresh sign-up starts with no shifts; Settings → **Shifts** switches between "New user" and
+"After a few weeks". With the sample shifts, "today" is Sat 12 Dec 2026 (the day after the last sample shift)
+unless Settings → **Demo date** says otherwise. Live mode always uses the real date and the API's shifts.
 
 ## Sign-up and PIN
 

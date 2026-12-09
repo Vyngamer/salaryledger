@@ -333,6 +333,14 @@ def check_pay(shifts, figures, basic, before=()):
     if above_part4:
         flags.append({"kind": "above_part4", "limit": _whole(cfg["part4_limit"])})
 
+    # No finished shift in Saksi for this month (a month before the worker started using the app, or
+    # someone else's payslip): there is no record to compare with, so nothing is claimed and the
+    # contract basic is not held against the payslip.
+    no_record = not any(x.get("end") and x.get("start") for x in shifts)
+    if no_record:
+        items = []
+        flags.insert(0, {"kind": "no_shifts_recorded"})
+
     owed = cents(sum(i["amount"] for i in items))
     # What the payslip should show by the worker's record (the app's "Your record" column).
     ot_pay_due = cents(ot_logged * r["ot_hourly"])
@@ -346,7 +354,7 @@ def check_pay(shifts, figures, basic, before=()):
               "hourly": round(r["hourly"], 2), "ot_rate": round(r["ot_hourly"], 2)}
     return {
         "month": figures.get("month"),
-        "status": "underpaid" if owed > 0 else ("unknown" if (ot_unknown and ot_logged > 0) or (rest_unknown and rest)
+        "status": "no_record" if no_record else "underpaid" if owed > 0 else ("unknown" if (ot_unknown and ot_logged > 0) or (rest_unknown and rest)
                                                  or (ph_unknown and hols) or above_part4
                                                  else "paid_correctly"),
         "owed": owed,

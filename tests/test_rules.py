@@ -175,12 +175,12 @@ def test_null_rest_day_pay_is_skipped_and_flagged():
 
 
 def test_null_basic_is_flagged_not_counted():
-    c = rules.check_pay([], payslip(basic=None, ot_hours=0, ot_pay=0), BASIC)
+    c = rules.check_pay([shift(date(2026, 11, 2), 8)], payslip(basic=None, ot_hours=0, ot_pay=0), BASIC)
     assert c["owed"] == 0 and {"kind": "basic_pay_unread"} in c["flags"]
 
 
 def test_basic_paid_short():
-    c = rules.check_pay([], payslip(basic=900.0, ot_hours=0, ot_pay=0), BASIC)
+    c = rules.check_pay([shift(date(2026, 11, 2), 8)], payslip(basic=900.0, ot_hours=0, ot_pay=0), BASIC)
     assert [(i["type"], i["amount"]) for i in c["items"]] == [("basic_underpaid", 100.0)]
 
 
@@ -200,8 +200,15 @@ def test_cash_above_basic_is_set_against_overtime():
 
 def test_cash_below_basic_is_basic_underpaid():
     figures = {"month": "2026-11", "no_payslip": True, "payment_method": "cash", "amount_paid": 800.0}
-    c = rules.check_pay([], figures, BASIC)
+    c = rules.check_pay([shift(date(2026, 11, 2), 8)], figures, BASIC)
     assert [(i["type"], i["amount"]) for i in c["items"]] == [("basic_underpaid", 200.0)]
+
+
+def test_month_with_no_shifts_claims_nothing():
+    # A January 2023 payslip with $552 basic, but the worker has no shifts in Saksi that month.
+    c = rules.check_pay([], payslip(basic=552.0, ot_hours=10, ot_pay=50.0), BASIC)
+    assert c["status"] == "no_record" and c["owed"] == 0 and c["items"] == []
+    assert {"kind": "no_shifts_recorded"} in c["flags"]
 
 
 # --- case builder ---------------------------------------------------------------------------

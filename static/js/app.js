@@ -85,15 +85,30 @@
     document.body.appendChild(el);
     setTimeout(() => el.remove(), ms);
   }
+  // Bottom sheets. Every sheet closes with ✕, a tap outside it, Escape, or the phone's Back button: opening one
+  // adds a history entry with the same address, so Back takes that entry away and closes the sheet instead of
+  // leaving the screen. Closing it any other way removes the entry again, unless the app has already moved on
+  // (a new screen or another sheet), so Back never jumps somewhere unexpected.
+  let sheetSeq = 0;
   function sheet(html, bind) {
+    const id = `${++sheetSeq}.${Date.now()}`;
     const bg = document.createElement("div");
     bg.className = "sheet-bg";
-    bg.innerHTML = `<div class="sheet" role="dialog">${html}</div>`;
-    bg.addEventListener("click", (e) => { if (e.target === bg) bg.remove(); });
+    bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true"><button class="sheet-x" aria-label="${t("close")}">✕</button>${html}</div>`;
+    const close = () => {
+      if (!bg.isConnected) return;
+      bg.remove();
+      setTimeout(() => { if (history.state?.sheet === id) history.back(); }, 0);
+    };
+    bg.closeSheet = close;
+    bg.addEventListener("click", (e) => { if (e.target === bg || e.target.closest(".sheet-x")) close(); });
+    try { history.pushState({ ...(history.state || {}), sheet: id }, ""); } catch { /* history unavailable: ✕ still works */ }
     document.body.appendChild(bg);
-    bind?.(bg.firstElementChild, () => bg.remove());
+    bind?.(bg.firstElementChild, close);
     return bg;
   }
+  // Back button (or swipe back) while a sheet is open: the sheet's entry is gone, so just take the sheet away.
+  window.addEventListener("popstate", () => document.querySelectorAll(".sheet-bg").forEach((b) => b.remove()));
   function setTop({ title, back, sub } = {}) {
     $("#topbar").innerHTML = `
       ${back ? `<button class="back" aria-label="${t("back")}" ${typeof back === "string" ? `data-go="${back}"` : ""}>←</button>` : ""}
@@ -105,6 +120,7 @@
     document.querySelectorAll(".tabbar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === name));
     $(".tabbar").hidden = !name;
   }
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") [...document.querySelectorAll(".sheet-bg")].pop()?.closeSheet(); });
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
     if (go) { e.preventDefault(); if (location.hash === go.dataset.go) route(); else location.hash = go.dataset.go; }
@@ -503,6 +519,14 @@
       <button class="btn primary" id="iOk">${t("done")}</button>`, (el, close) => { $("#iOk", el).onclick = close; });
   }
 
+  // The developer Settings (data source, API address, reset) are hidden from workers. Open the app once with
+  // ?dev=1 to show them on this phone (?dev=0 hides them again); mock or mixed data shows them too.
+  function devMode() {
+    const q = new URLSearchParams(location.search).get("dev");
+    if (q === "1") localStorage.setItem("saksi.dev", "1");
+    if (q === "0") localStorage.removeItem("saksi.dev");
+    return localStorage.getItem("saksi.dev") === "1" || API.SOURCE !== "live";
+  }
   function menuSheet() {
     const p = store.get("profile", {}) || {};
     const isWorker = !p.role || p.role === "worker";
@@ -514,7 +538,7 @@
       <button class="btn ghost" id="mLang">🌐 ${t("menu_language")} · <span lang="${LANG}">${LANG_NATIVE[LANG] || "English"}</span></button>
       ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
       ${p.pin_hash && !p.bio_id ? `<button class="btn ghost" id="mBio" hidden>👆 ${t("ob_bio_turn_on", { m: Onboarding.bio.name() })}</button>` : ""}
-      <button class="btn ghost" id="mSet">⚙ ${t("menu_settings")}</button>
+      ${devMode() ? `<button class="btn ghost" id="mSet">⚙ ${t("menu_settings")}</button>` : ""}
       <button class="btn ghost danger" id="mOut">↩ ${t("menu_logout")}</button>
       ${isWorker ? `<button class="btn ghost danger" id="mExit">⚡ ${t("menu_exit")}</button>` : ""}`, (el, close) => {
       // Quick exit: lock the app and leave to a neutral page (Back does not come back here).
@@ -525,7 +549,7 @@
       // Only where this phone has a fingerprint or face unlock the app can use.
       if ($("#mBio", el)) Onboarding.bio.available().then((ok) => { const b = $("#mBio", el); if (ok && b) b.hidden = false; });
       $("#mBio", el)?.addEventListener("click", async () => { close(); await Onboarding.bio.turnOn(); });
-      $("#mSet", el).onclick = () => { close(); demoPanel(); };
+      $("#mSet", el)?.addEventListener("click", () => { close(); demoPanel(); });
       $("#mInstall", el)?.addEventListener("click", () => { close(); installApp(); });
       $("#mOut", el).onclick = () => { close(); logOutSheet(); };
     });
@@ -1103,7 +1127,7 @@
   const fmtFig = (f) => f.value == null ? "—" : f.unit === "h" ? `${f.value}h` : money(f.value);
   const figVal = (key) => pay.figs.find((f) => f.key === key)?.value;
   const isShort = (c) => c.status === "short" || (c.status == null && Number(c.owed) > 0.009);
-  const checkTag = (c) => isShort(c) ? `<span class="tag red">${t("ps_tag_short", { amount: money(c.owed) })}</span>` : `<span class="tag green">${t("ps_paid_right")}</span>`;
+  const checkTag = (c) => c.status === "no_record" ? `<span class="tag grey">${t("ps_tag_norec")}</span>` : isShort(c) ? `<span class="tag red">${t("ps_tag_short", { amount: money(c.owed) })}</span>` : `<span class="tag green">${t("ps_paid_right")}</span>`;
 
   // P1: Check your payslip
   screens.payslip = async () => {
@@ -1379,8 +1403,18 @@
   function showResult() {
     window.scrollTo(0, 0);
     const c = pay.check, r = c.record || {}, m = esc(monthLabel(pay.month));
-    $("#topbar").hidden = true; setTab(null);
-    saveCheck(pay.month, { status: isShort(c) ? "short" : "paid_right", owed: Number(c.owed) || 0 });
+    $("#topbar").hidden = false; setTab(null);
+    setTop({ title: t("ps_title"), back: "#payslip" });
+    saveCheck(pay.month, { status: c.status === "no_record" ? "no_record" : isShort(c) ? "short" : "paid_right", owed: Number(c.owed) || 0 });
+    if (c.status === "no_record") {
+      // No shifts in Saksi for the payslip's month: nothing to compare, so no claim either way.
+      main.innerHTML = `
+        <div class="ps-res"><span class="res-ic">${PI.alert}</span><div>
+          <h1>${t("ps_norec_title", { month: m })}</h1>${biLine("ps_norec_title", { month: m })}
+          <p class="muted small">${t("ps_norec_sub")}</p></div></div>
+        <div class="ob-foot sticky"><button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button></div>`;
+      return;
+    }
     if (!isShort(c)) {
       // "unknown": nothing short in the lines that were read, but a line was unread or the law's overtime rules
       // don't cover this salary, so the app does not say "paid right".

@@ -539,6 +539,8 @@ window.Team = (function () {
     $("#useRef").onclick = () => { $("#lat").value = ref.lat; $("#lng").value = ref.lng; drawMap(); };
     ["#lat", "#lng"].forEach((k) => ($(k).oninput = () => drawMap()));
     $("#back").onclick = () => S().route();
+    // Go / Return on the phone keyboard sent the form and reloaded the page, cutting off a save under way.
+    $("#f").onsubmit = (e) => { e.preventDefault(); $("#save").click(); };
     $("#save").onclick = async () => {
       const name = $("#nm").value.trim(), c = centre();
       $("#nm").classList.toggle("bad", !name);
@@ -547,11 +549,28 @@ window.Team = (function () {
       if (!name || !okLL) return S().toast(t(!name ? "tm_need_name" : real ? "tm_need_tap" : "tm_need_sg"));
       if (s.shape === "polygon" && s.boundary.length < 3) return S().toast(t("tm_need_3"));
       const data = { name, address: $("#addr").value.trim() || null, lot: s.lot || null, area: s.area || null, lat: c.la, lng: c.ln, shape: s.shape, radius_m: s.radius_m, boundary: s.shape === "polygon" ? s.boundary : null };
-      $("#save").innerHTML = `<div class="spinner"></div>`;
-      try { await API.teamSaveSite(site?.id, data); S().toast(t("tm_site_saved", { site: name })); S().route(); }
-      catch (e) { S().toast(S().errText(e)); $("#save").textContent = t("tm_save_site"); }
+      if ($("#save").disabled) return; // one save at a time (a second tap made a second site)
+      $("#save").disabled = true; $("#save").innerHTML = `<div class="spinner"></div>`;
+      try { await saveSiteSafely(site, data, W); S().toast(t("tm_site_saved", { site: name })); S().route(); }
+      catch (e) { S().toast(S().errText(e)); $("#save").disabled = false; $("#save").textContent = t("tm_save_site"); }
     };
     setShape(s.shape);
+  }
+  // iPhone Safari sometimes loses the server's answer ("Load failed") after the site was already saved.
+  // Then look before trying again: a new site that is now on the list was saved; otherwise send it once more.
+  async function saveSiteSafely(site, data, W) {
+    try { return await API.teamSaveSite(site?.id, data); }
+    catch (e) {
+      if (e.code !== "unreachable" && e.code !== "timeout") throw e;
+      if (!site) {
+        const before = new Set(W.sites.map((x) => x.id));
+        const now = await API.teamSites().catch(() => null);
+        if (!now) throw e; // still no answer: say so, and send nothing twice
+        const made = now?.sites.find((x) => !before.has(x.id) && x.name === data.name);
+        if (made) return made;
+      }
+      return API.teamSaveSite(site?.id, data); // editing a site is safe to send twice
+    }
   }
   // The "i" on the site editor: a short moving demo of drawing a boundary, then removing corners.
   function boundaryHelp() {
@@ -598,7 +617,7 @@ window.Team = (function () {
     const sups = (W.supervisors || []).filter((x) => x.grp);
     if (!sups.length) return S().toast(t("tm_no_sup_groups"));
     S().sheet(`<h2>${t("tm_deploy_title")}</h2>
-      <label class="small"><b>${t("role_manager")}</b><select id="ds2" class="tm-in">${sups.map((x) => `<option value="${x.id}" ${x.id === supId ? "selected" : ""}>${esc(x.name)} · ${esc(x.grp)} · ${esc(x.site || "—")}</option>`).join("")}</select></label>
+      <label class="small"><b>${t("role_manager")}</b><select id="ds2" class="tm-in">${sups.map((x) => `<option value="${x.id}" ${x.id === supId ? "selected" : ""}>${esc(x.name)} · ${esc(x.grp)}</option>`).join("")}</select></label>
       <label class="small"><b>${t("tm_site")}</b><select id="dsite" class="tm-in">${W.sites.map((x) => `<option value="${x.id}" ${x.id === siteId ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
       <div class="tm-amber" id="dnote2"></div>
       <button class="btn primary" id="dGo">${t("tm_deploy_btn")}</button>`, (el, close) => {
@@ -717,7 +736,7 @@ window.Team = (function () {
       <p class="tiny">${esc(w.name)}${w.employee_no ? ` · ${esc(w.employee_no)}` : ""} · ${w.group ? t("tm_now_in", { group: esc(w.group.name) }) : t("tm_in_no_group")}</p>
       ${sups.length ? `<div class="tm-seg" id="am"><button data-m="group" class="on">${t("tm_assign_by_group")}</button><button data-m="sup">${t("tm_assign_by_sup")}</button></div>` : ""}
       <label class="small" id="amG"><b>${t("tm_move_to")}</b><select id="mg" class="tm-in">${others.map((g) => `<option value="${g.id}">${esc(g.name)} · ${esc(g.supervisor?.name || "—")} · ${esc(g.site?.name || "—")} (${g.size}/${size})</option>`).join("")}${w.group ? `<option value="none">${t("tm_no_group_opt")}</option>` : ""}</select></label>
-      <label class="small" id="amS" hidden><b>${t("role_manager")}</b><select id="ms" class="tm-in">${sups.map((s) => `<option value="${s.id}">${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""} · ${esc(s.site?.name || "—")}</option>`).join("")}</select></label>
+      <label class="small" id="amS" hidden><b>${t("role_manager")}</b><select id="ms" class="tm-in">${sups.map((s) => `<option value="${s.id}">${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}</option>`).join("")}</select></label>
       <div class="tm-amber" id="amNote"></div>
       <button class="btn primary" id="mvGo">${t("tm_move_btn")}</button>`, (el, close) => {
       const gSel = $("#mg", el), sSel = $("#ms", el), note = $("#amNote", el), go = $("#mvGo", el);
@@ -749,7 +768,7 @@ window.Team = (function () {
   function supAssignSheet(g, G) {
     if (!g) return;
     S().sheet(`<h2>${t("tm_assign_sup_title", { group: esc(g.name) })}</h2>
-      <label class="small"><b>${t("role_manager")}</b><select id="ss" class="tm-in"><option value="">${t("tm_sup_none_opt")}</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}${s.site ? ` · ${esc(s.site.name)}` : ""}</option>`).join("")}</select></label>
+      <label class="small"><b>${t("role_manager")}</b><select id="ss" class="tm-in"><option value="">${t("tm_sup_none_opt")}</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}</option>`).join("")}</select></label>
       <div class="tm-amber" id="ssNote" hidden></div>
       <button class="btn primary" id="ssGo">${t("tm_save_group")}</button>`, (el, close) => {
       const sel = $("#ss", el), note = $("#ssNote", el), go = $("#ssGo", el);

@@ -1,4 +1,4 @@
-// Saksi team screens: manager (Live tracking, Alerts, Confirm hours, Work sites) and boss / project director
+// Saksi team screens: manager (Today's check-ins, Alerts, Confirm hours, Work sites) and boss / project director
 // (Team overview, Alerts for all teams, Dispute review). Built from the "Dashboard v3 · phone" designs.
 // Uses the helpers app.js puts on window.Saksi; data comes from API.team* (mock: TeamMock below).
 window.Team = (function () {
@@ -77,20 +77,16 @@ window.Team = (function () {
   window.addEventListener("hashchange", stopLive);
   window.addEventListener("hashchange", () => window.SaksiMap?.clear());
 
-  // ---------- Manager · Live tracking ----------
-  let liveMode = "list";
+  // ---------- Manager · Today's check-ins (a list only: the app never tracks workers between check-in and out) ----------
   async function live() {
     const h = await head(t("tm_live"), "", "live");
     const L = await API.teamLive();
     const c = { on_site: 0, away: 0, out: 0, not_in: 0 };
     L.workers.forEach((w) => c[w.state]++);
     paint(`${h}
-      <p class="small muted tm-sub">${esc(L.site.name)} · ${t("tm_updates", { s: 20 })}</p>
+      <p class="small muted tm-sub">${esc(L.site.name)} · ${t("tm_updates", { s: 20 })}<br>📍 ${t("tm_loc_only")}</p>
       <div class="tm-tiles four">${["on_site", "away", "out", "not_in"].map((k) => `<div class="tm-tile"><span class="tiny">${t("tm_st_" + k)}</span><b class="${k === "on_site" ? "green" : k === "away" ? "red" : k === "not_in" ? "amber" : ""}">${c[k]}</b></div>`).join("")}</div>
-      <div class="tm-seg"><button data-m="list" class="${liveMode === "list" ? "on" : ""}">${t("tm_list")}</button><button data-m="map" class="${liveMode === "map" ? "on" : ""}">${t("tm_map")}</button></div>
-      <div id="liveBody">${liveMode === "list" ? L.workers.map(workerCard).join("") : liveMap(L)}</div>`);
-    document.querySelectorAll(".tm-seg button").forEach((b) => b.onclick = () => { liveMode = b.dataset.m; live(); });
-    if (liveMode === "map") drawLiveMap(L);
+      <div id="liveBody">${L.workers.map(workerCard).join("")}</div>`);
     bindWorkerCards(L);
     stopLive();
     liveTimer = setInterval(() => { if (location.hash === "#live" && !document.querySelector(".sheet-bg")) live(); else stopLive(); }, 20000);
@@ -111,47 +107,6 @@ window.Team = (function () {
     document.querySelectorAll("[data-help]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); helpCheckout(L.workers.find((w) => String(w.id) === b.dataset.help), L); });
     document.querySelectorAll(".tm-w[data-w]").forEach((c) => c.onclick = () => workerSheet(L.workers.find((w) => String(w.id) === c.dataset.w), L));
   }
-  // Real OneMap map when it can load (see map.js); the drawn map otherwise.
-  function liveMap(L) {
-    if (!window.SaksiMap?.usable()) return drawnMap(L);
-    return `<div class="card tm-map"><div class="tm-map-live" id="liveMap" role="img" aria-label="${t("tm_map")}"></div>
-      <p class="tiny muted">${esc(L.site.name || "")}${L.site.radius_m ? ` · ${L.site.radius_m} m` : ""} · ${t("tm_map_note")}</p></div>`;
-  }
-  // The manager never gets a worker's exact position (onboarding promises: only times and selfies).
-  // Workers on site are spread inside the site circle; an away worker sits at the rough direction
-  // (8 compass points) and distance the server gives. So the map is approximate, and says so.
-  function drawLiveMap(L) {
-    if (!document.getElementById("liveMap")) return;
-    const s = L.site, R = s.radius_m || 300;
-    const at = (deg, m) => { const r = (deg * Math.PI) / 180;
-      return { lat: s.lat + (m * Math.cos(r)) / 111320, lng: s.lng + (m * Math.sin(r)) / (111320 * Math.cos((s.lat * Math.PI) / 180)) }; };
-    const inside = L.workers.filter((w) => w.state === "on_site"), away = L.workers.filter((w) => w.state === "away");
-    const people = [
-      ...inside.map((w, i) => ({ ...at((i * 137.5) % 360, R * (0.25 + 0.4 * ((i % 3) / 2))), away: false, w })),
-      ...away.filter((w) => w.direction != null && w.distance_m != null).map((w) => ({ ...at(w.direction, w.distance_m), away: true, w })),
-    ].map(({ lat, lng, away: a, w }) => ({ lat, lng, away: a, initials: esc(initials(w.name)),
-      label: esc(first(w.name)) + (a && w.distance_km != null ? ` · ${w.distance_km} km` : "") }));
-    const fallback = () => { const el = document.getElementById("liveMap")?.closest(".tm-map"); if (el) el.outerHTML = drawnMap(L); };
-    if (!SaksiMap.live("liveMap", { site: L.site, people, onFail: fallback })) fallback();
-  }
-  // Drawn map: the site circle, workers inside it, and anyone away shown outside with how far.
-  function drawnMap(L) {
-    const inside = L.workers.filter((w) => w.state === "on_site"), away = L.workers.filter((w) => w.state === "away");
-    const dots = inside.map((w, i) => { const a = (i * 2.4) + 0.6, r = 22 + (i % 3) * 16; return dot(w, 150 + Math.cos(a) * r, 120 + Math.sin(a) * r); }).join("")
-      + away.map((w, i) => dot(w, 262 - i * 18, 46 + i * 24, true)).join("");
-    return `<div class="card tm-map"><svg viewBox="0 0 300 240" role="img" aria-label="${t("tm_map")}">
-      <rect width="300" height="240" fill="#EEF0EE"/><path d="M0 178 C70 160 130 200 300 170" stroke="#BFD7E8" stroke-width="16" fill="none"/>
-      <path d="M40 0 L70 240 M0 70 L300 92" stroke="#fff" stroke-width="10"/>
-      <circle cx="150" cy="120" r="72" fill="rgba(11,107,80,.10)" stroke="#0B6B50" stroke-width="2" stroke-dasharray="5 4"/>
-      <text x="150" y="40" text-anchor="middle" font-size="9" fill="#0B6B50">${esc(L.site.name)} · ${L.site.radius_m} m</text>
-      ${dots}</svg><p class="tiny muted">${t("map_drawn")} · ${t("tm_map_note")}</p></div>`;
-    function dot(w, x, y, out) {
-      return `<g><circle cx="${x}" cy="${y}" r="9" fill="${out ? "#C2362B" : "#0B6B50"}" stroke="#fff" stroke-width="2"/>
-        <text x="${x}" y="${y + 3}" text-anchor="middle" font-size="7" fill="#fff" font-weight="700">${esc(initials(w.name))}</text>
-        <text x="${x}" y="${y + 20}" text-anchor="middle" font-size="7.5" fill="#2D3B37">${esc(first(w.name))}${out ? ` · ${w.distance_km} km` : ""}</text></g>`;
-    }
-  }
-
   // A worker's day, from a card or "Open record" / "Open worker".
   async function workerSheet(w, L) {
     if (!w) return;

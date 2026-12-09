@@ -754,3 +754,17 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .tm-demo .btn.on rect { fill: #C2362B; }
 .tm-demo .btn.on text { fill: #fff; }
 .tm-help-steps { margin: 8px 0 4px; padding-left: 20px; line-height: 1.5; }
+
+/* Safety lessons (worker: #safety, #lesson; team: My group) */
+.sf-card { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.sf-card .tag { margin-top: 6px; display: inline-block; }
+.sf-ic { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--amber-bg); display: flex; align-items: center; justify-content: center; font-size: 22px; }
+.sf-big { display: inline-flex; width: 56px; height: 56px; border-radius: 14px; background: var(--amber-bg); align-items: center; justify-content: center; font-size: 28px; margin-bottom: 8px; }
+.sf-q .choice { width: 100%; text-align: left; font: inherit; color: inherit; padding: 12px 14px; border: 2px solid var(--line); background: var(--ground); }
+.sf-q .choice.on { border-color: var(--orange); background: var(--card); }
+.sf-q.bad { box-shadow: inset 0 0 0 2px var(--red); }
+.sf-course { padding: 8px 0; border-top: 1px solid var(--line); }
+.sf-course:first-of-type { border-top: 0; }
+.tm-gw.sf-row { width: 100%; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+/* Past payslip checks open again */
+.ps-past .ps-past-open { width: 100%; background: none; border: 0; border-top: 1px solid var(--line); font: inherit; color: inherit; cursor: pointer; text-align: left; }

@@ -17,6 +17,8 @@ Nobody on the company side ever sees pay, payslips, voice note contents or cases
     POST /api/team/groups                 {name, supervisor_id, site_id}            Site Manager
     PUT  /api/team/groups/<id>            {name?, supervisor_id?, site_id?}         Site Manager
     POST /api/team/groups/<id>/workers    {worker_id}: move the worker into this group   Site Manager
+    POST /api/team/workers/<id>/assign    {group_id} | {supervisor_id} | {group_id: null}: assign a worker to a
+                                          group, to a Site Supervisor, or to no group         Site Manager
     POST /api/team/supervisors            {name, phone}: a new Site Supervisor account  Site Manager
     POST /api/team/supervisors/<id>/deploy {site_id}: deploy a Site Supervisor to a site; their whole
                                           group of workers is assigned to the same site      Site Manager
@@ -237,29 +239,92 @@ def edit_group(group_id):
     return jsonify(group_out(conn, get_group(conn, group_id, org)))
 
 
+def org_worker(conn, org, worker_id):
+    """The worker row, only if they work for this employer (404 otherwise, so other companies stay hidden)."""
+    try:
+        wid = int(worker_id)
+    except (TypeError, ValueError):
+        fail(400, "worker_id is required")
+    w = conn.execute("SELECT * FROM workers WHERE id=? AND employer=?", (wid, org)).fetchone()
+    if w is None:
+        fail(404, "worker not found")
+    return dict(w)
+
+
+def join_group(conn, worker_id, gr):
+    """The worker leaves their old group and joins this one (gr), and this group's site if it has one;
+    gr None takes them out of every group (they keep their site, so check-in still works).
+    The caller holds the transaction."""
+    conn.execute("UPDATE workers SET group_id=? WHERE id=?", (gr["id"] if gr else None, worker_id))
+    if gr and gr["site_id"]:
+        put_on_site(conn, worker_id, gr["site_id"])
+        site = conn.execute("SELECT name FROM sites WHERE id=?", (gr["site_id"],)).fetchone()
+        conn.execute("UPDATE staff_list SET site=? WHERE worker_id=?", (site["name"], worker_id))
+
+
 @groups_bp.post("/api/team/groups/<int:group_id>/workers")
 def move_worker(group_id):
     """{worker_id}: the worker leaves their old group and joins this one (and this group's site)."""
     conn = get_db()
     org = caller_org()
     gr = get_group(conn, group_id, org)
-    try:
-        wid = int(body().get("worker_id"))
-    except (TypeError, ValueError):
-        fail(400, "worker_id is required")
-    w = conn.execute("SELECT * FROM workers WHERE id=? AND employer=?", (wid, org)).fetchone()
-    if w is None:
-        fail(404, "worker not found")
+    w = org_worker(conn, org, body().get("worker_id"))
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute("UPDATE workers SET group_id=? WHERE id=?", (group_id, wid))
-        if gr["site_id"]:
-            put_on_site(conn, wid, gr["site_id"])
+        join_group(conn, w["id"], gr)
         conn.execute("COMMIT")
     finally:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
-    return jsonify(ok=True, worker_id=wid, from_group=w["group_id"], group=group_out(conn, get_group(conn, group_id, org)))
+    return jsonify(ok=True, worker_id=w["id"], from_group=w["group_id"],
+                   group=group_out(conn, get_group(conn, group_id, org)))
+
+
+@groups_bp.post("/api/team/workers/<int:worker_id>/assign")
+def assign_worker(worker_id):
+    """The Site Manager assigns a worker. Send one of:
+        {group_id: <id>}        into this group (and its site)
+        {supervisor_id: <id>}   to this Site Supervisor: into their group, or their smallest group if they
+                                run more than one; 409 no_group if they have no group yet
+        {group_id: null}        out of every group (the worker keeps their site)
+    -> {ok, worker_id, from_group, group (or null), supervisor (or null)}"""
+    conn = get_db()
+    org = caller_org()
+    b = body()
+    w = org_worker(conn, org, worker_id)
+    if "supervisor_id" in b and b.get("supervisor_id") not in (None, ""):
+        try:
+            sid = int(b["supervisor_id"])
+        except (TypeError, ValueError):
+            fail(400, "supervisor_id must be a number")
+        if conn.execute("SELECT 1 FROM staff WHERE id=? AND org=? AND role='manager'", (sid, org)).fetchone() is None:
+            fail(400, "supervisor_id must be one of your Site Supervisors")
+        row = conn.execute("SELECT gr.* FROM work_groups gr LEFT JOIN workers w ON w.group_id=gr.id "
+                           "WHERE gr.supervisor_id=? AND gr.org=? GROUP BY gr.id ORDER BY COUNT(w.id), gr.id LIMIT 1",
+                           (sid, org)).fetchone()
+        if row is None:
+            fail(409, "This Site Supervisor has no group yet. Give them a group first.", "no_group")
+        gr = dict(row)
+    elif "group_id" in b:
+        gr = None
+        if b["group_id"] not in (None, ""):
+            try:
+                gid = int(b["group_id"])
+            except (TypeError, ValueError):
+                fail(400, "group_id must be a number or null")
+            gr = get_group(conn, gid, org)
+    else:
+        fail(400, "send group_id (a group, or null for no group) or supervisor_id")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        join_group(conn, w["id"], gr)
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+    out = group_out(conn, get_group(conn, gr["id"], org)) if gr else None
+    return jsonify(ok=True, worker_id=w["id"], from_group=w["group_id"], group=out,
+                   supervisor=out["supervisor"] if out else None)
 
 
 def deploy(conn, supervisor_id, site_id):

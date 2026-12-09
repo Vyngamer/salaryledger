@@ -22,6 +22,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import case_builder
+import proof
 import config
 import db
 import rules
@@ -301,6 +302,7 @@ def share_case(conn, worker, ngo, status, created_at):
     case = case_builder.build(worker, shifts, checks)
     conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, ?, ?, ?)",
                  (worker["id"], ngo, status, json.dumps(case, ensure_ascii=False), created_at))
+    proof.seal_case(conn, conn.execute("SELECT MAX(id) FROM cases").fetchone()[0])  # verify code for the summary
     return case
 
 

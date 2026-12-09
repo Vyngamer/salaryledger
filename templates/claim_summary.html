@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Claim preparation summary · {{ case.worker.name if case.worker else '' }}</title>
-<!-- PLACEHOLDER for Fahim's (Person E) claim summary template. Same variables: c, case, generated. -->
+<!-- Variables: c, case, generated, verify_url, demo. -->
 <style>
   body { font-family: Inter, system-ui, sans-serif; color: #0F1A17; background: #F3F4F3; margin: 0; }
   main { max-width: 820px; margin: 24px auto; background: #fff; padding: 32px 40px; border-radius: 8px; }
@@ -17,6 +17,11 @@
   .total { font-size: 20px; font-weight: 700; color: #0B6B50; }
   .muted { color: #5D6B66; font-size: 13px; }
   code { font-size: 11px; word-break: break-all; }
+  .banner.demo { background: #EEF2FF; border-left-color: #4F46E5; }
+  .tag { font-size: 12px; font-weight: 600; background: #FFF4E5; color: #8A4B00; padding: 2px 8px; border-radius: 10px; vertical-align: middle; }
+  .verify { display: flex; gap: 16px; align-items: center; border: 1px solid #E3E6E4; border-radius: 8px; padding: 12px 14px; margin: 12px 0 20px; font-size: 14px; }
+  .verify .code { white-space: nowrap; font-family: ui-monospace, monospace; font-size: 18px; font-weight: 700; letter-spacing: 1px; }
+  #qr:empty { display: none; }
   @media print { body { background: #fff; } main { margin: 0; } }
 </style>
 </head>
@@ -25,6 +30,20 @@
   <h1>Claim preparation summary</h1>
   <div class="muted">Case #{{ c.id }} · shared with {{ c.ngo }} on {{ c.created_at }} · generated {{ generated }}</div>
   <div class="banner">{{ case.disclaimer or "Claim preparation summary. Not an official TADM form." }}</div>
+  {% if demo %}<div class="banner demo">DEMO DATA: this record comes from Saksi's demo set (made-up workers, shifts and payslips), not from a real worker.</div>{% endif %}
+
+  {% if c.verify %}
+  <div class="verify">
+    <div id="qr" aria-label="QR code for the verify page"></div>
+    <div>
+      <strong>Verify this record</strong><br>
+      Open <a href="{{ verify_url }}">{{ verify_url }}</a> or go to <code>/verify</code> and type the code
+      <span class="code">{{ c.verify.code }}</span>.<br>
+      <span class="muted">Case fingerprint (SHA-256): <code>{{ c.verify.fingerprint }}</code></span><br>
+      {% if c.verify.anchor %}<span class="muted">Daily fingerprint of all Saksi records, {{ c.verify.anchor.day }}: <code>{{ c.verify.anchor.root[:32] }}…</code>{% if c.verify.anchor.tsa_time %} · timestamped by {{ c.verify.anchor.tsa }} at {{ c.verify.anchor.tsa_time }}{% endif %}</span>{% endif %}
+    </div>
+  </div>
+  {% endif %}
 
   <h2>Worker</h2>
   <table>
@@ -35,13 +54,16 @@
     <tr><th>Period</th><td>{{ case.period }}</td></tr>
   </table>
 
-  <h2>Amount owed, month by month</h2>
+  <h2>Amount owed, month by month <span class="tag">estimate</span></h2>
+  <p class="muted">{{ case.estimate_note or "Estimate from the worker's own record. Not legal advice." }}</p>
   <table>
     <tr><th>Month</th><th>Items</th><th class="n">Owed</th></tr>
     {% for m in case.months %}
     <tr>
       <td>{{ m.month }}</td>
-      <td>{% for i in m["items"] %}{{ i.kind|replace('_', ' ') }}: {% if i.hours %}{{ i.hours }} h{% elif i.days %}{{ i.days }} day(s){% else %}{{ i.detail }}{% endif %} = ${{ "%.2f"|format(i.amount) }}{% if not loop.last %}; {% endif %}{% endfor %}</td>
+      <td>{% for i in m["items"] %}<div>{{ i.kind|replace('_', ' ') }}: {% if i.hours %}{{ i.hours }} h{% elif i.days %}{{ i.days }} day(s){% else %}{{ i.detail }}{% endif %} = ${{ "%.2f"|format(i.amount) }}
+        {% if i.rule %}<div class="muted">Basis: {{ i.rule }} (MOM, Employment Act Part 4){% if i.detail and (i.hours or i.days) %} · {{ i.detail }}{% endif %}</div>{% endif %}</div>{% endfor %}
+        {% if not m["items"] %}<span class="muted">Nothing owed found</span>{% endif %}</td>
       <td class="n">${{ "%.2f"|format(m.owed) }}</td>
     </tr>
     {% endfor %}
@@ -53,6 +75,14 @@
 
   <h2>Evidence index</h2>
   <p>Evidence strength: <strong>{{ case.evidence_strength }}%</strong> of logged shifts confirmed by a manager, a co-worker or a director's decision.</p>
+  {% set b = case.evidence_basis %}
+  {% if b %}
+  <p class="muted">How this is worked out: {{ b.backed }} of {{ b.shifts }} sealed shifts are backed
+    ({{ b.manager_confirmed }} confirmed by the manager, {{ b.director_decided }} decided by the director,
+    {{ b.coworker_only }} confirmed only by a co-worker). Not backed: {{ b.not_backed.no_reply }} with no manager reply
+    in 48 hours, {{ b.not_backed.disputed }} disputed, {{ b.not_backed.pending }} still waiting.
+    {{ b.backed }} ÷ {{ b.shifts }} = {{ case.evidence_strength }}%. Unbacked shifts still count as the worker's own sealed record.</p>
+  {% endif %}
   <table>
     {% for k, v in (case.evidence_index or {}).items() %}
     <tr><th>{{ k|replace('_', ' ') }}</th><td>{{ v }}</td></tr>
@@ -64,14 +94,25 @@
     <tr><th>Date</th><th>Start</th><th>End</th><th class="n">Hours</th><th>Status</th><th>Seal</th></tr>
     {% for t in case.timeline %}
     <tr>
-      <td>{{ t.date }}</td><td>{{ t.start[11:16] }}</td><td>{{ t.end[11:16] if t.end else '' }}</td>
+      <td>{{ t.date }}</td><td>{{ t.start[11:16] }}{% if t.start_set_by == 'offline' %}<sup title="phone time, sent later">†</sup>{% endif %}</td><td>{{ t.end[11:16] if t.end else '' }}{% if t.end_set_by == 'worker' %}<sup title="added by the worker">*</sup>{% elif t.end_set_by == 'manager' %}<sup title="set by the manager">m</sup>{% endif %}</td>
       <td class="n">{{ t.hours }}</td><td>{{ t.status|replace('_', ' ') }}{% if t.coworker_confirms %} · {{ t.coworker_confirms }} co-worker{% endif %}</td>
       <td><code>{{ (t.hash or '')[:12] }}</code></td>
     </tr>
     {% if t.note %}<tr><td></td><td colspan="5" class="muted">Worker's voice note (their own account, translated by AI): &ldquo;{{ t.note }}&rdquo;</td></tr>{% endif %}
     {% endfor %}
   </table>
+  <p class="muted">Times are the server's clock when the check-in or check-out reached it. † = taken on the phone
+    without signal and sent later (phone clock, checked: never in the future, never more than 7 days old, never inside another shift).
+    * = finish time added by the worker afterwards, with a reason. m = finish time set by the manager.
+    Voice notes are the worker's own account (allegations, not verified facts).</p>
   <p class="muted">Each shift is sealed at check-out with a SHA-256 hash chained to the previous shift, so later edits are detectable. Co-workers who confirmed shifts are not identified in this record.</p>
 </main>
+{% if verify_url %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+  // QR code for the verify link (drawn in the browser; without internet the link and code above still work).
+  if (window.QRCode) new QRCode(document.getElementById("qr"), {text: {{ verify_url|tojson }}, width: 112, height: 112});
+</script>
+{% endif %}
 </body>
 </html>

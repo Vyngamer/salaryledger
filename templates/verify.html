@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Verify a Saksi record</title>
+<style>
+  body { font-family: Inter, system-ui, sans-serif; color: #0F1A17; background: #F3F4F3; margin: 0; }
+  main { max-width: 720px; margin: 24px auto; background: #fff; padding: 28px 32px; border-radius: 8px; }
+  h1 { font-family: "Space Grotesk", Inter, sans-serif; margin: 0 0 6px; font-size: 24px; }
+  .muted { color: #5D6B66; font-size: 13px; }
+  form { display: flex; gap: 8px; margin: 18px 0; }
+  input { flex: 1; font: inherit; font-size: 18px; letter-spacing: 1px; padding: 10px 12px; border: 1px solid #C9CFCC; border-radius: 6px; text-transform: uppercase; }
+  button { font: inherit; font-weight: 600; padding: 10px 18px; border: 0; border-radius: 6px; background: #0B6B50; color: #fff; }
+  .verdict { padding: 16px 18px; border-radius: 8px; margin: 18px 0; font-size: 18px; font-weight: 700; }
+  .ok { background: #E6F4EE; border-left: 6px solid #0B6B50; color: #0B6B50; }
+  .bad { background: #FDECEA; border-left: 6px solid #C62828; color: #9B1C1C; }
+  .grey { background: #F1F2F1; border-left: 6px solid #8A9792; color: #3B4743; }
+  ul.checks { list-style: none; padding: 0; margin: 0 0 18px; }
+  ul.checks li { padding: 8px 0; border-bottom: 1px solid #E3E6E4; }
+  ul.checks .i { display: inline-block; width: 24px; font-weight: 700; }
+  ul.checks .y { color: #0B6B50; } ul.checks .n { color: #C62828; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0 16px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #E3E6E4; }
+  code { font-size: 12px; word-break: break-all; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Verify a Saksi record</h1>
+  <div class="muted">Type the verify code printed on a Saksi claim summary (or scan its QR code). The server re-computes
+    every seal from scratch and shows whether anything was changed after the worker shared the case.</div>
+  <form method="get" action="/verify">
+    <input name="code" value="{{ code }}" placeholder="XXXX-XXXX-XXXX" autocomplete="off" aria-label="Verify code">
+    <button type="submit">Check</button>
+  </form>
+
+  {% if r is not none %}
+    {% if not r.found %}
+      <div class="verdict grey">No Saksi record has this code. Check the code on the printed summary.</div>
+    {% elif r.status == 'withdrawn' %}
+      <div class="verdict grey">The worker has stopped sharing this case, so its details are no longer shown.</div>
+      <p class="muted">Case #{{ r.case_id }} · was shared with {{ r.ngo }} on {{ r.shared_at }}</p>
+    {% else %}
+      {% if r.status == 'intact' %}
+        <div class="verdict ok">✓ Intact: nothing in this record has changed since it was shared.</div>
+      {% else %}
+        <div class="verdict bad">✗ Changed: this record no longer matches what was sealed.</div>
+      {% endif %}
+      <table>
+        <tr><th>Case</th><td>#{{ r.case_id }} · worker {{ r.worker_initials }} · shared with {{ r.ngo }} on {{ r.shared_at }}</td></tr>
+        <tr><th>Period</th><td>{{ r.period or '—' }} · {{ r.shifts }} sealed shifts</td></tr>
+        <tr><th>Fingerprint</th><td><code>{{ r.fingerprint }}</code><br><span class="muted">Must match the fingerprint printed on your copy.</span></td></tr>
+      </table>
+      <ul class="checks">
+        {% for c in r.checks %}
+        <li><span class="i {{ 'y' if c.ok else 'n' }}">{{ '✓' if c.ok else '✗' }}</span>{{ c.label }}{% if c.detail %} — <strong>{{ c.detail }}</strong>{% endif %}
+          {% if c.root %}<br><span class="muted">Daily fingerprint <code>{{ c.root }}</code>{% if c.token %} · <a href="/verify/{{ r.code }}/timestamp.tsr">timestamp token</a>{% endif %}</span>{% endif %}</li>
+        {% endfor %}
+      </ul>
+      {% if r.broken %}
+        <h3>What changed</h3>
+        <table>
+          <tr><th>Shift date</th><th>Problem</th></tr>
+          {% for b in r.broken %}<tr><td>{{ b.date }}</td><td>{{ b.problem }}</td></tr>{% endfor %}
+        </table>
+      {% endif %}
+      <p class="muted">How it works: each shift is sealed at check-out with a SHA-256 hash that includes the previous
+        shift's hash, so changing, removing or re-ordering any shift breaks every link after it. The whole case is
+        sealed again when it is shared, and a daily fingerprint of every worker's newest seal is printed on each
+        shared copy, so the server cannot quietly rewrite history either. This page shows no names, amounts or photos.</p>
+    {% endif %}
+  {% endif %}
+</main>
+</body>
+</html>

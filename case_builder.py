@@ -14,6 +14,9 @@ Keep the keys stable: the trained summary model learned this shape.
 from collections import Counter
 
 DISCLAIMER = "Claim preparation summary. Not an official TADM form."
+# Shown next to every amount: the figures are an estimate from the worker's own record, not a ruling.
+ESTIMATE_NOTE = ("Estimate from the worker's own sealed record and payslips, worked out with the Employment Act "
+                 "rules published by MOM. Not legal advice: a caseworker, MOM or TADM decides the claim.")
 BUILDER = "case-v1"
 
 OT_KINDS = ("unpaid_overtime", "ot_underpaid")
@@ -79,8 +82,20 @@ def build(worker, shifts, checks):
     backed = sum(1 for s in sealed if s.get("status") in BACKED or (s.get("coworker_confirms") or 0) > 0)
     strength = round(100 * backed / len(sealed)) if sealed else 0
 
+    # How the evidence strength is worked out, in words a caseworker can check (each shift counted once).
+    basis = {"shifts": len(sealed), "backed": backed,
+             "manager_confirmed": sum(1 for s in sealed if s.get("status") == "confirmed"),
+             "director_decided": sum(1 for s in sealed if s.get("status") == "decided"),
+             "coworker_only": sum(1 for s in sealed if s.get("status") not in BACKED
+                                  and (s.get("coworker_confirms") or 0) > 0),
+             "not_backed": {k: sum(1 for s in sealed if s.get("status") == k and not (s.get("coworker_confirms") or 0))
+                            for k in ("pending", "no_reply", "disputed")},
+             "formula": "shifts confirmed by the manager, decided by the director, or confirmed by at least one "
+                        "co-worker, divided by all sealed shifts"}
+
     timeline = [{"shift_id": s.get("id"), "date": str(s["start"])[:10], "start": s["start"], "end": s["end"],
                  "hours": s.get("hours"), "status": s.get("status"),
+                 "start_set_by": s.get("start_set_by"), "end_set_by": s.get("end_set_by"),
                  "coworker_confirms": s.get("coworker_confirms", 0) or 0,
                  "note": s.get("note_text"), "hash": s.get("hash")} for s in sealed]
 
@@ -124,11 +139,13 @@ def build(worker, shifts, checks):
         "flags": flags,
         "needs_figures": needs_figures,
         "evidence_strength": strength,
+        "evidence_basis": basis,
         "evidence_index": {"shifts_logged": len(sealed), "status_counts": dict(status_counts),
                            "payslips_checked": len(checks),
                            "coworker_confirmations": sum(s.get("coworker_confirms", 0) or 0 for s in sealed)},
         "timeline": timeline,
         "statement": statement,
         "disclaimer": DISCLAIMER,
+        "estimate_note": ESTIMATE_NOTE,
         "builder": BUILDER,
     }

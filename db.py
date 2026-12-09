@@ -241,6 +241,36 @@ CREATE TABLE IF NOT EXISTS cases (
     summary     TEXT,              -- JSON of case_builder.build()
     created_at  TEXT NOT NULL
 );
+
+-- proof.py: case seals (verify page), daily anchors of every chain head, case access log.
+CREATE TABLE IF NOT EXISTS case_seals (
+    case_id      INTEGER PRIMARY KEY REFERENCES cases(id),
+    code         TEXT NOT NULL UNIQUE,
+    case_sha256  TEXT NOT NULL,
+    head_seq     INTEGER,
+    head_hash    TEXT,
+    anchor_id    INTEGER,
+    created_at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS anchors (
+    id          INTEGER PRIMARY KEY,
+    day         TEXT NOT NULL,
+    root        TEXT NOT NULL,
+    heads_json  TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    tsa         TEXT,
+    tsa_token   TEXT,
+    tsa_time    TEXT
+);
+-- Who opened a shared case, and when (the worker sees this list).
+CREATE TABLE IF NOT EXISTS case_access (
+    id        INTEGER PRIMARY KEY,
+    case_id   INTEGER NOT NULL REFERENCES cases(id),
+    staff_id  INTEGER,
+    who       TEXT NOT NULL,
+    action    TEXT NOT NULL,
+    at        TEXT NOT NULL
+);
 """
 
 
@@ -344,7 +374,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def drop_all(conn: sqlite3.Connection) -> None:
-    for t in ("raises", "alert_dismissals", "day_passes", "site_workers", "sites", "staff_list", "companies",
+    for t in ("case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "site_workers", "sites", "staff_list", "companies",
               "login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
         conn.execute(f"DROP TABLE IF EXISTS {t}")
 

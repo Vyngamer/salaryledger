@@ -18,6 +18,7 @@ import config  # first: loads .env into the environment that ai/ai.py reads
 import case_builder
 import db
 import guard
+import proof
 import rules
 import sites
 import timesheet
@@ -38,6 +39,7 @@ app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB per request
 app.json.ensure_ascii = False  # Bengali/Tamil/Burmese text stays readable
 app.register_blueprint(auth_bp)
 app.register_blueprint(team_bp)
+app.register_blueprint(proof.proof_bp)
 
 
 # --- plumbing ----------------------------------------------------------------
@@ -1041,7 +1043,7 @@ def create_case():
         fail(400, "shared must list one or more of: " + ", ".join(SHAREABLE))
 
     case_id = make_case(conn, worker, ngo, months, shared)
-    return jsonify(db.case_out(conn.execute("SELECT * FROM cases WHERE id=?", (case_id,)).fetchone())), 201
+    return jsonify(get_case(conn, case_id)), 201
 
 
 def make_case(conn, worker, ngo, months, shared, use_ai=True):
@@ -1067,6 +1069,7 @@ def make_case(conn, worker, ngo, months, shared, use_ai=True):
         case["statement"] = statement.strip()
     cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, 'shared', ?, ?)",
                        (worker["id"], ngo, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
+    proof.seal_case(conn, cur.lastrowid)  # verify code + fingerprint printed on the claim summary
     return cur.lastrowid
 
 
@@ -1087,12 +1090,29 @@ def get_case(conn, case_id):
     row = conn.execute("SELECT * FROM cases WHERE id=?", (case_id,)).fetchone()
     if row is None:
         fail(404, "case not found")
-    return db.case_out(row)
+    c = db.case_out(row)
+    seal = proof.seal_of(conn, case_id)
+    c["verify"] = {"code": seal["code"], "fingerprint": proof.group(seal["case_sha256"]),
+                   "anchor": seal["anchor"]} if seal else None
+    return c
 
 
 @app.get("/api/cases/<int:case_id>")
 def case_detail(case_id):
-    return jsonify(get_case(get_db(), case_id))
+    conn = get_db()
+    c = get_case(conn, case_id)
+    proof.log_access(conn, case_id, who(), "opened")
+    if who() is None or who().get("kind") == "worker":
+        c["access_log"] = proof.access_log(conn, case_id)  # who opened the case, for the worker
+    return jsonify(c)
+
+
+@app.get("/api/cases/<int:case_id>/access")
+def case_access(case_id):
+    """Who opened or verified this case, and when (newest first). The worker's own views are not listed."""
+    conn = get_db()
+    get_case(conn, case_id)
+    return jsonify(proof.access_log(conn, case_id))
 
 
 @app.post("/api/cases/<int:case_id>/status")
@@ -1119,8 +1139,15 @@ def case_withdraw(case_id):
 
 @app.get("/api/cases/<int:case_id>/export")
 def case_export(case_id):
-    c = get_case(get_db(), case_id)
-    return render_template("claim_summary.html", c=c, case=c["case"] or {}, generated=db.iso(db.now()))
+    conn = get_db()
+    c = get_case(conn, case_id)
+    proof.log_access(conn, case_id, who(), "downloaded the summary")
+    verify_url = None
+    if c.get("verify"):
+        verify_url = request.host_url.rstrip("/") + "/verify/" + c["verify"]["code"]
+    return render_template("claim_summary.html", c=c, case=c["case"] or {}, generated=db.iso(db.now()),
+                           verify_url=verify_url,
+                           demo=db.get_meta(conn, "seed_id") is not None)
 
 
 # --- files and the worker app ---------------------------------------------------

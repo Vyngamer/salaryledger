@@ -101,7 +101,7 @@ def log_salary(worker_id):
     else:
         try:
             amount = round(float(b.get("amount")), 2)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             fail(400, "amount is required")
         if not 0 < amount < 100000:
             fail(400, "amount must be above 0")

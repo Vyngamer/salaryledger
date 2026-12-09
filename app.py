@@ -6,6 +6,7 @@ Run:  python app.py            http://localhost:5000 (reads .env; see README.md)
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import uuid
 from datetime import timedelta
@@ -116,9 +117,20 @@ def num(value, name, required=False, cast=float):
             fail(400, f"{name} is required")
         return None
     try:
-        return cast(value)
-    except (TypeError, ValueError):
+        out = cast(value)
+    except (TypeError, ValueError, OverflowError):
         fail(400, f"{name} must be a number")
+    if not math.isfinite(out):  # "nan" and "inf" parse as floats but are not numbers anyone measured
+        fail(400, f"{name} must be a number")
+    return out
+
+
+def coord(value, name):
+    """A GPS latitude or longitude, or None."""
+    out = num(value, name)
+    if out is not None and abs(out) > (90 if name == "lat" else 180):
+        fail(400, f"{name} is out of range")
+    return out
 
 
 def time_value(value, name):
@@ -282,7 +294,7 @@ def checkin():
     if worker_id is None:
         fail(400, "worker_id is required")
     worker = get_worker(conn, worker_id)
-    lat, lng = num(b.get("lat"), "lat"), num(b.get("lng"), "lng")
+    lat, lng = coord(b.get("lat"), "lat"), coord(b.get("lng"), "lng")
     # Offline check-ins keep the time they were taken on the phone ("taken_at" is the app's name for it).
     # That time may not be in the future, nor more than OFFLINE_DAYS old, nor inside the worker's last shift;
     # a time more than a few minutes old is marked start_source='offline' (sealed) so the manager can tell.
@@ -367,7 +379,7 @@ def checkout(shift_id):
     audio = save_upload("audio", "voice")
     try:
         db.seal_shift(conn, shift_id, end=end, end_source=end_source,
-                      end_lat=num(b.get("lat"), "lat"), end_lng=num(b.get("lng"), "lng"),
+                      end_lat=coord(b.get("lat"), "lat"), end_lng=coord(b.get("lng"), "lng"),
                       break_min=num(b.get("break_min"), "break_min", cast=int),
                       end_selfie_path=selfie, end_reason=reason, end_note=note,
                       end_selfie_sha256=upload_sha(selfie),

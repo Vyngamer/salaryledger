@@ -419,6 +419,8 @@ def site_body(conn, employer):
             fail(400, "boundary must be a list of [lat, lng] corners")
         if len(boundary) < 3 or len(boundary) > 50:
             fail(400, "a boundary needs 3 to 50 corners")
+        if not all(abs(la - 1.35) < 0.3 and abs(ln - 103.82) < 0.4 for la, ln in boundary):
+            fail(400, "every corner of the boundary must be in Singapore")
     ids = b.get("workers")
     if ids is None:  # the Site Manager's site editor: groups decide who works here (groups.py)
         ids = None

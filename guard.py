@@ -28,7 +28,7 @@ from flask import g, request
 import config
 import groups
 from auth import principal
-from common import fail
+from common import fail, get_db
 
 PUBLIC = {
     "health", "index", "service_worker", "manifest", "static", "uploads",
@@ -95,26 +95,45 @@ def employer_staff(conn, who, worker_id, *roles):
     return who["row"]["role"] != "manager" or groups.supervises(conn, who["id"], worker_id)
 
 
-def caseworker_for(conn, who, worker_id):
-    """A caseworker whose NGO this worker shared a case with."""
-    return (is_staff(who, "caseworker") and worker_id is not None
-            and _one(conn, "SELECT 1 FROM cases WHERE worker_id=? AND ngo=? AND status<>'withdrawn'",
-                     (worker_id, who["row"]["org"])) == 1)
+ALL_SHARED = ("shifts", "voice_notes", "payslips", "pay_check")  # app.SHAREABLE
 
 
-def can_read_worker(conn, who, worker_id):
+def shared_items(conn, who, worker_id):
+    """What this worker chose to share with the caseworker's NGO, over all their cases still shared
+    (the tick boxes on the Share screen). A case from before the choice existed shares everything."""
+    if not is_staff(who, "caseworker") or worker_id is None:
+        return set()
+    out = set()
+    for row in conn.execute("SELECT summary FROM cases WHERE worker_id=? AND ngo=? AND status<>'withdrawn'",
+                            (worker_id, who["row"]["org"])):
+        try:
+            shared = (json.loads(row["summary"] or "{}") or {}).get("shared")
+        except (ValueError, AttributeError):
+            shared = None
+        out |= set(shared) if isinstance(shared, list) else set(ALL_SHARED)
+    return out
+
+
+def caseworker_for(conn, who, worker_id, item=None):
+    """A caseworker whose NGO this worker shared a case with (and, if given, shared this item in it)."""
+    items = shared_items(conn, who, worker_id)
+    return bool(items) and (item is None or item in items)
+
+
+def can_read_worker(conn, who, worker_id, item=None):
     if worker_id is None:
         return True  # unknown id: let the route answer 404
-    return is_worker(who, worker_id) or employer_staff(conn, who, worker_id) or caseworker_for(conn, who, worker_id)
+    return (is_worker(who, worker_id) or employer_staff(conn, who, worker_id)
+            or caseworker_for(conn, who, worker_id, item))
 
 
 def owner_only(conn, who, worker_id):
     return worker_id is None or is_worker(who, worker_id)
 
 
-def private_reader(conn, who, worker_id):
-    """Payslips: the worker, or a caseworker they shared a case with. Never the employer."""
-    return worker_id is None or is_worker(who, worker_id) or caseworker_for(conn, who, worker_id)
+def private_reader(conn, who, worker_id, item="payslips"):
+    """Payslips: the worker, or a caseworker they shared their payslips with. Never the employer."""
+    return worker_id is None or is_worker(who, worker_id) or caseworker_for(conn, who, worker_id, item)
 
 
 def case_reader(conn, who, case_id, write=False):
@@ -157,19 +176,19 @@ RULES = {
     "list_workers": lambda c, w: is_staff(w),                       # the route filters by employer / NGO
     "list_staff": lambda c, w: is_staff(w),
     "worker_detail": lambda c, w: can_read_worker(c, w, view("worker_id")),
-    "worker_shifts": lambda c, w: can_read_worker(c, w, view("worker_id")),
-    "verify": lambda c, w: can_read_worker(c, w, view("worker_id")),
+    "worker_shifts": lambda c, w: can_read_worker(c, w, view("worker_id"), "shifts"),
+    "verify": lambda c, w: can_read_worker(c, w, view("worker_id"), "shifts"),
     # the worker's own actions
     "checkin": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),
     "checkout": lambda c, w: owner_only(c, w, worker_of_shift(c, view("shift_id"))) and is_worker(w),
     "voice": lambda c, w: owner_only(c, w, worker_of_shift(c, view("shift_id"))) and is_worker(w),
-    "shift_detail": lambda c, w: can_read_worker(c, w, worker_of_shift(c, view("shift_id"))),
+    "shift_detail": lambda c, w: can_read_worker(c, w, worker_of_shift(c, view("shift_id")), "shifts"),
     "coworker_confirm": lambda c, w: coworker(c, w, view("shift_id")),
     # manager dashboard
     "manager_shifts": lambda c, w: is_staff(w, *EMPLOYER_ROLES),    # the route filters by employer
     "manager_confirm": lambda c, w: employer_of_shift(c, w),
     "list_disputes": lambda c, w: is_staff(w, *EMPLOYER_ROLES),     # the route filters by employer
-    "dispute_detail": lambda c, w: can_read_worker(c, w, worker_of_dispute(c, view("dispute_id"))),
+    "dispute_detail": lambda c, w: can_read_worker(c, w, worker_of_dispute(c, view("dispute_id")), "shifts"),
     "dispute_reply": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_dispute(c, view("dispute_id"))),
     "dispute_decide": lambda c, w: director_of_dispute(c, w),
     "dispute_decision": lambda c, w: director_of_dispute(c, w),
@@ -213,7 +232,7 @@ RULES = {
     "case_withdraw": lambda c, w: is_worker(w) and case_reader(c, w, view("case_id")),
     # salary not paid / received: the worker logs it; their caseworker may read it
     "salary.log_salary": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
-    "salary.list_salary": lambda c, w: private_reader(c, w, view("worker_id")),
+    "salary.list_salary": lambda c, w: private_reader(c, w, view("worker_id"), "pay_check"),
     "case_access": lambda c, w: is_worker(w) and case_reader(c, w, view("case_id")),
 }
 
@@ -265,15 +284,42 @@ def _blank(obj):
             _blank(v)
 
 
+VOICE_FIELDS = ("note_text", "note_facts", "start_voice_path", "end_voice_path")
+
+
+def _blank_voice(obj, conn, who, cache):
+    """A caseworker sees voice notes only of a worker who ticked 'voice notes' when sharing."""
+    if isinstance(obj, list):
+        for x in obj:
+            _blank_voice(x, conn, who, cache)
+    elif isinstance(obj, dict):
+        if "worker_id" in obj and "start" in obj:
+            wid = obj["worker_id"]
+            if wid not in cache:
+                cache[wid] = "voice_notes" in shared_items(conn, who, wid)
+            if not cache[wid]:
+                for k in VOICE_FIELDS:
+                    if k in obj:
+                        obj[k] = None
+        for v in obj.values():
+            _blank_voice(v, conn, who, cache)
+
+
 def company_view(resp):
-    """after_request: blanks voice notes, exact positions and pay in answers to a manager or director."""
+    """after_request: blanks voice notes, exact positions and pay in answers to a manager or director,
+    and voice notes the worker did not share in answers to a caseworker."""
     who = g.get("who")
-    if not (who and is_staff(who, *EMPLOYER_ROLES)) or resp.mimetype != "application/json" or resp.direct_passthrough:
+    if not (who and is_staff(who)) or resp.mimetype != "application/json" or resp.direct_passthrough:
         return resp
+    if is_staff(who, "caseworker") and request.endpoint in ("case_detail", "case_export", "list_cases"):
+        return resp  # the case itself was built with only what the worker shared
     try:
         data = json.loads(resp.get_data())
     except ValueError:
         return resp
-    _blank(data)
+    if is_staff(who, "caseworker"):
+        _blank_voice(data, get_db(), who, {})
+    else:
+        _blank(data)
     resp.set_data(json.dumps(data, ensure_ascii=False))
     return resp

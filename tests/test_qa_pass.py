@@ -52,3 +52,44 @@ def test_odd_field_types_are_400_not_500(client, t):
     assert r.status_code == 400
     r = client.post("/api/payslips", json={"month": ["2026-11"], "payment_method": "cash"}, headers=h(t["rahim"]))
     assert r.status_code == 400
+
+
+def test_caseworker_gets_only_what_the_worker_shared(client, t):
+    sid = dispute_shift(client)
+    r = client.post("/api/cases", json={"worker_id": 3, "ngo": "TWC2", "shared": ["shifts"]}, headers=h(t["rahim"]))
+    assert r.status_code == 201
+    cw = h(t["twc2"])
+    # payslips and the pay check were not ticked
+    assert client.get("/api/workers/3/payslips", headers=cw).status_code == 403
+    pid = db.connect().execute("SELECT id FROM payslips WHERE worker_id=3 LIMIT 1").fetchone()[0]
+    assert client.get(f"/api/payslips/{pid}", headers=cw).status_code == 403
+    assert client.get("/api/workers/3/salary", headers=cw).status_code == 403
+    # shifts were shared, but not the voice notes in them
+    sh = client.get(f"/api/shifts/{sid}", headers=cw).get_json()
+    assert sh["start"] and all(sh[k] is None for k in ("note_text", "note_facts", "start_voice_path", "end_voice_path"))
+    assert all(s["note_text"] is None for s in client.get("/api/workers/3/shifts", headers=cw).get_json())
+    assert client.get(f"/api/cases/{r.get_json()['id']}", headers=cw).status_code == 200
+    # a second case that shares everything opens it all up
+    assert client.post("/api/cases", json={"worker_id": 3, "ngo": "TWC2"}, headers=h(t["rahim"])).status_code == 201
+    assert client.get("/api/workers/3/payslips", headers=cw).status_code == 200
+    assert client.get(f"/api/shifts/{sid}", headers=cw).get_json()["note_text"]
+
+
+def test_caseworker_shifts_need_shifts_shared(client, t):
+    r = client.post("/api/cases", json={"worker_id": 3, "ngo": "TWC2", "shared": ["payslips"]}, headers=h(t["rahim"]))
+    assert r.status_code == 201
+    cw = h(t["twc2"])
+    assert client.get("/api/workers/3/shifts", headers=cw).status_code == 403
+    assert client.get(f"/api/shifts/{dispute_shift(client)}", headers=cw).status_code == 403
+    assert client.get("/api/workers/3/payslips", headers=cw).status_code == 200
+
+
+def test_gps_must_be_a_real_position(client, t):
+    for bad in ({"lat": "nan", "lng": "nan"}, {"lat": "inf", "lng": 103.6}, {"lat": 95, "lng": 103.6}, {"lat": 1.3, "lng": 200}):
+        assert client.post("/api/shifts/checkin", json=bad, headers=h(t["rahim"])).status_code == 400, bad
+    # nothing was opened by the refused tries
+    assert db.connect().execute("SELECT COUNT(*) FROM shifts WHERE worker_id=3 AND end IS NULL").fetchone()[0] == 0
+    corners = [[1.32, 103.64], [1.32, 103.65], ["nan", 103.65]]
+    r = client.post("/api/team/sites", json={"name": "X", "lat": 1.32, "lng": 103.64, "shape": "polygon",
+                                             "boundary": corners}, headers=h(t["boss"]))
+    assert r.status_code == 400

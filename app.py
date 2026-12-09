@@ -297,10 +297,11 @@ def checkin():
             conn.execute("ROLLBACK")
             fail(400, "this check-in time is before the end of your last shift", "checkin_overlaps")
         selfie = save_upload("selfie", "selfies")
+        audio = save_upload("audio", "voice")  # a voice note instead of the selfie (camera not working)
         cur = conn.execute(
             "INSERT INTO shifts (worker_id, start, break_min, lat, lng, selfie_path, selfie_sha256, start_source, "
-            "status) VALUES (?, ?, 0, ?, ?, ?, ?, ?, 'pending')",
-            (worker["id"], start, lat, lng, selfie, upload_sha(selfie), start_source))
+            "start_voice_path, start_voice_sha256, status) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'pending')",
+            (worker["id"], start, lat, lng, selfie, upload_sha(selfie), start_source, audio, upload_sha(audio)))
         conn.execute("COMMIT")
     except Exception:
         if conn.in_transaction:
@@ -332,7 +333,7 @@ def short_text(value, name, limit=500):
 @app.post("/api/shifts/<int:shift_id>/checkout")
 def checkout(shift_id):
     """JSON {end, set_by_worker, reason?, note?, lat?, lng?}, or multipart with the same fields plus a
-    check-out `selfie`. reason / note say why the worker added the finish time by hand."""
+    check-out `selfie`, or an `audio` voice note as proof instead of the selfie. reason / note say why the worker added the finish time by hand."""
     conn = get_db()
     b = body()
     row = get_shift_row(conn, shift_id)
@@ -350,12 +351,14 @@ def checkout(shift_id):
         end = db.iso(db.now())
     reason, note = end_reason(b.get("reason")), short_text(b.get("note"), "note")
     selfie = save_upload("selfie", "selfies")
+    audio = save_upload("audio", "voice")
     try:
         db.seal_shift(conn, shift_id, end=end, end_source=end_source,
                       end_lat=num(b.get("lat"), "lat"), end_lng=num(b.get("lng"), "lng"),
                       break_min=num(b.get("break_min"), "break_min", cast=int),
                       end_selfie_path=selfie, end_reason=reason, end_note=note,
-                      end_selfie_sha256=upload_sha(selfie))
+                      end_selfie_sha256=upload_sha(selfie),
+                      end_voice_path=audio, end_voice_sha256=upload_sha(audio))
     except ValueError as e:
         fail(409 if "sealed" in str(e) else 400, str(e))
     out = shift_json(conn, shift_id)
@@ -609,6 +612,7 @@ def dispute_out(conn, row):
                        if home and sh["end_lat"] is not None and sh["end_lng"] is not None else None)
     answers = conn.execute("SELECT decision FROM confirmations WHERE shift_id=? AND kind='coworker'",
                            (d["shift_id"],)).fetchall()
+    d["end_proof"] = sh.get("proof_out")  # "selfie", "voice" (camera not working) or None
     d["coworkers_yes"] = sum(1 for a in answers if a["decision"] in ("confirmed", "confirmed_end"))
     d["coworkers_of"] = len(answers)
     end = db.parse_time(d["decided_at"]) if d.get("decided_at") else db.now()

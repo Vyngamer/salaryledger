@@ -37,7 +37,9 @@ SEALED_FIELDS = (
 # time came from an offline check-in, and the SHA-256 of each selfie photo (so a swapped or edited photo
 # breaks the chain too). Sealed, but only when set, so shifts sealed before these existed keep the same hash.
 SEALED_IF_SET = ("end_selfie_path", "end_reason", "end_note", "start_source", "selfie_sha256",
-                 "end_selfie_sha256")
+                 "end_selfie_sha256",
+                 # A voice note recorded instead of a selfie (camera broken): its file and SHA-256, sealed too.
+                 "start_voice_path", "start_voice_sha256", "end_voice_path", "end_voice_sha256")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (
@@ -342,6 +344,10 @@ SHIFT_COLUMNS = {
     "start_source": "TEXT",      # 'offline' when the check-in was made without internet and sent later
     "selfie_sha256": "TEXT",     # SHA-256 of the check-in selfie file, sealed with the shift
     "end_selfie_sha256": "TEXT", # SHA-256 of the check-out selfie file
+    "start_voice_path": "TEXT",  # voice note recorded at check-in as proof instead of a selfie
+    "start_voice_sha256": "TEXT",
+    "end_voice_path": "TEXT",    # voice note recorded at check-out as proof instead of a selfie
+    "end_voice_sha256": "TEXT",
 }
 CONFIRMATION_COLUMNS = {
     "voter": "TEXT",             # keyed hash of (co-worker, shift): one answer each, but no identity stored
@@ -446,7 +452,8 @@ def default_break(shift, end):
 
 def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
                end_lat=None, end_lng=None, break_min=None, sealed_at=None,
-               end_selfie_path=None, end_reason=None, end_note=None, end_selfie_sha256=None) -> dict:
+               end_selfie_path=None, end_reason=None, end_note=None, end_selfie_sha256=None,
+               end_voice_path=None, end_voice_sha256=None) -> dict:
     """Set the end time and seal the shift into the worker's chain, atomically."""
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -468,7 +475,8 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
 
         shift.update(end=end, end_source=end_source, end_lat=end_lat, end_lng=end_lng,
                      end_selfie_path=end_selfie_path, end_reason=end_reason, end_note=end_note,
-                     end_selfie_sha256=end_selfie_sha256, seal_seq=seq, sealed_at=sealed_at or iso(now()))
+                     end_selfie_sha256=end_selfie_sha256, end_voice_path=end_voice_path,
+                     end_voice_sha256=end_voice_sha256, seal_seq=seq, sealed_at=sealed_at or iso(now()))
         if break_min is None and not shift.get("break_min"):
             break_min = default_break(shift, end)
         if break_min is not None:
@@ -477,10 +485,10 @@ def seal_shift(conn, shift_id: int, *, end: str, end_source: str = "live",
 
         conn.execute(
             "UPDATE shifts SET end=?, end_source=?, end_lat=?, end_lng=?, break_min=?, "
-            "end_selfie_path=?, end_reason=?, end_note=?, end_selfie_sha256=?, "
+            "end_selfie_path=?, end_reason=?, end_note=?, end_selfie_sha256=?, end_voice_path=?, end_voice_sha256=?, "
             "seal_seq=?, sealed_at=?, prev_hash=?, hash=? WHERE id=?",
             (shift["end"], end_source, end_lat, end_lng, shift["break_min"],
-             end_selfie_path, end_reason, end_note, end_selfie_sha256,
+             end_selfie_path, end_reason, end_note, end_selfie_sha256, end_voice_path, end_voice_sha256,
              seq, shift["sealed_at"], prev_hash, h, shift_id))
         conn.execute("COMMIT")
     except Exception:
@@ -499,17 +507,19 @@ def file_sha256(path) -> str:
 
 
 def _photo_problems(row) -> list:
-    """A sealed selfie whose file is gone or no longer has the sealed SHA-256."""
+    """A sealed selfie or proof voice note whose file is gone or no longer has the sealed SHA-256."""
     out = []
-    for path_key, sha_key, label in (("selfie_path", "selfie_sha256", "check-in selfie"),
-                                     ("end_selfie_path", "end_selfie_sha256", "check-out selfie")):
+    for path_key, sha_key, label in (("selfie_path", "selfie_sha256", "check-in selfie photo"),
+                                     ("end_selfie_path", "end_selfie_sha256", "check-out selfie photo"),
+                                     ("start_voice_path", "start_voice_sha256", "check-in voice note"),
+                                     ("end_voice_path", "end_voice_sha256", "check-out voice note")):
         if not row.get(sha_key) or not row.get(path_key):
             continue
         path = config.UPLOAD_DIR / row[path_key]
         if not path.exists():
-            out.append(f"{label} photo is missing")
+            out.append(f"{label} is missing")
         elif file_sha256(path) != row[sha_key]:
-            out.append(f"{label} photo was changed after sealing")
+            out.append(f"{label} was changed after sealing")
     return out
 
 
@@ -605,6 +615,10 @@ def shift_out(conn, row) -> dict:
         "break_min": s["break_min"], "hours": hours,
         "lat": s["lat"], "lng": s["lng"], "end_lat": s["end_lat"], "end_lng": s["end_lng"],
         "selfie_path": s["selfie_path"], "end_selfie_path": s.get("end_selfie_path"),
+        "start_voice_path": s.get("start_voice_path"), "end_voice_path": s.get("end_voice_path"),
+        # What proves the worker was there: a selfie, or a voice note recorded instead (camera not working).
+        "proof_in": proof_kind(s.get("selfie_path"), s.get("start_voice_path")),
+        "proof_out": proof_kind(s.get("end_selfie_path"), s.get("end_voice_path")),
         "reason": s.get("end_reason"), "end_note": s.get("end_note"),
         "status": s["status"], "sealed": bool(s["hash"]),
         "confirm_by": iso(confirm_by(s)) if s["end"] else None,
@@ -621,6 +635,10 @@ def shift_out(conn, row) -> dict:
         "note_text": s["note_text"], "note_facts": _loads(s["note_facts"]),
         "hash": s["hash"], "prev_hash": s["prev_hash"],
     }
+
+
+def proof_kind(selfie, voice):
+    return "selfie" if selfie else "voice" if voice else None
 
 
 def selfie_reused(conn, s) -> bool:

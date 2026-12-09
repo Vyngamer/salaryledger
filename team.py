@@ -120,7 +120,7 @@ def live_worker(conn, worker, now):
     """One card on the Live screen."""
     today = now.date().isoformat()
     out = {"id": worker["id"], "name": worker["name"], "shift_id": None, "start": None, "end": None,
-           "state": "not_in", "now": db.iso(now), "site": worker.get("site"), "selfie": False, "voice": None,
+           "state": "not_in", "now": db.iso(now), "site": worker.get("site"), "selfie": False, "proof": None, "voice": None,
            "normal_end": None, "worked_min": None, "end_set_by": None, "day_pass": None, "direction": None}
     s = today_shift(conn, worker["id"], today)
     if s is None:
@@ -128,6 +128,7 @@ def live_worker(conn, worker, now):
     loc = sites.check(conn, worker, s["lat"], s["lng"], s["start"][:10])
     # voice stays None: the app promises workers that their manager never hears or reads their voice notes.
     out.update(shift_id=s["id"], start=s["start"], end=s["end"], selfie=bool(s["selfie_path"]),
+               proof=db.proof_kind(s["selfie_path"], s["start_voice_path"]),
                normal_end=db.iso(normal_end(worker, s["start"])),
                end_set_by={"set_by_worker": "worker", "manager": "manager"}.get(s["end_source"], "device" if s["end"] else None),
                day_pass=loc.get("day_pass"))

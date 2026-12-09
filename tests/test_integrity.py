@@ -111,6 +111,34 @@ def test_selfie_photo_is_sealed(client, t):
     assert v["ok"] is False and "check-in selfie photo was changed after sealing" in v["broken"][0]["problems"]
 
 
+WEBM = b"\x1aE\xdf\xa3" + b"V" * 64
+
+
+def test_voice_note_instead_of_selfie_is_proof_and_sealed(client, t):
+    # Camera not working: the worker records a voice note at check-in and at check-out instead.
+    r = client.post("/api/shifts/checkin", data={"lat": str(TUAS[0]), "lng": str(TUAS[1]), "taken_at": "2026-12-09T08:00",
+                                                 "audio": (io.BytesIO(WEBM), "in.webm")},
+                    content_type="multipart/form-data", headers=h(t["rahim"]))
+    s = r.get_json()
+    assert r.status_code == 201 and s["proof_in"] == "voice" and s["selfie_path"] is None
+    assert s["start_voice_path"].startswith("voice/")
+    live = client.get("/api/team/live", headers=h(t["manager"])).get_json()
+    assert [w["proof"] for w in live["workers"] if w["id"] == 3] == ["voice"]
+    out = client.post(f"/api/shifts/{s['id']}/checkout", data={"audio": (io.BytesIO(WEBM + b"2"), "out.webm")},
+                      content_type="multipart/form-data", headers=h(t["rahim"])).get_json()
+    assert out["proof_out"] == "voice" and out["end_voice_path"].startswith("voice/") and out["sealed"]
+    assert client.get("/api/workers/3/verify", headers=h(t["rahim"])).get_json()["ok"] is True
+    import config
+    (config.UPLOAD_DIR / out["start_voice_path"]).write_bytes(b"someone else")   # swapped on the server
+    v = client.get("/api/workers/3/verify", headers=h(t["rahim"])).get_json()
+    assert v["ok"] is False and "check-in voice note was changed after sealing" in v["broken"][0]["problems"]
+
+
+def test_selfie_is_still_the_proof_when_sent(client, t):
+    s = checkin(client, t["rahim"], "2026-12-09T08:00", JPEG_A).get_json()
+    assert s["proof_in"] == "selfie" and s["proof_out"] is None
+
+
 def test_same_selfie_again_is_flagged(client, t):
     first = checkin(client, t["rahim"], "2026-12-09T07:00", JPEG_A).get_json()
     assert first["selfie_reused"] is False

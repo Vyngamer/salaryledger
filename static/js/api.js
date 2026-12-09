@@ -29,6 +29,8 @@
   function demo() {
     try { return JSON.parse(localStorage.getItem("saksi.demo")) || {}; } catch { return {}; }
   }
+  // File name for a recording, by its type (the server accepts .webm .ogg .m4a ...).
+  const audioName = (a) => `voice.${/mp4|m4a|aac/.test(a?.type || "") ? "m4a" : /ogg/.test(a?.type || "") ? "ogg" : "webm"}`;
   function apiError(code, message, status) { const e = new Error(message || code); e.code = code; e.status = status; return e; }
 
   // AI routes (voice, payslip) can take ~30 s, so they get a longer timeout than the rest.
@@ -152,7 +154,8 @@
       date: (sh.start || x.created_at || "").slice(0, 10), opened: (x.created_at || "").slice(0, 10), status: x.status,
       open_days: x.open_days ?? 0, worker_end: hm(sh.end), manager_end: hm(x.manager_end), manager_report: x.report || "",
       worker_reply: x.worker_reply || "", voice: (sh.note_text || "").split("\n").filter(Boolean),
-      evidence: { checkout_m: x.checkout_m ?? "?", coworkers_yes: x.coworkers_yes ?? 0, coworkers_of: x.coworkers_of ?? 0 },
+      evidence: { checkout_m: x.checkout_m ?? "?", coworkers_yes: x.coworkers_yes ?? 0, coworkers_of: x.coworkers_of ?? 0,
+        end_proof: x.end_proof ?? sh.proof_out ?? null },
       decision: x.decision ? { side: x.decision, note: x.decision_note || null } : null };
   }
 
@@ -281,19 +284,21 @@
     // GET /api/health -> {seed_id}: changes every time the demo data is reset with seed.py
     health: () => (SOURCE === "mock" ? Promise.resolve({ ok: true, seed_id: null }) : http("GET", "/api/health", null, 8000)),
 
-    // POST /api/shifts/checkin (worker_id, selfie, lat, lng) -> Shift
-    async checkin({ workerId, selfie, lat, lng, takenAt }) {
+    // POST /api/shifts/checkin (worker_id, selfie or audio, lat, lng) -> Shift. The proof is a selfie, or a voice
+    // note recorded instead when the camera does not work.
+    async checkin({ workerId, selfie, audio, lat, lng, takenAt }) {
       if (!navigator.onLine || (SOURCE === "mock" && demo().checkin === "offline")) throw apiError("offline");
       return call("POST /api/shifts/checkin", () => {
         const f = new FormData();
         f.append("worker_id", workerId);
-        f.append("selfie", selfie, "selfie.jpg");
+        if (selfie) f.append("selfie", selfie, "selfie.jpg");
+        if (audio) f.append("audio", audio, audioName(audio));
         if (lat != null) { f.append("lat", lat); f.append("lng", lng); }
         if (takenAt) f.append("taken_at", takenAt); // offline check-ins keep their real time
         return http("POST", "/api/shifts/checkin", f).then(toShift);
       }, async () => {
         await sleep(900);
-        if (demo().checkin === "unclear") throw apiError("photo_unclear");
+        if (demo().checkin === "unclear" && selfie) throw apiError("photo_unclear");
         const s = await mockFile("checkin"), w = await mockFile("worker");
         s.start = takenAt || nowLocal();
         if (lat != null) s.distance_m = distanceM(w.site, { lat, lng });
@@ -307,13 +312,14 @@
 
     // POST /api/shifts/{id}/checkout -> sealed Shift.
     // JSON {end, set_by_worker, reason?, note?, lat?, lng?}; with a check-out selfie it is multipart with the same
-    // fields plus selfie.
+    // fields plus selfie, or audio (a voice note as proof instead of the selfie).
     checkout: (shift, end, setByWorker, extra = {}) => call("POST /api/shifts/{id}/checkout", () => {
       const fields = { end, set_by_worker: !!setByWorker, reason: extra.reason ?? null, note: extra.note ?? null, lat: extra.lat ?? null, lng: extra.lng ?? null };
-      if (!extra.selfie) return http("POST", `/api/shifts/${shift.id}/checkout`, fields).then(toShift);
+      if (!extra.selfie && !extra.audio) return http("POST", `/api/shifts/${shift.id}/checkout`, fields).then(toShift);
       const f = new FormData();
       Object.entries(fields).forEach(([k, v]) => v != null && f.append(k, v));
-      f.append("selfie", extra.selfie, "selfie.jpg");
+      if (extra.selfie) f.append("selfie", extra.selfie, "selfie.jpg");
+      if (extra.audio) f.append("audio", extra.audio, audioName(extra.audio));
       return http("POST", `/api/shifts/${shift.id}/checkout`, f).then(toShift);
     }, async () => { await sleep(700); const s = await mockFile("checkout");
         return { ...s, id: shift.id, site: shift.site || s.site, start: shift.start, end, end_set_by: setByWorker ? "worker" : "device", reason: extra.reason ?? null, note_text: extra.note || shift.note_text || null }; }),
@@ -394,8 +400,7 @@
     // POST /api/shifts/{id}/voice (audio, language) -> { text, english, facts }. Screen comes on Day 2.
     voice: (shiftId, audio, language) => call("POST /api/shifts/{id}/voice", () => {
       const f = new FormData();
-      const ext = /mp4|m4a/.test(audio.type) ? "m4a" : /ogg/.test(audio.type) ? "ogg" : "webm";
-      f.append("audio", audio, `voice.${ext}`);
+      f.append("audio", audio, audioName(audio));
       f.append("language", language);
       return http("POST", `/api/shifts/${shiftId}/voice`, f, 60000);
     }, async () => { await sleep(2500); return mockFile("voice"); }),

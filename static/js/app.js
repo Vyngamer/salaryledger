@@ -176,7 +176,10 @@
       for (const item of q) {
         try {
           let s;
-          try { s = await API.checkin({ ...item, selfie: await dataUrlToBlob(item.selfieDataUrl) }); }
+          try {
+            s = await API.checkin({ ...item, selfie: item.selfieDataUrl ? await dataUrlToBlob(item.selfieDataUrl) : null,
+              audio: item.audioDataUrl ? await dataUrlToBlob(item.audioDataUrl) : null });
+          }
           catch (e) {
             // Already on the server (an earlier send got through): that counts as sent.
             if (e.code !== "already_checked_in" || !e.data?.open_shift_id) throw e;
@@ -685,7 +688,7 @@
 
   // Check-in / check-out location screen (designs 2, 3, 3b, 6, 6b)
   async function locScreen(kind) {
-    stopCam();
+    stopCam(); stopProofRec();
     const open = state.openShift;
     if (kind === "in" && open) { location.hash = "#home"; return; }
     if (kind === "out" && !open) { location.hash = "#home"; return; }
@@ -727,7 +730,6 @@
         <div class="row between"><b class="loc-title">${t("location")}</b><span class="loc-state ${label[1]}">${label[0]}</span></div>
         <div><b>${esc(s.address || s.name || "")}</b><div class="tiny">${s.lot ? `${t("land_lot", { lot: esc(s.lot) })} · ` : ""}${esc(s.area || "")}</div></div>
         ${msg}
-        ${f.kind === "out" && st !== "checking" && open && !open.queued && !open.note_text ? `<div class="voice-row" id="coVoice"></div><p class="tiny">${t("co_voice_hint")}</p>`: ""}
         <div class="times"><div><span class="tiny">${t("check_in")}</span><b class="${ciT.startsWith("--") ? "dim" : ""}">${ciT}</b></div><div><span class="tiny">${t("check_out")}</span><b class="${coT.startsWith("--") ? "dim" : ""}">${coT}</b></div></div>
         ${btn}
         ${st === "out" || st === "err" ? `<button class="btn link" id="again">${t("check_loc_again")}</button>` : ""}
@@ -742,8 +744,6 @@
     }
     $("#again")?.addEventListener("click", () => locScreen(f.kind));
     $("#other")?.addEventListener("click", otherSite);
-    // Voice note at check-out: it must be sent before the shift is sealed (sealed shifts take no more notes).
-    if ($("#coVoice")) { if (ci.voice.state === "done") ci.voice = { state: "idle" }; renderVoice($("#coVoice"), { shift: open }); }
     $("#left")?.addEventListener("click", () => { location.hash = "#finish"; });
     $("#go")?.addEventListener("click", () => { flow.at = API.now(); selfieScreen(); });
   }
@@ -783,12 +783,22 @@
     };
   }
 
-  // Selfie (designs 4 and 7): live front camera with an oval guide; falls back to the phone's camera app.
+  // Proof (designs 4 and 7): a selfie OR a voice note, both offered on one screen, so a worker whose camera does
+  // not work can still prove they came (voice note: name, place, time, in their own words). The live front camera
+  // with an oval guide falls back to the phone's camera app. Either one is sealed with the shift (SHA-256).
+  let proofRec = null; // { state: "idle"|"recording"|"ready"|"sending", secs, blob }
+  // Leaving the proof screen while recording: stop the microphone.
+  function stopProofRec() {
+    if (proofRec?.state === "recording" && recorder) { recorder.stop().catch(() => {}); recorder = null; }
+    proofRec = null;
+  }
+  window.addEventListener("hashchange", stopProofRec);
   async function selfieScreen() {
     flow.stage = "selfie";
     const k = flow.kind;
+    proofRec = { state: "idle" };
     $("#topbar").hidden = false;
-    setTop({ title: t("take_selfie"), back: k === "in" ? "#checkin" : "#checkout" });
+    setTop({ title: t("proof_title"), back: k === "in" ? "#checkin" : "#checkout", sub: l2("proof_title") });
     main.innerHTML = `
       <div class="ok-strip">✓ ${t(k === "in" ? "checked_in_at" : "checked_out_at", { time: time(flow.at) })}</div>
       <div class="cam">
@@ -800,7 +810,10 @@
       </div>
       <p class="tiny" style="text-align:center">${t("selfie_why")}</p>
       <input type="file" accept="image/*" capture="user" id="selfieFile" hidden>
-      <button class="shutter" id="snap" aria-label="${t("take_selfie")}"></button>`;
+      <button class="shutter" id="snap" aria-label="${t("take_selfie")}"></button>
+      <div class="or-line"><span>${t("or")}</span></div>
+      <div class="card proof-voice" id="pv"></div>`;
+    paintProofVoice();
     const vid = $("#vid");
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error("no camera api");
@@ -809,6 +822,7 @@
       vid.srcObject = camStream;
     } catch { vid.hidden = true; $("#camHint").textContent = t("cam_fallback"); }
     $("#snap").onclick = async () => {
+      if (proofRec.state === "recording" || proofRec.state === "sending") return;
       if (!camStream) return $("#selfieFile").click();
       const c = document.createElement("canvas"); c.width = vid.videoWidth || 640; c.height = vid.videoHeight || 480;
       const g = c.getContext("2d"); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(vid, 0, 0, c.width, c.height);
@@ -818,20 +832,79 @@
     $("#selfieFile").addEventListener("change", async (e) => { const fl = e.target.files[0]; if (fl) gotSelfie(await prepPhoto(fl)); });
   }
 
+  // The voice note card on the proof screen: record -> listen back / record again -> "Check in with this voice note".
+  function paintProofVoice() {
+    const el = $("#pv"); if (!el || !proofRec) return;
+    const k = flow?.kind, r = proofRec;
+    const head = `<div><b>${t("proof_voice_title")}</b><div class="tiny">${t("proof_voice_sub")}</div></div>`;
+    if (r.state === "idle" || r.state === "error") el.innerHTML = `${head}
+      <div class="voice-row"><button class="mic" id="pvMic" aria-label="${t("voice_title")}">${ICON.mic}</button>
+        <div style="flex:1"><b>${t("proof_voice_tap")}</b><div class="tiny ${r.state === "error" ? "err-txt" : ""}">${r.state === "error" ? esc(r.msg) : t("proof_voice_say")}</div></div></div>`;
+    if (r.state === "recording") el.innerHTML = `${head}
+      <div class="voice-row recording"><button class="mic rec" id="pvMic" aria-label="${t("voice_stop")}">${ICON.stop}</button>
+        <div style="flex:1"><b id="pvTime">${t("voice_rec", { time: mmss(r.secs || 0) })}</b><div class="tiny">${t("voice_stop")}</div></div></div>`;
+    if (r.state === "ready" || r.state === "sending") el.innerHTML = `${head}
+      <div class="voice-row ready"><span class="mic done">${ICON.mic}</span>
+        <div style="flex:1"><b>${t("voice_ready", { time: mmss(r.secs) })}</b><audio controls preload="metadata" src="${r.url}" style="width:100%;height:32px;margin-top:4px"></audio></div>
+        ${r.state === "ready" ? `<button class="link-btn" id="pvAgain">${t("voice_again")}</button>` : ""}</div>
+      <button class="btn primary" id="pvUse" ${r.state === "sending" ? "disabled" : ""}>${r.state === "sending" ? `<div class="spinner"></div>` : t(k === "in" ? "proof_voice_use_in" : "proof_voice_use_out")}</button>`;
+    $("#pvMic", el)?.addEventListener("click", async () => {
+      if (proofRec.state === "recording") {
+        if (!recorder) return;
+        const out = await recorder.stop(); recorder = null;
+        proofRec = { state: "ready", secs: out.secs, blob: out.blob, url: URL.createObjectURL(out.blob) };
+        return paintProofVoice();
+      }
+      try {
+        if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) throw Object.assign(new Error(), { name: "NotSupportedError" });
+        stopCam(); // the camera and the microphone at once fail on some phones; the selfie can start again after
+        const v = $("#vid"); if (v) v.hidden = true; const hint = $("#camHint"); if (hint) hint.textContent = t("proof_cam_paused");
+        recorder = await startRecording((secs) => {
+          if (proofRec?.state !== "recording") return;
+          proofRec.secs = secs; const b = $("#pvTime"); if (b) b.textContent = t("voice_rec", { time: mmss(secs) });
+          if (secs >= 60) $("#pvMic")?.click(); // a short note is enough
+        });
+        proofRec = { state: "recording", secs: 0 }; paintProofVoice();
+      } catch (e) {
+        proofRec = { state: "error", msg: t(e.name === "NotAllowedError" ? "voice_blocked" : "voice_unsupported") }; paintProofVoice();
+      }
+    });
+    $("#pvAgain", el)?.addEventListener("click", () => { proofRec = { state: "idle" }; paintProofVoice(); });
+    $("#pvUse", el)?.addEventListener("click", async () => {
+      const { blob, secs } = proofRec;
+      proofRec = { ...proofRec, state: "sending" }; paintProofVoice();
+      stopCam(); $("#snap")?.setAttribute("disabled", "");
+      const proof = { kind: "voice", audio: blob, secs };
+      return flow.kind === "in" ? finishCheckin(proof) : finishCheckout(proof);
+    });
+  }
+  const blobToDataUrl = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+
   async function gotSelfie(photo) {
+    if (proofRec?.state === "recording" || proofRec?.state === "sending") return;
     if (photo.unclear) { toast(t("res_unclear_body"), 4000); return selfieScreen(); }
     $("#shot").src = photo.dataUrl; $("#shot").hidden = false; $("#vid").hidden = true;
     $("#snap").outerHTML = `<div class="spinner dark" style="align-self:center"></div>`;
-    return flow.kind === "in" ? finishCheckin(photo) : finishCheckout(photo);
+    $("#pvMic")?.setAttribute("disabled", ""); $("#pvUse")?.setAttribute("disabled", "");
+    const proof = { kind: "selfie", selfie: photo.blob, dataUrl: photo.dataUrl };
+    return flow.kind === "in" ? finishCheckin(proof) : finishCheckout(proof);
   }
 
-  async function finishCheckin(photo) {
+  // A voice note sent as proof at check-in is also read (as any voice note on a shift): its words and facts
+  // show on Today. This runs after the check-in, so the worker is not kept waiting.
+  let proofToRead = null; // { shiftId, blob, secs }
+
+  async function finishCheckin(proof) {
     const loc = flow.loc, takenAt = flow.at;
-    const payload = { workerId: WORKER_ID, selfie: photo.blob, lat: loc?.lat ?? null, lng: loc?.lng ?? null, takenAt };
+    const isVoice = proof.kind === "voice";
+    const payload = { workerId: WORKER_ID, selfie: isVoice ? null : proof.selfie, audio: isVoice ? proof.audio : null,
+      lat: loc?.lat ?? null, lng: loc?.lng ?? null, takenAt };
+    const proofFields = { selfie_ok: !isVoice, proof_in: proof.kind };
     const still = here();
     try {
       const s = await API.checkin(payload);
-      state.openShift = { ...s, site: s.site || site().name, on_site: s.on_site ?? flow?.check?.inside ?? null, selfie_ok: true };
+      state.openShift = { ...s, site: s.site || site().name, on_site: s.on_site ?? flow?.check?.inside ?? null, ...proofFields };
+      if (isVoice && !API.MOCK) proofToRead = { shiftId: s.id, blob: proof.audio, secs: proof.secs };
     } catch (e) {
       const offline = ["offline", "unreachable", "timeout"].includes(e.code);
       if (!still() && !offline) return; // the worker is already on another screen
@@ -843,19 +916,26 @@
       if (e.code === "photo_unclear") { toast(t("res_unclear_body"), 4000); return selfieScreen(); }
       if (!offline) { toast(errText(e)); return selfieScreen(); }
       // No internet: keep it on the phone; the time is sealed now, not when it sends.
-      state.queue = [...state.queue, { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt, selfieDataUrl: photo.dataUrl }];
-      state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: site().name, start: takenAt, end: null, status: "open", queued: true, on_site: flow?.check?.inside ?? null, selfie_ok: true };
+      const item = { workerId: WORKER_ID, lat: payload.lat, lng: payload.lng, takenAt };
+      if (isVoice) item.audioDataUrl = await blobToDataUrl(proof.audio); else item.selfieDataUrl = proof.dataUrl;
+      state.queue = [...state.queue, item];
+      state.openShift = { id: "local-" + Date.now(), worker_id: WORKER_ID, site: site().name, start: takenAt, end: null, status: "open", queued: true, on_site: flow?.check?.inside ?? null, ...proofFields };
       toast(t("res_offline_title"), 3500);
     }
     resetCi(); flow = null;
     if (still()) location.hash = "#home";
   }
 
-  async function finishCheckout(photo) {
-    const open = state.openShift, loc = flow.loc;
+  async function finishCheckout(proof) {
+    const open = state.openShift, loc = flow.loc, isVoice = proof.kind === "voice";
     try {
-      const s = await API.checkout(open, flow.at, false, { selfie: photo.blob, lat: loc?.lat, lng: loc?.lng });
-      const done = { ...open, ...s, start: open.start, site: open.site, break_min: s.break_min ?? 60, on_site_out: true };
+      // A voice note at check-out is read first (it may say "no lunch break today"), at most ~20 s; the shift
+      // seals with the recording as proof either way.
+      if (isVoice && !API.MOCK && !open.note_text) {
+        await Promise.race([API.voice(open.id, proof.audio, LANG).catch(() => null), sleep(20000)]);
+      }
+      const s = await API.checkout(open, flow.at, false, { selfie: isVoice ? null : proof.selfie, audio: isVoice ? proof.audio : null, lat: loc?.lat, lng: loc?.lng });
+      const done = { ...open, ...s, start: open.start, site: open.site, break_min: s.break_min ?? 60, on_site_out: true, proof_out: proof.kind };
       state.addLocal(done); state.openShift = null; resetCi(); flow = null;
       shiftSummary(done, "done");
     } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); selfieScreen(); }
@@ -879,7 +959,7 @@
         <div class="r"><span>${t("time_worked")}</span><b>${hm(w)}</b></div>
         <div class="r"><span>${t("normal_hours")}</span><b>${normal}h</b></div>
         <div class="r"><span>${t("overtime")}</span><b class="amber">${hm(ot)}</b></div>
-        <div class="ticks">${kind === "done" ? tick(t("two_selfies")) + tick(t("at_site_in_out")) + tick(t("locked")) : tick(t("checkin_selfie")) + tick(t("at_site_checkin")) + tick(t("reason_saved"))}</div>
+        <div class="ticks">${kind === "done" ? tick(t((s.proof_in || "selfie") === "selfie" && (s.proof_out || "selfie") === "selfie" ? "two_selfies" : "proof_in_out")) + tick(t("at_site_in_out")) + tick(t("locked")) : tick(t((s.proof_in || "selfie") === "selfie" ? "checkin_selfie" : "checkin_voice_proof")) + tick(t("at_site_checkin")) + tick(t("reason_saved"))}</div>
       </div>
       <div class="ot-pay"><span class="cash">${ICON.cash}</span><div style="flex:1"><div class="tiny">${t(kind === "done" ? "ot_earned_today" : "ot_earned_day")}</div><b>${money(ot * otRate())}</b></div><span class="tiny">${hm(ot)} × ${money(otRate())}</span></div>
       <div class="ob-foot"><button class="btn primary" data-go="#home">${withL2(t("ok"), "ok")}</button></div>`;
@@ -965,7 +1045,9 @@
       <div class="card proof">
         <h3>${t("todays_proof")}</h3>
         <div class="r"><span>${t("checkin_time")}</span><b>${time(open.start)}</b></div>
-        <div class="r"><span>${t("selfie")}</span><b class="${open.selfie_ok === false ? "" : "ok"}">${open.selfie_ok === false ? "—" : t("saved_tick")}</b></div>
+        ${(open.proof_in || (open.selfie_ok === false ? null : "selfie")) === "voice"
+          ? `<div class="r"><span>${t("proof_voice_row")}</span><b class="ok">${t("saved_tick")}</b></div>`
+          : `<div class="r"><span>${t("selfie")}</span><b class="${open.selfie_ok === false ? "" : "ok"}">${open.selfie_ok === false ? "—" : t("saved_tick")}</b></div>`}
         <div class="r"><span>${t("location")}</span><b class="${open.on_site === false ? "amber" : open.on_site ? "ok" : ""}">${open.on_site === false ? t("away_from_site") : open.on_site ? t("at_site_tick") : "—"}</b></div>
         <div class="r"><span>${t("lunch_break")}</span><b>${t("lunch_unpaid")}</b></div>
         ${open.queued ? `<p class="tiny" style="color:var(--amber)">⏳ ${t("queue_body")}</p>` : ""}
@@ -976,7 +1058,16 @@
   function bindOnShift(open) {
     if (open.note_text) ci.voice = { state: "done", text: open.note_native, english: open.note_text, secs: open.voice_secs };
     else if (ci.voice.state === "done") ci.voice = { state: "idle" };
+    if (proofToRead && proofToRead.shiftId === open.id && !open.note_text && !open.queued) {
+      // The voice note given as check-in proof: read it now, as if recorded here.
+      ci.voice = { state: "ready", secs: proofToRead.secs, blob: proofToRead.blob }; proofToRead = null;
+      uploadVoice($("#voice"), open);
+      return bindTimer(open);
+    }
     renderVoice($("#voice"), { shift: open.queued ? null : open });
+    bindTimer(open);
+  }
+  function bindTimer(open) {
     const normal = (profile().hours_per_day || 8) * 60 + 60;
     const iv = setInterval(() => {
       const el = $("#elapsed"); if (!el) return clearInterval(iv);

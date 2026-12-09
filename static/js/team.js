@@ -98,12 +98,16 @@ window.Team = (function () {
     stopLive();
     liveTimer = setInterval(() => { if (location.hash === "#live" && !document.querySelector(".sheet-bg")) live(); else stopLive(); }, 20000);
   }
+  // Check-in proof on a worker's card: the selfie, or a mic when the worker recorded a voice note instead
+  // (camera not working). The manager is told a voice note exists, never what it says.
+  const proofBadge = (w) => w.proof === "voice" ? `<span class="tm-voice" title="${t("tm_proof_voice")}" aria-label="${t("tm_proof_voice")}">${ICON.mic}</span>`
+    : w.selfie ? `<span class="tm-selfie"></span>` : "";
   function workerCard(w) {
     const open = w.state === "on_site" || w.state === "away";
     const stTag = { on_site: "green", away: "red", out: "grey", not_in: "amber" }[w.state];
     const line = w.state === "not_in" ? t("tm_not_in_line") : w.state === "out" ? `${t("tm_in")} ${hhmm(w.start)} · ${t("tm_out")} ${hhmm(w.end)}` : `${t("tm_in")} ${hhmm(w.start)} · ${dur(minsBetween(w.start, w.now))}`;
     return `<div class="card tm-w ${w.state === "away" ? "alert" : ""}" data-w="${w.id}">
-      <div class="row">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${line}</div></div>${w.selfie ? `<span class="tm-selfie"></span>` : ""}</div>
+      <div class="row">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${line}</div></div>${proofBadge(w)}</div>
       <div class="row between tm-w-st"><span><span class="tag ${stTag}">${t(w.day_pass ? "tm_st_daypass" : "tm_st_" + w.state, { site: esc(w.day_pass || "") })}</span>
         <span class="tiny">${w.state === "away" ? t("tm_from_site", { km: w.distance_km }) : w.state === "on_site" ? t("tm_from_centre", { m: w.distance_m }) : w.state === "out" ? dur(w.worked_min) : t("tm_no_checkin")}${w.end_set_by === "manager" ? " · " + t("tm_by_you") : ""}</span></span>
         ${open ? `<button class="btn sm ${w.state === "away" ? "primary" : "white"}" data-help="${w.id}">${t("tm_help_out")}</button>` : ""}</div>
@@ -142,7 +146,7 @@ window.Team = (function () {
     let reason = null;
     S().sheet(`
       <div class="row between"><h2>${t("tm_help_title", { name: esc(first(w.name)) })}</h2><button class="tm-x" id="x" aria-label="${t("close")}">×</button></div>
-      <div class="tm-who-card">${w.selfie ? `<span class="tm-selfie"></span>` : avatar(w)}<div><b>${esc(w.name)}</b><div class="tiny">${t("tm_in")} ${hhmm(w.start)} · ${esc(w.site || L?.site?.name || "")} · ${t("tm_st_" + w.state)}</div></div></div>
+      <div class="tm-who-card">${proofBadge(w) || avatar(w)}<div><b>${esc(w.name)}</b><div class="tiny">${t("tm_in")} ${hhmm(w.start)} · ${esc(w.site || L?.site?.name || "")} · ${t("tm_st_" + w.state)}</div></div></div>
       <div><div class="lbl small"><b>${t("tm_finish_time")}</b></div>
         <div class="row" style="gap:8px"><input type="time" id="ft" class="tm-in" value="${hhmm(now)}"><button class="btn white sm" id="ftNow">${t("tm_now")}</button>${normalEnd ? `<button class="btn white sm" id="ftNormal">${t("tm_normal_end")}</button>` : ""}</div>
         <span class="tiny err-txt" id="ftErr" hidden>${t("tm_time_err")}</span></div>
@@ -468,7 +472,7 @@ window.Team = (function () {
         ${x.voice.map((v) => `<p class="tiny">${ICON.mic} “${esc(v)}”</p>`).join("")}</div>
       <div class="card sum"><div class="r head"><b>${t("tm_evidence")}</b></div>
         <div class="r"><span>${t("tm_ev_loc")}</span><span class="tag green">${t("tm_on_site_m", { m: x.evidence.checkout_m })}</span></div>
-        <div class="r"><span>${t("tm_ev_selfie")}</span><span class="row" style="gap:6px"><span class="tm-selfie sm"></span><b>${x.worker_end}</b></span></div>
+        <div class="r"><span>${t(x.evidence.end_proof === "voice" ? "tm_ev_voice" : "tm_ev_selfie")}</span><span class="row" style="gap:6px">${x.evidence.end_proof === "voice" ? `<span class="tm-voice sm">${ICON.mic}</span>` : x.evidence.end_proof === "selfie" ? `<span class="tm-selfie sm"></span>` : "—"}<b>${x.worker_end}</b></span></div>
         <div class="r"><span>${t("tm_ev_cw")}</span><span class="tag green">${t("tm_cw_confirm", { n: x.evidence.coworkers_yes, of: x.evidence.coworkers_of, time: x.worker_end })}</span></div>
       </div>
       ${x.status === "open" ? `

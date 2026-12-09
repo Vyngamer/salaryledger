@@ -44,6 +44,20 @@ def _month_name(m):
     return "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[int(mo) - 1] + " " + y
 
 
+PART4_WORKMAN, PART4_NON_WORKMAN = 4500, 2600
+
+
+def _coverage(worker):
+    basic = worker.get("basic_salary") or 0
+    covered = basic <= PART4_WORKMAN
+    note = (f"Treated as a workman ({worker.get('trade') or 'manual work'}) on a basic salary of {_money(basic)}: "
+            + (f"covered by Part 4 (hours, overtime, rest days) up to {_money(PART4_WORKMAN)}."
+               if covered else f"above the Part 4 limit of {_money(PART4_WORKMAN)}, so no overtime or rest-day claim is worked out.")
+            + f" A worker who is not a workman is covered only up to {_money(PART4_NON_WORKMAN)} (overtime rate capped at $13.60/h);"
+              " managers, executives and domestic workers are outside these rules. The caseworker should confirm.")
+    return {"part4": covered, "workman_limit": PART4_WORKMAN, "non_workman_limit": PART4_NON_WORKMAN, "note": note}
+
+
 def build(worker, shifts, checks, pay_events=None):
     checks = sorted((c for c in checks if c), key=lambda c: c.get("month") or "")
     by_month = []
@@ -139,6 +153,8 @@ def build(worker, shifts, checks, pay_events=None):
         "flags": flags,
         "needs_figures": needs_figures,
         "evidence_strength": strength,
+        # Who Part 4 of the Employment Act covers (MOM "Who is covered", checked 9 Dec 2026).
+        "coverage": _coverage(worker),
         "evidence_basis": basis,
         "evidence_index": {"shifts_logged": len(sealed), "status_counts": dict(status_counts),
                            "payslips_checked": len(checks),

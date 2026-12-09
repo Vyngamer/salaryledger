@@ -52,6 +52,7 @@
     <tr><th>Site</th><td>{{ case.worker.site }}</td></tr>
     <tr><th>Basic salary</th><td>${{ "%.2f"|format(case.worker.basic_salary or 0) }}</td></tr>
     <tr><th>Period</th><td>{{ case.period }}</td></tr>
+    {% if case.coverage %}<tr><th>Employment Act Part 4</th><td>{{ 'Covered' if case.coverage.part4 else 'Not covered' }}<div class="muted">{{ case.coverage.note }}</div></td></tr>{% endif %}
   </table>
 
   <h2>Amount owed, month by month <span class="tag">estimate</span></h2>

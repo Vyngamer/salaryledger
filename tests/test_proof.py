@@ -19,6 +19,7 @@ def test_shared_case_gets_a_verify_code_and_fingerprint(client, t):
     assert v["code"] in page and "/verify/" + v["code"] in page
     assert "Not legal advice" in page and "estimate" in page
     assert "How this is worked out" in page and "DEMO DATA" in page
+    assert "Employment Act Part 4" in page and "covered by Part 4" in page
 
 
 def test_verify_page_is_public_and_intact(client, t):

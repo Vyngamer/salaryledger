@@ -119,7 +119,59 @@
   function setTab(name) {
     document.querySelectorAll(".tabbar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === name));
     $(".tabbar").hidden = !name;
+    paintDot();
   }
+
+  // ---------- pay claim answers (claims.py notifications) ----------
+  // Checked on start and every 60 s while the app is open (worker profiles only). The last list is kept so
+  // Today shows its banner without waiting; a push notification (sw.js) brings the worker here too.
+  let NOTES = [];
+  const unread = (kind) => NOTES.filter((n) => !n.read_at && n.kind === kind);
+  const isWorkerProfile = () => { const p = store.get("profile", null); return !!p && (!p.role || p.role === "worker"); };
+  function noteBanners() {
+    const bad = unread("claim_unsuccessful"), ok = unread("claim_approved");
+    return bad.map((n) => `<button class="status-banner bad note-bn" data-go="#next/${esc(n.raise_id)}"><div class="icon">⚠</div><div style="flex:1"><b>${t("cl_banner_unsuccessful", { month: esc(monthLabel(n.month)) })}</b></div><span>›</span></button>`).join("")
+      + ok.map((n) => `<button class="status-banner ok note-bn" data-go="#claim/${esc(n.raise_id)}"><div class="icon">✓</div><div style="flex:1"><b>${t("cl_approved_banner", { month: esc(monthLabel(n.month)) })}</b></div><span>›</span></button>`).join("");
+  }
+  // Red dot on the Payslip tab while a "not approved" answer is unread.
+  function paintDot() {
+    const a = document.querySelector('.tabbar a[data-tab="payslip"]');
+    if (!a) return;
+    const on = unread("claim_unsuccessful").length > 0;
+    let dot = a.querySelector(".tab-dot");
+    if (on && !dot) { dot = document.createElement("i"); dot.className = "tab-dot"; a.appendChild(dot); }
+    if (!on && dot) dot.remove();
+  }
+  async function pollNotes() {
+    if (API.MOCK || !isWorkerProfile() || document.hidden || !navigator.onLine) return;
+    try { NOTES = await API.notifications(WORKER_ID); } catch { return; }
+    // Keep this phone's past check up to date with the claim's answer.
+    NOTES.forEach((n) => { if (n.month && payChecks()[n.month]?.raise_id === n.raise_id) saveCheck(n.month, { stage: n.stage }); });
+    const box = $("#noteBanners");
+    if (box) box.innerHTML = noteBanners();
+    paintDot();
+  }
+  let notesTimer = null;
+  function startNotes() {
+    pollNotes();
+    clearInterval(notesTimer);
+    notesTimer = setInterval(pollNotes, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) pollNotes(); });
+  }
+  // Mark the answer for this claim as seen (What to do next, or the approved screen).
+  async function markRead(raiseId) {
+    if (API.MOCK || !isWorkerProfile()) return;
+    if (!NOTES.some((n) => String(n.raise_id) === String(raiseId))) {
+      try { NOTES = await API.notifications(WORKER_ID); } catch { return; }
+    }
+    NOTES.filter((n) => String(n.raise_id) === String(raiseId) && !n.read_at).forEach((n) => {
+      n.read_at = API.now();
+      API.notificationRead(n.id).catch(() => {});
+    });
+    paintDot();
+  }
+  // The id after "#next/", "#claim/" or "#lesson?".
+  const hashId = () => decodeURIComponent((location.hash.split(/[?/]/)[1] || "").trim());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") [...document.querySelectorAll(".sheet-bg")].pop()?.closeSheet(); });
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
@@ -280,20 +332,123 @@
         <h1>${t(titleKey, { name: first })}</h1>
         ${biLine(titleKey, { name: first })}
       </div>
+      <div id="noteBanners" class="stack">${noteBanners()}</div>
       ${q ? `<div class="status-banner warn"><div class="icon">⏳</div><div><h3>${t("queue_title", { n: q })}</h3><p class="small">${t("queue_body")}</p></div></div>` : ""}
       ${forgot ? forgotCard(open) : open ? onShiftCard(open) : checkinCard()}
       ${restToday && !open ? restDayCard() : ""}
       ${open ? "" : fresh ? howCard() : ""}
       ${open ? "" : monthCard(all, fresh)}
-      ${open || fresh ? "" : recentCard(all)}`;
+      ${open || fresh ? "" : recentCard(all)}
+      ${open ? "" : safetyCard()}`;
 
     if (open && !forgot) bindOnShift(open);
+    if (!open) API.safetyProgress(WORKER_ID).then((p) => {
+      const sub = $("#sfSub");
+      if (sub && still()) sub.textContent = t("sf_home_sub", { n: p.done.length, total: p.total });
+    }).catch(() => {});
   };
+
+  // ---------- Safety lessons (safety.py): list, one lesson with its quiz ----------
+  // Short lessons for work near cranes, heavy vehicles, heights and heat. The server grades the quiz (the app
+  // never has the answers); a lesson is done when every answer is right. Not an official course: the screen says so.
+  function safetyCard() {
+    return `
+      <button class="card sf-card" data-go="#safety"><span class="sf-ic">🦺</span>
+        <div style="flex:1;min-width:0"><b>${t("sf_title")}</b><div class="tiny" id="sfSub">${t("sf_home_sub_start")}</div></div><span class="muted">→</span></button>`;
+  }
+  const safetyFail = (e) => {
+    main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2>${API.SOURCE !== "mock" && e?.message ? `<p class="small">${esc(e.message)}</p>` : ""}</div></div>
+      <button class="btn primary" id="sfRetry">${t("try_again")}</button>`;
+    $("#sfRetry").onclick = route;
+  };
+  screens.safety = async () => {
+    setTop({ title: t("sf_title"), back: "#home" }); setTab(null);
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    const still = here();
+    let L, P;
+    try { [L, P] = await Promise.all([API.safetyLessons(LANG), API.safetyProgress(WORKER_ID)]); }
+    catch (e) { if (still()) safetyFail(e); return; }
+    if (!still()) return;
+    const done = new Map(P.done.map((x) => [x.lesson, x]));
+    const total = L.lessons.length || P.total || 0;
+    const pct = total ? Math.round((done.size / total) * 100) : 0;
+    main.innerHTML = `
+      <p class="small muted">${t("sf_intro")}</p>
+      <div class="card sum"><div class="r"><span>${t("sf_progress")}</span><b>${t("sf_done_n", { n: done.size, total })}</b></div>
+        <div class="bar"><span class="g" style="width:${pct}%"></span></div></div>
+      ${L.lessons.map((x) => `
+        <button class="card sf-card" data-go="#lesson?${esc(x.id)}"><span class="sf-ic">${esc(x.icon)}</span>
+          <div style="flex:1;min-width:0"><b>${esc(x.title)}</b><div class="tiny">${esc(x.summary)}</div>${x.for_you ? `<span class="tag amber">${t("sf_for_you")}</span>` : ""}</div>
+          ${done.has(x.id) ? `<span class="tag green">✓ ${t("sf_done")}</span>` : `<span class="muted">→</span>`}</button>`).join("")}
+      ${L.courses?.length ? `<div class="card stack small"><b>${t("sf_courses")}</b><p class="tiny">${t("sf_courses_intro")}</p>
+        ${L.courses.map((c) => `<div class="sf-course"><b>${esc(c.name)}</b><div class="tiny">${esc(c.who)}</div></div>`).join("")}
+        ${L.records_url ? `<a class="link-btn" href="${esc(L.records_url)}" target="_blank" rel="noopener">${t("sf_records")}</a>` : ""}</div>` : ""}
+      <div class="status-banner warn"><div class="icon">📣</div><div><p class="small">${t("sf_report")}</p></div></div>
+      <p class="tiny muted">${t("sf_not_official")}${L.ai_translated ? ` ${t("sf_ai_note")}` : ""}</p>`;
+  };
+  screens.lesson = async () => {
+    const id = decodeURIComponent((location.hash.split("?")[1] || "").trim());
+    setTop({ title: t("sf_title"), back: "#safety" }); setTab(null);
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    const still = here();
+    let L, P;
+    try { [L, P] = await Promise.all([API.safetyLessons(LANG), API.safetyProgress(WORKER_ID)]); }
+    catch (e) { if (still()) safetyFail(e); return; }
+    if (!still()) return;
+    const x = L.lessons.find((l) => l.id === id);
+    if (!x) { location.hash = "#safety"; return; }
+    const doneBefore = P.done.some((d) => d.lesson === x.id);
+    const picks = x.quiz.map(() => null);
+    main.innerHTML = `
+      <div><span class="sf-big">${esc(x.icon)}</span><h1>${esc(x.title)}</h1><p class="muted small">${esc(x.summary)}</p>
+        ${doneBefore ? `<span class="tag green">✓ ${t("sf_done")}</span>` : ""}</div>
+      <div class="card how">${x.points.map((p, i) => `<div class="how-step"><span class="num">${i + 1}</span><div class="small">${esc(p)}</div></div>`).join("")}</div>
+      <div><h2>${t("sf_quiz")}</h2><p class="small muted">${t("sf_quiz_intro", { n: x.quiz.length })}</p></div>
+      ${x.quiz.map((q, qi) => `
+        <div class="card stack sf-q" data-q="${qi}"><b>${qi + 1}. ${esc(q.q)}</b>
+          ${q.options.map((o, oi) => `<button class="choice" data-o="${oi}">${esc(o)}</button>`).join("")}
+          <span class="tiny err-txt" hidden>${t("sf_wrong")}</span></div>`).join("")}
+      <div id="sfRes"></div>
+      <div class="ob-foot sticky"><button class="btn primary" id="sfCheck">${t("sf_check")}</button></div>`;
+    main.querySelectorAll(".sf-q").forEach((card) => card.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-o]"); if (!b) return;
+      picks[Number(card.dataset.q)] = Number(b.dataset.o);
+      card.querySelectorAll(".choice").forEach((c) => c.classList.toggle("on", c === b));
+      card.classList.remove("bad"); card.querySelector(".err-txt").hidden = true;
+    }));
+    const btn = $("#sfCheck");
+    btn.onclick = async () => {
+      if (picks.some((p) => p === null)) { toast(t("sf_pick_all")); return; }
+      btn.innerHTML = `<div class="spinner"></div>`;
+      try {
+        const r = await API.safetySubmit(WORKER_ID, x.id, picks);
+        if (!still()) return;
+        if (r.passed) return lessonDone(L, x, P);
+        r.wrong.forEach((qi) => { const c = main.querySelector(`.sf-q[data-q="${qi}"]`); if (!c) return; c.classList.add("bad"); c.querySelector(".err-txt").hidden = false; });
+        $("#sfRes").innerHTML = `<div class="status-banner warn"><div class="icon">↺</div><div><p class="small">${t("sf_failed", { n: r.wrong.length })}</p></div></div>`;
+        main.querySelector(".sf-q.bad")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (e) { toast(errText(e)); }
+      btn.textContent = t("sf_check");
+    };
+  };
+  function lessonDone(L, x, P) {
+    window.scrollTo(0, 0);
+    const done = new Set([...P.done.map((d) => d.lesson), x.id]);
+    const next = L.lessons.find((l) => !done.has(l.id));
+    main.innerHTML = `
+      <div class="done-ic">✓</div>
+      <div><h1>${t("sf_passed")}</h1><p class="muted small">${esc(x.title)} · ${t("sf_done_n", { n: done.size, total: L.lessons.length })}</p></div>
+      <div class="ob-foot sticky">
+        ${next ? `<button class="btn primary" data-go="#lesson?${esc(next.id)}">${t("sf_next")}: ${esc(next.title)}</button>` : ""}
+        <button class="btn ${next ? "white" : "primary"}" data-go="#safety">${t("sf_back_list")}</button>
+      </div>`;
+  }
 
   function checkinCard() {
     return `
       <div class="ci-dark">
         <div class="row between"><span class="site">${ICON.pin} ${esc(worker.site?.name || "")}</span><span class="pill">${t("not_checked_in")}</span></div>
+        ${worker.schedule?.start ? `<p class="tiny dimw" id="startWin">${t("home_start_window", { start: time(API.today() + "T" + worker.schedule.start), until: time(API.today() + "T" + worker.schedule.until) })}</p>` : ""}
         <button class="btn primary" data-go="#checkin">${ICON.clock} ${withL2(t("check_in"), "check_in")}</button>
       </div>`;
   }
@@ -533,6 +688,8 @@
       ${isWorker && worker?.group?.supervisor ? `<p class="small muted" id="mSup">👷 ${t("my_supervisor", { name: esc(worker.group.supervisor), group: esc(worker.group.name), site: esc(worker.group.site || worker.site?.name || "") })}</p>` : ""}
       ${isWorker ? `<button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>` : ""}
       ${isWorker ? `<a class="btn ghost" href="/rights?lang=${LANG}" id="mRights">📞 ${t("menu_rights")}</a>` : ""}
+      ${isWorker ? `<button class="btn ghost" data-go="#safety" id="mSafety">🦺 ${t("menu_safety")}</button>` : ""}
+      ${isWorker ? `<a class="btn ghost" href="/laws?lang=${LANG}" id="mLaws">⚖️ ${t("menu_laws")}</a>` : ""}
       ${installed() ? "" : `<button class="btn ghost" id="mInstall">📲 ${t("menu_install")}</button>`}
       <button class="btn ghost" id="mLang">🌐 ${t("menu_language")} · <span lang="${LANG}">${LANG_NATIVE[LANG] || "English"}</span></button>
       ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
@@ -543,6 +700,7 @@
       // Quick exit: lock the app and leave to a neutral page (Back does not come back here).
       $("#mExit", el)?.addEventListener("click", () => { sessionStorage.removeItem("saksi.unlocked"); location.replace("https://www.google.com/"); });
       $("#mHelp", el)?.addEventListener("click", close);
+      $("#mSafety", el)?.addEventListener("click", close);
       $("#mLang", el).onclick = () => { close(); Onboarding.langSheet(route); };
       $("#mLock", el)?.addEventListener("click", () => { close(); sessionStorage.removeItem("saksi.unlocked"); route(); });
       // Only where this phone has a fingerprint or face unlock the app can use.
@@ -1028,8 +1186,12 @@
 
   // Checked-in dashboard card (5): timer, bar to the end of normal hours, Check out
   function onShiftCard(open) {
-    const p = profile(), normal = (p.hours_per_day || 8) * 60 + 60; // normal hours + 1h lunch (GUESS)
-    const m = elapsedMin(open.start), endNormal = new Date(d(open.start).getTime() + normal * 60000);
+    const p = profile();
+    // The work hours sealed on the shift at check-in (sched_end), else normal hours + 1h lunch.
+    let endNormal = new Date(d(open.start).getTime() + ((p.hours_per_day || 8) * 60 + 60) * 60000);
+    if (open.sched_end) { endNormal = d(open.start.slice(0, 10) + "T" + open.sched_end); if (endNormal <= d(open.start)) endNormal = new Date(endNormal.getTime() + 864e5); }
+    const normal = Math.max(1, (endNormal - d(open.start)) / 60000);
+    const m = elapsedMin(open.start);
     return `
       <div class="ci-dark">
         <div class="row between"><span class="site">${ICON.pin} ${esc(open.site || site().name || "")}</span><span class="pill on">● ${t("checked_in_pill", { time: time(open.start) })}</span></div>
@@ -1041,6 +1203,7 @@
       <div class="card proof">
         <h3>${t("todays_proof")}</h3>
         <div class="r"><span>${t("checkin_time")}</span><b>${time(open.start)}</b></div>
+        ${open.late_min && open.sched_start ? `<p class="tiny" style="color:var(--amber)">${t("home_checked_late", { min: open.late_min, start: time(open.start.slice(0, 10) + "T" + open.sched_start) })}</p>` : ""}
         ${(open.proof_in || (open.selfie_ok === false ? null : "selfie")) === "voice"
           ? `<div class="r"><span>${t("proof_voice_row")}</span><b class="ok">${t("saved_tick")}</b></div>`
           : `<div class="r"><span>${t("selfie")}</span><b class="${open.selfie_ok === false ? "" : "ok"}">${open.selfie_ok === false ? "—" : t("saved_tick")}</b></div>`}
@@ -1160,6 +1323,29 @@
       };
     });
   }
+  // One tap: seal everything into an evidence pack (evidence_pack.py) and open it ready to print as a PDF.
+  const packButton = () => API.MOCK ? "" : `<button class="btn white ep-btn" data-ep="1"><b>📄 ${t("ep_button")}</b><span class="tiny" style="display:block">${t("ep_button_sub")}</span></button>`;
+  function bindPack(root = main) {
+    root.querySelectorAll("[data-ep]").forEach((b) => b.onclick = () => makePack(b));
+  }
+  async function makePack(btn) {
+    const win = window.open("", "_blank"); // now, while the tap still counts, or the phone blocks the tab
+    if (win) win.document.write(`<p style="font-family:sans-serif;padding:20px">${esc(t("ep_making"))}</p>`);
+    const label = btn.innerHTML; btn.innerHTML = `<div class="spinner dark"></div>`;
+    try {
+      const p = await API.evidencePack(WORKER_ID);
+      const token = JSON.parse(localStorage.getItem("saksi.token") || "null");
+      const url = `${p.url}?print=1&lang=${encodeURIComponent(LANG)}&token=${encodeURIComponent(token || "")}`;
+      if (win) win.location.href = url; else window.open(url, "_blank");
+      sheet(`<h2>${t("ep_ready")}</h2><p class="small">${t("ep_ready_body")}</p>
+        <div class="card" style="text-align:center"><b style="font-size:24px;letter-spacing:2px;font-family:monospace">${esc(p.code)}</b></div>
+        <button class="btn primary" id="epOk">${t("ok_got_it")}</button>`, (el, close) => { $("#epOk", el).onclick = close; });
+    } catch (e) {
+      win?.close();
+      toast(e.code === "nothing_to_pack" ? t("ep_none") : e.code === "offline" ? t("ob_need_internet") : t("ep_error"));
+    }
+    btn.innerHTML = label;
+  }
   function saveFile(blob, name) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = name;
@@ -1183,6 +1369,7 @@
         <div class="row between"><b>${time(s.start)} – ${s.end ? time(s.end) : t("now")}</b><span class="badge ${s.status}">${t("st_" + s.status)}</span></div>
         <div class="tiny">${s.end ? t("h_worked", { h: fmtH(hours(s)) }) + " · " : ""}${esc(s.site)}${s.rest_day ? " · " + t("rest_day") : ""}${s.end_set_by === "worker" ? " · " + t("set_by_you") : s.end_set_by === "manager" ? " · " + t("set_by_manager") : ""}</div>
         ${s.coworker_confirms ? `<div class="tiny">👥 ${t("cw_confirmed", { n: s.coworker_confirms })}</div>` : ""}
+        ${s.ot_grace_min ? `<div class="tiny"><span class="tag amber">${t("sh_grace_tag")} · ${s.ot_grace_min} min</span> ${t("ts_grace_note", { grace: worker?.schedule?.ot_grace_min ?? 15 })}</div>` : ""}
         ${s.note_text ? `<div class="note">🎙 “${esc(s.note_text)}”</div>` : ""}
         ${s.status === "disputed" && s.manager_report ? `<div class="dispute"><b>${t("manager_says", { time: time(s.manager_end) })}</b><br>${esc(s.manager_report)}<br><button class="btn link" style="padding:6px 0 0;justify-content:flex-start;color:var(--red)" data-reply="${s.id}">${t("reply")} →</button></div>` : ""}
         ${s.status === "no_response" ? `<div class="tiny" style="color:var(--amber);margin-top:4px">${t("no_response_help")}</div>` : ""}
@@ -1226,7 +1413,7 @@
       <div class="ps-head"><h1>${t("ps_title")}</h1>${biLine("ps_title")}<p class="muted small">${t("ps_intro")}</p></div>
       <button class="ps-banner ${mine?.raised ? "sent" : ""}" id="psBanner" ${mine?.raised ? "" : "disabled"}>${ICON.cash}<div>
         <b>${mine?.raised ? t("ps_banner_sent", { month: monthOnly(month), amount: money(mine.owed) }) : mine ? t("ps_banner_done", { month: monthOnly(month) }) : td >= paidOn ? t("ps_banner_ready", { month: monthOnly(month) }) : t("ps_banner_due", { month: monthOnly(month), date: dayMon(paidOn) })}</b>
-        <div class="tiny" id="psSub">${mine?.raised ? t("ps_waiting_until", { date: dayMon(d(mine.reply_due + "T00:00")) }) : ""}</div></div></button>
+        <div class="tiny" id="psSub">${mine?.raised ? bannerSub(mine) : ""}</div></div></button>
       <div class="ps-tiles">
         <button class="ps-tile dark" data-go="#payphoto"><span class="ti">${PI.camera}</span><b>${t("ps_take")}</b><span class="tiny">${t("ps_take_sub")}</span></button>
         <button class="ps-tile" data-go="#payfile"><span class="ti">${PI.file}</span><b>${t("ps_upload")}</b><span class="tiny">${t("ps_upload_sub")}</span></button>
@@ -1249,10 +1436,36 @@
     Object.entries(payChecks()).forEach(([m, c]) => (byMonth[m] = { month: m, ...byMonth[m], ...c }));
     const rows = Object.values(byMonth).filter((h) => h.status).sort((a, b) => b.month.localeCompare(a.month));
     const past = $("#psPast"); if (!past) return;
+    // A check the server kept (h.payslip) opens again: its result, or what was sent if it was raised.
     past.innerHTML = `<b>${t("ps_past")}</b>` + (rows.length
-      ? rows.map((h) => `<div class="r"><span>${esc(monthLabel(h.month))}${h.raised ? ` <span class="tiny">· ${t("ps_sent_short")}</span>` : ""}</span>${checkTag(h)}</div>`).join("")
+      ? rows.map((h) => h.payslip
+        ? `<button class="r ps-past-open" data-pm="${esc(h.month)}"><span>${esc(monthLabel(h.month))}${h.raised ? ` <span class="tiny">· ${t("ps_sent_short")}</span>` : ""}</span><span class="row" style="gap:6px">${checkTag(h)}<span class="muted">›</span></span></button>`
+        : `<div class="r"><span>${esc(monthLabel(h.month))}${h.raised ? ` <span class="tiny">· ${t("ps_sent_short")}</span>` : ""}</span>${checkTag(h)}</div>`).join("")
       : `<p class="tiny">${t("ps_no_past")}</p>`);
+    past.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => openPastCheck(rows.find((h) => h.month === b.dataset.pm)));
   };
+
+  // Under the banner for a month that was sent: until when they have to answer, or the claim's answer.
+  function bannerSub(m) {
+    if (m.stage === "approved") return t("tm_claim_st_approved");
+    if (m.stage === "unsuccessful") return t("tm_claim_not_approved");
+    if (m.stage === "withdrawn") return t("tm_claim_st_withdrawn");
+    const due = isClaim(m) ? (m.stage === "manager" ? m.manager_due : m.supervisor_due || m.manager_due) || m.reply_due : m.reply_due;
+    if (!due) return "";
+    const dt = d(String(due).length === 10 ? due + "T00:00" : due);
+    return isNaN(dt) ? "" : t("ps_waiting_until", { date: dayMon(dt) });
+  }
+  // Open a past payslip check again (Past checks on the payslip screen). The figures and the pay check are the
+  // server's, as stored when the photo was read; nothing is worked out again here.
+  function openPastCheck(h) {
+    if (!h?.payslip) return;
+    const p = h.payslip, path = h.photo_path, isPdf = !!path && /\.pdf$/i.test(path);
+    pay = { month: p.month || h.month, src: "#payslip", file: null, isPdf, name: null, run: Date.now(), hash: location.hash,
+      preview: path && !isPdf ? `/uploads/${path}` : null, fileUrl: path ? `/uploads/${path}` : null,
+      res: p, figs: (p.figures || []).map((f) => ({ ...f })), check: p.check };
+    if (h.raised && payChecks()[h.month]?.sent_at) return sentScreen({ month: h.month, ...payChecks()[h.month] });
+    showResult();
+  }
 
   // P2: Take a photo (rear camera with corner guides; falls back to the phone's camera app)
   screens.payphoto = async () => {
@@ -1409,26 +1622,14 @@
       catch (e) { toast(e.code === "not_due_yet" ? t("sal_not_due", { date: dayMon(salaryDue(month)) }) : e.code === "already_received" ? t("sal_saved") : errText(e)); }
     };
     $("#salNo").onclick = () => save("not_paid");
-    $("#salGot").onclick = () => sheet(`
-      <h2>${t("sal_got")}</h2>
-      <label class="small">${t("sal_amount")}<input id="salAmt" type="number" inputmode="decimal" min="1" step="0.01" class="time-in" style="display:block;width:100%;margin:6px 0 12px"></label>
-      <label class="small">${t("sal_date")}<input id="salDate" type="date" class="time-in" style="display:block;width:100%;margin:6px 0 12px" value="${API.today()}" max="${API.today()}"></label>
-      <label class="small">${t("sal_photo")}<input id="salPic" type="file" accept="image/*,application/pdf" style="display:block;margin:6px 0 12px"></label>
-      <button class="btn primary" id="salOk">${t("sal_save")}</button>
-      <button class="btn link" id="salX">${t("cancel")}</button>`, (el, close) => {
-      $("#salX", el).onclick = close;
-      $("#salOk", el).onclick = async () => {
-        const amt = Number($("#salAmt", el).value);
-        if (!(amt > 0)) return toast(t("sal_amount"));
-        close(); await save("received", amt, $("#salDate", el).value, $("#salPic", el).files[0]);
-      };
-    });
+    $("#salGot").onclick = () => receivedSheet(month, () => API.salaryList(WORKER_ID).then(show).catch(() => {}));
   }
 
   // Show what was read: an image in a sheet, a PDF in a new tab.
   function viewPayslip() {
-    if (pay.isPdf) { window.open(URL.createObjectURL(pay.file), "_blank"); return; }
-    sheet(`<img src="${pay.preview}" alt="" style="width:100%;border-radius:12px"><button class="btn white" id="x">${t("close")}</button>`, (el, close) => { $("#x", el).onclick = close; });
+    if (pay.isPdf) { window.open(pay.file ? URL.createObjectURL(pay.file) : pay.fileUrl, "_blank"); return; }
+    if (!pay.preview) return;
+    sheet(`<img src="${esc(pay.preview)}" alt="" style="width:100%;border-radius:12px"><button class="btn white" id="x">${t("close")}</button>`, (el, close) => { $("#x", el).onclick = close; });
   }
   // Lines still unread after the server counted missing pay lines as $0 (only basic pay or the total can be).
   // Overtime hours read as missing while overtime pay was read are worked out from the pay: not unread.
@@ -1490,7 +1691,13 @@
   }
 
   // What else the check found (unread lines, limits); shown on both results.
-  const flagsCard = (c) => c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(t("flag_" + f) === "flag_" + f ? f : t("flag_" + f))}</div>`).join("")}</div>` : "";
+  // Flags carry their numbers (api.js flagData), so a line such as the overtime grace can say how much.
+  const flagVars = (f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== "kind")
+    .map(([k, v]) => [k, k === "amount" && typeof v === "number" ? v.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : esc(v)]));
+  const flagsCard = (c) => {
+    const seen = new Set(), list = (c.flagData || (c.flags || []).map((k) => ({ kind: k }))).filter((f) => !seen.has(f.kind) && seen.add(f.kind));
+    return list.length ? `<div class="card stack small"><b>${t("also_found")}</b>${list.map((f) => `<div>⚠ ${t("flag_" + f.kind) === "flag_" + f.kind ? esc(f.kind) : t("flag_" + f.kind, flagVars(f))}</div>`).join("")}</div>` : "";
+  };
 
   // P5 short / P5b paid right
   function showResult() {
@@ -1553,12 +1760,14 @@
       <div class="ps-note">${otDiff ? t("ps_ot_note", { h: r.ot_hours, n: r.shifts, rate: money(r.ot_rate), pay: money(r.ot_pay) }) : t("ps_gen_note", { n: r.shifts })}</div>
       ${flagsCard(c)}
       <div class="row between ps-links"><button class="link-btn u" id="seeShifts">${t("ps_see_shifts", { month: monthOnly(pay.month) })}</button><button class="link-btn u" id="wrong">${t("ps_details_wrong")}</button></div>
+      ${packButton()}
       ${API.MOCK ? "" : `<button class="btn white" id="exportTs">${t("ts_export_proof")}</button>`}
       <div class="ob-foot sticky"><button class="btn primary" id="raise">${withL2(t("ps_raise"), "ps_raise")}</button></div>`;
     $("#seeShifts").onclick = () => { shiftsMonth = pay.month; location.hash = "#shifts"; };
     $("#wrong").onclick = fixScreen;
     $("#raise").onclick = () => raiseScreen();
     $("#exportTs")?.addEventListener("click", () => exportTimesheet(pay.month));
+    bindPack();
   }
 
   // P6: Raise this. GUESS: the server knows who the project director is and delivers the message.
@@ -1572,15 +1781,20 @@
   }
   function raiseScreen() {
     window.scrollTo(0, 0);
-    pay.to = pay.to || "director"; pay.ngo = pay.ngo || "TWC2"; pay.voice = null;
+    // First choice: a pay claim to the worker's own Site Supervisor (48 hours, then the Site Manager). A worker with
+    // no Site Supervisor still sends to "supervisor": the server starts the claim at the Site Manager.
+    if (pay.to !== "caseworker") pay.to = "supervisor";
+    pay.ngo = pay.ngo || "TWC2"; pay.voice = null;
     $("#topbar").hidden = false; setTab(null);
     setTop({ title: t("ps_raise"), back: showResult, sub: l2("ps_raise") });
     const msg = raiseMessage(), r = pay.check.record || {};
+    const sup = worker?.group?.supervisor || null;
     const opt = (k, ic, title, sub) => `<button class="ps-opt ${pay.to === k ? "on" : ""}" data-to="${k}"><span class="oi">${ic}</span><span style="flex:1"><b>${title}</b><span class="tiny">${sub}</span></span><span class="radio"></span></button>`;
     main.innerHTML = `
       <p class="small muted">${t("ps_who")}</p>
       <div class="stack" id="opts">
-        ${opt("director", PI.people, t("ps_to_director"), t("ps_to_director_sub"))}
+        ${sup ? opt("supervisor", PI.people, t("cl_to_supervisor"), t("cl_to_supervisor_sub", { name: esc(sup) }))
+          : opt("supervisor", PI.people, t("ps_to_director"), t("ps_to_director_sub"))}
         ${opt("caseworker", PI.heart, t("ps_to_caseworker"), t("ps_to_caseworker_sub"))}
       </div>
       <div class="chips" id="ngo" ${pay.to === "caseworker" ? "" : "hidden"}><button class="${pay.ngo === "TWC2" ? "on" : ""}" data-ngo="TWC2">TWC2</button><button class="${pay.ngo === "MWC" ? "on" : ""}" data-ngo="MWC">MWC</button></div>
@@ -1588,14 +1802,19 @@
       <div class="card ps-msg"><b>${esc(msg.title)}</b><p class="small">${esc(msg.body)}</p>
         <div class="att"><span>${PI.clip} ${t(pay.isPdf ? "ps_att_file" : "ps_att_photo")}</span><span>${PI.clip} ${t("ps_att_shifts", { n: r.shifts ?? 0 })}</span><span>${PI.clip} ${t("ps_att_breakdown")}</span></div></div>
       <div class="card ps-voice" id="pv"></div>
+      <div class="stack" id="supExtra" ${pay.to === "supervisor" ? "" : "hidden"}>
+        ${pay.preview || pay.fileUrl || pay.file ? `<label class="check-row small"><input type="checkbox" id="sharePhoto" ${pay.sharePhoto ? "checked" : ""}> ${t("cl_include_photo")}</label>` : ""}
+        <p class="tiny lockline">${PI.lock} ${t("cl_what_they_see")}</p>
+      </div>
       <div class="ob-foot sticky"><button class="btn primary" id="send"></button></div>`;
-    const paintSend = () => ($("#send").innerHTML = `${PI.send} ${pay.to === "director" ? t("ps_send_director") : t("ps_send_ngo", { ngo: pay.ngo })}`);
+    const paintSend = () => ($("#send").innerHTML = `${PI.send} ${pay.to === "supervisor" ? t("cl_send") : t("ps_send_ngo", { ngo: pay.ngo })}`);
     paintSend();
+    $("#sharePhoto")?.addEventListener("change", (e) => { pay.sharePhoto = e.target.checked; });
     $("#opts").addEventListener("click", (e) => {
       const b = e.target.closest("[data-to]"); if (!b) return;
       pay.to = b.dataset.to;
       document.querySelectorAll("#opts .ps-opt").forEach((o) => o.classList.toggle("on", o === b));
-      $("#ngo").hidden = pay.to !== "caseworker"; paintSend();
+      $("#ngo").hidden = pay.to !== "caseworker"; $("#supExtra").hidden = pay.to !== "supervisor"; paintSend();
     });
     $("#ngo").addEventListener("click", (e) => {
       const b = e.target.closest("[data-ngo]"); if (!b) return;
@@ -1622,20 +1841,80 @@
     $("#send").onclick = async () => {
       if (rec) { pay.voice = await rec.stop(); rec = null; }
       $("#send").innerHTML = `<div class="spinner"></div>`;
-      const data = { to: pay.to, ngo: pay.to === "caseworker" ? pay.ngo : null, month: pay.month, owed: Number(pay.check.owed), message: `${msg.title}\n${msg.body}`, attachments: ["payslip", "shifts", "breakdown"], lang: LANG };
+      const claim = pay.to === "supervisor";
+      const data = { to: pay.to, ngo: claim ? null : pay.ngo, month: pay.month, owed: Number(pay.check.owed), message: `${msg.title}\n${msg.body}`,
+        attachments: ["payslip", "shifts", "breakdown"], lang: LANG, share_photo: claim && !!$("#sharePhoto")?.checked };
       try {
         const res = await API.raise(pay.res.payslip_id, data, pay.voice?.blob || null);
-        const done = { raised: pay.to, ngo: data.ngo, sent_at: res.sent_at || API.now(), reply_due: res.reply_due || null, status: "short", owed: data.owed };
+        const done = claim
+          ? { raised: "supervisor", ngo: null, raise_id: res.raise_id ?? null, sent_at: res.sent_at || API.now(), reply_due: res.reply_due || null,
+            supervisor_due: res.supervisor_due || null, manager_due: res.manager_due || null, stage: res.stage || "supervisor", status: "short", owed: data.owed }
+          : { raised: pay.to, ngo: data.ngo, sent_at: res.sent_at || API.now(), reply_due: res.reply_due || null, status: "short", owed: data.owed };
         saveCheck(pay.month, done);
         sentScreen({ month: pay.month, ...done });
-      } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); paintSend(); }
+        if (claim) askNotify();
+      } catch (e) {
+        // A claim for this payslip is already waiting for an answer: show that one.
+        if (e.code === "claim_open") {
+          const mine = payChecks()[pay.month] || {};
+          return sentScreen({ month: pay.month, owed: data.owed, ...mine, raised: "supervisor" });
+        }
+        toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); paintSend();
+      }
     };
   }
 
+  // After a pay claim is sent: may Saksi tell the worker the answer with a notification (web push, notify.py)?
+  // Asked only after the claim, and the phone's own permission prompt only comes after "Turn on".
+  const pushReady = () => "Notification" in window && "serviceWorker" in navigator && "PushManager" in window && window.isSecureContext;
+  function notifyOff() {
+    if (store.get("notifyOffShown", false)) return;
+    store.set("notifyOffShown", true);
+    toast(t("cl_notify_off"), 4000);
+  }
+  function urlBase64ToUint8Array(b64) {
+    const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  }
+  async function askNotify() {
+    if (API.MOCK) return;
+    if (!pushReady()) return notifyOff();
+    if (Notification.permission === "denied") return notifyOff();
+    // Already on for this phone: nothing to ask.
+    if (Notification.permission === "granted") {
+      const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+      if (await reg?.pushManager.getSubscription().catch(() => null)) return;
+    }
+    const keyP = API.pushKey().catch(() => null); // fetched now, so the permission prompt still follows the tap
+    sheet(`<h2>${t("cl_notify_q")}</h2>
+      <button class="btn primary" id="nYes">${t("cl_notify_yes")}</button>
+      <button class="btn link" id="nNo">${t("cl_notify_no")}</button>`, (el, close) => {
+      $("#nNo", el).onclick = () => { close(); notifyOff(); };
+      $("#nYes", el).onclick = async () => {
+        close();
+        try {
+          const perm = await Notification.requestPermission();
+          const k = await keyP;
+          if (perm !== "granted" || !k?.enabled || !k.key) return notifyOff();
+          const reg = await navigator.serviceWorker.ready;
+          const sub = (await reg.pushManager.getSubscription())
+            || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(k.key) });
+          await API.pushSubscribe(sub.toJSON());
+        } catch { notifyOff(); }
+      };
+    });
+  }
+
   // P7: Sent, with what happens next.
+  // A pay claim to the company (claims.py), not a case shared with a caseworker or an old raise to the director.
+  const isClaim = (s) => s.raised === "supervisor" || (!!s.raise_id && s.raised !== "caseworker" && s.raised !== "director");
+  const CLOSED = ["approved", "unsuccessful", "withdrawn"];
+  const whenTxt = (iso) => `${fmtDate(d(iso), { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(iso)}`;
   function sentScreen(s) {
     window.scrollTo(0, 0);
     $("#topbar").hidden = true; setTab(null);
+    if (isClaim(s)) return claimStatus(s);
     const dir = s.raised === "director";
     const sent = d(s.sent_at), when = `${fmtDate(sent, { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(s.sent_at)}`;
     main.innerHTML = `
@@ -1650,6 +1929,204 @@
       ${dir ? `<div class="ps-note">${t("ps_next_ngo")}</div>` : ""}
       <p class="tiny lockline">${PI.lock} ${t("ps_stays")}</p>
       <div class="ob-foot sticky"><button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button></div>`;
+  }
+
+  // P7 for a pay claim: where it is now (Sent -> Site Supervisor -> Site Manager -> Answer). Drawn first from
+  // what this phone kept, then again from the server (GET /api/claims/<id>).
+  function claimStatus(s) {
+    const still = here();
+    paintClaim(s);
+    if (!s.raise_id || API.MOCK) return;
+    API.claim(s.raise_id).then((c) => {
+      if (!still()) return;
+      if (c.month) saveCheck(c.month, { stage: c.stage, raise_id: c.id, supervisor_due: c.supervisor_due, manager_due: c.manager_due });
+      paintClaim({ ...s, ...c, raise_id: c.id, owed: c.owed ?? s.owed });
+    }).catch(() => {});
+  }
+  function paintClaim(c) {
+    const stage = c.stage || "supervisor", closed = CLOSED.includes(stage), id = c.raise_id ?? c.id;
+    // No Site Supervisor: the claim started with the Site Manager, so that step is left out.
+    const hadSup = !!(c.supervisor || c.supervisor_due);
+    const mgrUntil = c.manager_due || (c.supervisor_due ? new Date(d(c.supervisor_due).getTime() + 120 * 3.6e6) : null);
+    const cls = (done, now) => (done ? "done" : now ? "now" : "");
+    const step = (k, sub, klass) => `<div class="tl ${klass}"><span class="dot"></span><div><b>${k}</b>${sub ? `<div class="tiny">${sub}</div>` : ""}</div></div>`;
+    const amount = money(c.owed ?? 0), month = esc(monthLabel(c.month));
+    const answer = stage === "approved" ? t("cl_approved", { name: esc(c.decided_by || t("role_boss")), date: esc(c.pay_by ? dayLong(c.pay_by) : "—") })
+      : stage === "unsuccessful" ? t("nx_not_approved", { month, amount }) : stage === "withdrawn" ? t("tm_claim_st_withdrawn") : t("ps_tl_decision_sub");
+    const head = stage === "approved" ? `<span class="res-ic ok big">✓</span><div><h1>${answer}</h1>`
+      : stage === "unsuccessful" ? `<span class="res-ic bad big">${PI.alert}</span><div><h1>${answer}</h1>`
+      : `<span class="res-ic ok big">${PI.send}</span><div><h1>${stage === "withdrawn" ? t("tm_claim_st_withdrawn") : t("cl_sent_title")}</h1>`;
+    main.innerHTML = `
+      ${head}
+        <p class="muted small">${month} · ${t("ps_tag_short", { amount })}</p></div>
+      <div class="card ps-time">
+        ${step(t("ps_tl_sent"), c.sent_at ? esc(whenTxt(c.sent_at)) : "", "done")}
+        ${hadSup ? step(t("cl_tl_supervisor", { when: c.supervisor_due ? esc(whenTxt(c.supervisor_due)) : "—" }), esc(c.supervisor?.name || worker?.group?.supervisor || ""), cls(stage !== "supervisor", stage === "supervisor")) : ""}
+        ${step(t("cl_tl_manager", { when: mgrUntil ? esc(whenTxt(mgrUntil)) : "—" }), "", cls(closed, stage === "manager"))}
+        ${step(t("cl_tl_answer"), closed ? answer : "", cls(closed, false))}
+      </div>
+      ${stage === "unsuccessful" && c.reason === "rejected" && c.decision_note ? `<div class="ps-note">${t("nx_reason", { note: esc(c.decision_note) })}</div>` : ""}
+      ${stage === "unsuccessful" && c.reason === "timeout" ? `<div class="ps-note">${t("nx_no_answer")}</div>` : ""}
+      <p class="tiny lockline">${PI.lock} ${t("cl_what_they_see")}</p>
+      <div class="ob-foot sticky stack">
+        ${stage === "approved" ? `<button class="btn primary" id="clGot">${t("cl_log_received")}</button><button class="btn white" data-go="#payslip">${t("done")}</button>`
+          : stage === "unsuccessful" && id != null ? `<button class="btn primary" data-go="#next/${esc(id)}">${t("nx_title")} →</button><button class="btn white" data-go="#payslip">${t("done")}</button>`
+          : `<button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button>`}
+      </div>`;
+    $("#clGot")?.addEventListener("click", () => receivedSheet(c.month));
+  }
+
+  // "I got the money" for a month: the same form as the salary log (salary.py).
+  function receivedSheet(month, after) {
+    sheet(`
+      <h2>${t("sal_got")}</h2>
+      <label class="small">${t("sal_amount")}<input id="salAmt" type="number" inputmode="decimal" min="1" step="0.01" class="time-in" style="display:block;width:100%;margin:6px 0 12px"></label>
+      <label class="small">${t("sal_date")}<input id="salDate" type="date" class="time-in" style="display:block;width:100%;margin:6px 0 12px" value="${API.today()}" max="${API.today()}"></label>
+      <label class="small">${t("sal_photo")}<input id="salPic" type="file" accept="image/*,application/pdf" style="display:block;margin:6px 0 12px"></label>
+      <button class="btn primary" id="salOk">${t("sal_save")}</button>
+      <button class="btn link" id="salX">${t("cancel")}</button>`, (el, close) => {
+      $("#salX", el).onclick = close;
+      $("#salOk", el).onclick = async () => {
+        const amt = Number($("#salAmt", el).value);
+        if (!(amt > 0)) return toast(t("sal_amount"));
+        const date = $("#salDate", el).value, photo = $("#salPic", el).files[0];
+        close();
+        try { await API.salaryLog(WORKER_ID, month, "received", amt, date, photo); toast(t("sal_saved")); }
+        catch (e) { toast(e.code === "not_due_yet" ? t("sal_not_due", { date: dayMon(salaryDue(month)) }) : e.code === "already_received" ? t("sal_saved") : errText(e)); }
+        after?.();
+      };
+    });
+  }
+
+  // #claim/<id> (a push notification or the green banner): the claim's answer, or where it is now.
+  screens.claim = async () => {
+    $("#topbar").hidden = true; setTab(null);
+    const id = hashId(), still = here();
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    markRead(id);
+    const local = Object.entries(payChecks()).map(([m, c]) => ({ month: m, ...c })).find((c) => String(c.raise_id) === String(id));
+    let c = null;
+    try { c = await API.claim(id); } catch (e) { if (!local) { if (still()) claimFail(e); return; } }
+    if (!still()) return;
+    if (c?.month) saveCheck(c.month, { stage: c.stage, raise_id: c.id });
+    paintClaim(c ? { ...(local || {}), ...c, raise_id: c.id } : local);
+  };
+  function claimFail(e) {
+    main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2>${API.SOURCE !== "mock" && e?.message ? `<p class="small">${esc(e.message)}</p>` : ""}</div></div>
+      <button class="btn primary" id="clRetry">${t("try_again")}</button>
+      <button class="btn link" data-go="#home">${t("back")}</button>`;
+    $("#clRetry").onclick = route;
+  }
+
+  // #next/<id>: the company did not approve the pay claim (or did not answer in time). File at TADM, bring the
+  // evidence pack, and free help from MWC or TWC2.
+  const TADM_FORM = "https://www.tal.sg/tadm/eServices/Employees-file-employment-claim";
+  const safeUrl = (u, def) => (typeof u === "string" && /^https:\/\//.test(u) ? u : def);
+  screens.next = async () => {
+    $("#topbar").hidden = false; setTab(null);
+    setTop({ title: t("nx_title"), back: "#home" });
+    const id = hashId(), still = here();
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    await markRead(id);
+    if (!still()) return;
+    const [c, dl, hc] = await Promise.all([
+      API.claim(id).catch(() => null), API.claimDeadline(WORKER_ID).catch(() => null), API.helpContacts().catch(() => null)]);
+    if (!still()) return;
+    if (hc?.contacts?.length) store.set("contacts", hc);
+    const n = NOTES.find((x) => String(x.raise_id) === String(id));
+    const local = Object.entries(payChecks()).map(([m, x]) => ({ month: m, ...x })).find((x) => String(x.raise_id) === String(id));
+    const info = c || n || local;
+    if (!info) return claimFail(null);
+    const month = esc(monthLabel(info.month)), amount = money(info.owed ?? 0);
+    const tadm = safeUrl((hc || store.get("contacts", null))?.tadm_claim_form, TADM_FORM);
+    const left = !dl?.deadline ? "" : dl.passed ? t("dl_passed", { month: esc(monthLabel(dl.month)) })
+      : dl.unit === "days" ? t("dl_left_days", { n: dl.days_left }) : t("dl_left", { n: dl.months_left });
+    const wa = `https://wa.me/6562477001?text=${encodeURIComponent(t("nx_wa_text", { month: monthLabel(info.month), amount }))}`;
+    main.innerHTML = `
+      <div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("nx_not_approved", { month, amount })}</h2>
+        ${info.reason === "rejected" && info.decision_note ? `<p class="small">${t("nx_reason", { note: esc(info.decision_note) })}</p>` : ""}
+        ${info.reason === "timeout" ? `<p class="small">${t("nx_no_answer")}</p>` : ""}</div></div>
+      <div class="card stack nx-card"><span class="nx-n">1</span><h3>${t("nx_file_tadm")}</h3>
+        <p class="small">${t("nx_file_tadm_body")}</p>
+        ${left ? `<p class="small"><b>⏳ ${left}</b></p>` : ""}
+        <a class="btn primary" href="${esc(tadm)}" target="_blank" rel="noopener">${t("nx_open_tadm")} ↗</a></div>
+      <div class="card stack nx-card"><span class="nx-n">2</span><h3>${t("nx_bring_pack")}</h3>
+        ${packButton()}</div>
+      <div class="card stack nx-card"><span class="nx-n">3</span><h3>${t("nx_free_help")}</h3>
+        <a class="btn white" href="tel:+6565362692">📞 ${t("hl_call", { name: "MWC" })}</a>
+        <a class="btn white" href="${esc(wa)}" target="_blank" rel="noopener">💬 ${t("hl_whatsapp", { name: "TWC2" })}</a>
+        <a class="btn link" href="#hotlines">${t("nx_see_hotlines")} →</a></div>`;
+    bindPack();
+  };
+
+  // ---------- Hotlines tab: free help numbers (contacts.py), kept on the phone for when there is no internet ----------
+  const HOTLINES_OFFLINE = { checked: "2026-12-09", contacts: [
+    { id: "mwc", name: "Migrant Workers' Centre (MWC)", short: "MWC", tel: "+6565362692", show: "6536 2692", hours: "hl_mwc_hours", kind: "help" },
+    { id: "twc2", name: "TWC2 (Transient Workers Count Too)", short: "TWC2", wa: "6562477001", show: "+65 6247 7001 (WhatsApp)", hours: "hl_twc2_hours", kind: "help" },
+    { id: "police", name: "Police", short: "999", tel: "999", show: "999", hours: "hl_emergency", kind: "emergency" },
+    { id: "scdf", name: "Ambulance / Fire (SCDF)", short: "995", tel: "995", show: "995", hours: "hl_emergency", kind: "emergency" }] };
+  function hotlineCard(c) {
+    const name = esc(c.short || c.name);
+    const btn = c.tel ? `<a class="btn primary" href="tel:${esc(String(c.tel).replace(/[^\d+]/g, ""))}">📞 ${t("hl_call", { name })}</a>`
+      : c.wa ? `<a class="btn primary" href="https://wa.me/${esc(String(c.wa).replace(/\D/g, ""))}" target="_blank" rel="noopener">💬 ${t("hl_whatsapp", { name })}</a>`
+      : c.web && safeUrl(c.web) ? `<a class="btn white" href="${esc(c.web)}" target="_blank" rel="noopener">${t("hl_open_site")} ↗</a>` : "";
+    const line = [c.hours && t(c.hours) !== c.hours ? t(c.hours) : "", c.show || ""].filter(Boolean).map(esc).join(" · ");
+    return `<div class="card stack hl-card"><div><b>${esc(c.name)}</b>${line ? `<div class="tiny">${line}</div>` : ""}</div>${btn}</div>`;
+  }
+  function paintHotlines(H) {
+    const list = H.contacts || [];
+    const help = list.filter((c) => c.kind !== "emergency"), sos = list.filter((c) => c.kind === "emergency");
+    main.innerHTML = `
+      <div><h1>${t("hl_title")}</h1></div>
+      ${help.map(hotlineCard).join("")}
+      ${sos.length ? `<h3>${t("hl_emergency")}</h3>${sos.map(hotlineCard).join("")}` : ""}
+      <a class="btn ghost" href="/rights?lang=${encodeURIComponent(LANG)}">⚖️ ${t("menu_rights")}</a>
+      ${H.checked ? `<p class="tiny muted">${t("hl_src", { date: esc(dayLong(H.checked)) })}</p>` : ""}`;
+  }
+  screens.hotlines = async () => {
+    $("#topbar").hidden = true; setTab("hotlines");
+    const still = here();
+    const kept = store.get("contacts", null);
+    paintHotlines(kept?.contacts?.length ? kept : HOTLINES_OFFLINE);
+    try {
+      const fresh = await API.helpContacts();
+      if (!fresh?.contacts?.length) return;
+      store.set("contacts", fresh);
+      if (still()) paintHotlines(fresh);
+    } catch { /* offline: the saved list stays */ }
+  };
+
+  // Time left to file a salary claim at TADM (deadline.py): the oldest month still owed counts. Amber when
+  // close (CLAIM_WARN_DAYS), red when passed.
+  const dayLong = (iso) => fmtDate(d(iso + "T12:00"), { day: "numeric", month: "long", year: "numeric" });
+  function deadlineCard(dl) {
+    if (!dl || !dl.deadline) return `<div class="card small"><b>${t("dl_title")}</b><p class="tiny muted">${t("dl_none")}</p></div>`;
+    const cls = dl.passed ? "bad" : dl.warn ? "warn" : "ok";
+    const big = dl.passed ? t("dl_passed", { month: esc(monthLabel(dl.month)) })
+      : dl.unit === "days" ? t("dl_left_days", { n: dl.days_left }) : t("dl_left", { n: dl.months_left });
+    return `
+      <div class="status-banner ${cls}" id="dlCard"><div class="icon">⏳</div><div style="flex:1">
+        <div class="tiny"><b>${t("dl_title")}</b></div>
+        <h2 style="margin:4px 0">${big}</h2>
+        ${dl.passed ? "" : `<p class="small">${t("dl_for_month", { month: esc(monthLabel(dl.month)), date: esc(dayLong(dl.deadline)) })}</p>`}
+        ${!dl.passed && dl.passed_month ? `<p class="small">${t("dl_passed", { month: esc(monthLabel(dl.passed_month)) })}</p>` : ""}
+        ${dl.rule === "left_6m" && dl.left_on ? `<p class="small">${t("dl_left_rule", { date: esc(dayLong(dl.deadline)) })}</p>` : ""}
+        <button class="link-btn" id="dlLeft">${t("dl_left_q")}</button>
+        <p class="tiny muted">${t("dl_src", { date: esc(dayLong(dl.source_checked || "2026-12-09")) })}</p>
+      </div></div>`;
+  }
+  function leftJobSheet(dl) {
+    sheet(`<h2>${t("dl_left_q")}</h2>
+      <label class="small">${t("dl_left_yes")}<input id="dlDate" type="date" class="time-in" style="display:block;width:100%;margin:6px 0 12px" max="${API.today()}" value="${esc(dl?.left_on || "")}"></label>
+      <button class="btn primary" id="dlYes">${t("dl_left_yes")}</button>
+      <button class="btn white" id="dlNo">${t("dl_left_no")}</button>`, (el, close) => {
+      const save = async (v) => {
+        try { await API.leftJob(WORKER_ID, v); close(); route(); }
+        catch (e) { toast(errText(e)); }
+      };
+      $("#dlYes", el).onclick = () => { const v = $("#dlDate", el).value; if (!v) { $("#dlDate", el).classList.add("bad"); return; } save(v); };
+      $("#dlNo", el).onclick = () => save(null);
+    });
   }
 
   screens.share = async () => {
@@ -1676,11 +2153,13 @@
     if (!still()) return;
     let ngo = null;
     main.innerHTML = `
+      ${deadlineCard(sum.deadline)}
       <div class="card stack">
         <div class="tiny">${t("your_case", { months: esc(caseMonths(sum)) })}</div>
         <div class="big-num" style="color:var(--red)">${money(sum.total_owed)}</div>
         <div class="small muted">${t("case_breakdown", { h: sum.ot_unpaid_hours, ot: money(sum.ot_unpaid_amount), d: sum.rest_days_unpaid, rd: money(sum.rest_days_amount) })}${sum.ph_days_unpaid ? `<br>${t("case_breakdown_ph", { d: sum.ph_days_unpaid, amt: money(sum.ph_amount) })}` : ""}</div>
       </div>
+      ${packButton()}
       <h3>${t("choose_ngo")}</h3>
       <label class="choice" data-ngo="TWC2"><input type="radio" name="ngo" value="TWC2"><div class="logo">TWC2</div><div><b>Transient Workers Count Too</b><div class="small muted">${t("twc2_sub")}</div></div></label>
       <label class="choice" data-ngo="MWC"><input type="radio" name="ngo" value="MWC"><div class="logo">MWC</div><div><b>Migrant Workers' Centre</b><div class="small muted">${t("mwc_sub")}</div></div></label>
@@ -1691,6 +2170,8 @@
         <p class="tiny" style="margin-top:6px">🔒 ${t("employer_never")}</p>
       </div>
       <button class="btn primary" id="send" disabled>${t("choose_first")}</button>`;
+    $("#dlLeft")?.addEventListener("click", () => leftJobSheet(sum.deadline));
+    bindPack();
     document.querySelectorAll(".choice").forEach((c) => c.addEventListener("click", () => {
       ngo = c.dataset.ngo;
       document.querySelectorAll(".choice").forEach((x) => x.classList.toggle("on", x === c));
@@ -1845,7 +2326,8 @@
     if (store.get("profile").pin_hash && !sessionStorage.getItem("saksi.unlocked")) { Onboarding.lock(); return; }
     $("#topbar").hidden = false;
     renderAppbar();
-    const name = (location.hash || "#home").slice(1).split("?")[0];
+    // "#lesson?3", "#next/12", "#claim/12": the screen name is cut at the first "?" or "/" (hashId() reads the rest).
+    const name = (location.hash || "#home").slice(1).split(/[?/]/)[0];
     if (Team.route(name)) { window.scrollTo(0, 0); return; } // manager / project director screens
     (screens[name] || screens.home)();
     window.scrollTo(0, 0);
@@ -1908,7 +2390,15 @@
     renderOffline();
     route();
     flushQueue();
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      // A tapped push notification on a phone whose browser cannot move the open window itself (sw.js).
+      navigator.serviceWorker.addEventListener("message", (e) => {
+        const go = e.data?.go;
+        if (typeof go === "string" && go.startsWith(location.origin + "/")) location.href = go;
+      });
+    }
+    startNotes();
   }
   boot();
 })();

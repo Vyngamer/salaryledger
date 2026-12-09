@@ -464,6 +464,16 @@ def seed_murugan(conn, rng, worker):
     share_case(conn, worker, "MWC", "reviewing", "2026-12-06T10:15")
 
 
+def seed_safety(conn, karim, rahim, suresh):
+    """A few safety lessons already passed, so the Site Supervisor's group list shows a mix (safety.py)."""
+    done = {karim["id"]: ("basics", "crane", "vehicles", "height", "heat"), rahim["id"]: ("basics", "crane"),
+            suresh["id"]: ("basics",)}
+    for wid, lessons in done.items():
+        for i, lesson in enumerate(lessons):
+            conn.execute("INSERT INTO safety_passes (worker_id, lesson, score, total, passed_at) VALUES (?, ?, 3, 3, ?)",
+                         (wid, lesson, f"2026-11-{10 + i:02d}T20:{15 + i:02d}"))
+
+
 def main(full=False):
     reset_files()
     conn = db.connect()
@@ -500,6 +510,7 @@ def main(full=False):
     seed_today(conn, suresh)
     seed_to_confirm(conn, hossain)
     seed_crew(conn, staff_ids, [karim, rahim, suresh, hossain])
+    seed_safety(conn, karim, rahim, suresh)
 
     if full:
         dest = config.UPLOAD_DIR / "payslips" / "seed_payslip_2026-11.png"

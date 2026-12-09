@@ -79,11 +79,11 @@
     {% for r in t.rows %}
     <tr class="{{ 'long' if r.long_day else '' }}">
       <td>{{ r.day }} {{ r.date[8:10] }}/{{ r.date[5:7] }}{% if r.rest_day %} <span class="tag">rest day</span>{% elif r.holiday %} <span class="tag">public holiday</span>{% endif %}</td>
-      <td>{{ r.start }}</td>
-      <td>{{ r.end }}{% if r.set_by and r.set_by != "Check-out on the phone" %}<div class="muted">{{ r.set_by }}{% if r.reason %} ({{ r.reason|replace("_", " ") }}){% endif %}</div>{% endif %}</td>
+      <td>{{ r.start }}{% if r.scheduled %}<div class="muted">{{ r.scheduled }}{% if r.late_min %} · late {{ r.late_min }} min{% endif %}</div>{% endif %}</td>
+      <td>{{ r.end }}{% if r.early_min %}<div class="muted">left {{ r.early_min }} min early</div>{% endif %}{% if r.set_by and r.set_by != "Check-out on the phone" %}<div class="muted">{{ r.set_by }}{% if r.reason %} ({{ r.reason|replace("_", " ") }}){% endif %}</div>{% endif %}</td>
       <td class="n">{{ r.break_min }} min</td>
       <td class="n">{{ "%.2f"|format(r.hours) if r.hours is not none else "—" }}</td>
-      <td class="n">{{ "%.2f"|format(r.ot_hours) if r.ot_hours else "" }}</td>
+      <td class="n">{{ "%.2f"|format(r.ot_hours) if r.ot_hours else "" }}{% if r.grace_min %}<div class="muted">{{ r.grace_min }} min within grace, not counted</div>{% endif %}</td>
       <td>{{ r.location }}</td>
       <td>{{ r.manager }}{% if r.manager_end %}<div class="muted">Site Supervisor's time: {{ r.manager_end[11:16] }}</div>{% endif %}{% if r.coworkers %}<div class="muted">{{ r.coworkers }} co-worker(s) confirmed</div>{% endif %}</td>
       <td><code>{{ r.seal }}</code></td>

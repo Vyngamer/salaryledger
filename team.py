@@ -22,6 +22,7 @@ from datetime import timedelta
 
 from flask import Blueprint, g, jsonify, request
 
+import claims
 import config
 import db
 import groups
@@ -113,7 +114,10 @@ def today_shift(conn, worker_id, today):
     return dict(row) if row else None
 
 
-def normal_end(worker, start):
+def normal_end(worker, start, shift=None):
+    """When the day should end: the work hours sealed on the shift at check-in, else check-in + the normal day."""
+    if shift and shift.get("sched_end"):
+        return rules.designated_end({"start": start, "sched_end": shift["sched_end"]})
     hours = worker.get("hours_per_day") or config.NORMAL_DAY_HOURS
     return db.parse_time(start) + timedelta(hours=hours, minutes=BREAK_MIN)
 
@@ -134,7 +138,8 @@ def live_worker(conn, worker, now):
     today = now.date().isoformat()
     out = {"id": worker["id"], "name": worker["name"], "shift_id": None, "start": None, "end": None,
            "state": "not_in", "now": db.iso(now), "site": worker.get("site"), "selfie": False, "proof": None, "voice": None,
-           "normal_end": None, "worked_min": None, "end_set_by": None, "day_pass": None, "direction": None}
+           "normal_end": None, "worked_min": None, "end_set_by": None, "day_pass": None, "direction": None,
+           "sched_start": None, "sched_end": None, "late_min": 0, "early_min": 0}
     s = today_shift(conn, worker["id"], today)
     if s is None:
         return out
@@ -142,7 +147,8 @@ def live_worker(conn, worker, now):
     # voice stays None: the app promises workers that their manager never hears or reads their voice notes.
     out.update(shift_id=s["id"], start=s["start"], end=s["end"], selfie=bool(s["selfie_path"]),
                proof=db.proof_kind(s["selfie_path"], s["start_voice_path"]),
-               normal_end=db.iso(normal_end(worker, s["start"])),
+               normal_end=db.iso(normal_end(worker, s["start"], s)),
+               sched_start=s.get("sched_start"), sched_end=s.get("sched_end"), **db.schedule_marks(s),
                end_set_by={"set_by_worker": "worker", "manager": "manager"}.get(s["end_source"], "device" if s["end"] else None),
                day_pass=loc.get("day_pass"))
     if s["end"]:
@@ -209,6 +215,7 @@ def alert(kind, level, worker, title, sub, action, p, **extra):
 
 
 def build_alerts(conn, employer, boss, now):
+    claims.advance(conn, now)  # pay claims whose time ran out move on before the list is drawn
     today = now.date().isoformat()
     month = today[:7]
     cap = config.OT_MONTHLY_CAP
@@ -224,17 +231,23 @@ def build_alerts(conn, employer, boss, now):
                              f"{hm(L['start'])}", "open_record",
                              {"km": km, "site": w.get("site"), "date": L["start"][:10], "time": hm(L["start"])},
                              id=f"away-{L['shift_id']}", shift_id=L["shift_id"]))
+        # Checked in after the start time + the buffer: a label only, pay is never docked for it.
+        if s and s["start"][:10] == today and L.get("late_min"):
+            out.append(alert("late", "grey", w, f"{name} checked in {L['late_min']} min late",
+                             f"Starts {s['sched_start']} · checked in {hm(s['start'])}", "open_record",
+                             {"min": L["late_min"], "time": s["sched_start"], "in": hm(s["start"])},
+                             id=f"late-{s['id']}", shift_id=s["id"]))
         if s and not s["end"]:
             open_min = round((now - db.parse_time(s["start"])).total_seconds() / 60)
-            past = (now - normal_end(w, s["start"])).total_seconds() / 3600
+            past = (now - normal_end(w, s["start"], s)).total_seconds() / 3600
             if open_min > config.MAX_DAY_HOURS * 60:
                 out.append(alert("over12", "red", w, f"{name} has worked over {config.MAX_DAY_HOURS:g} hours",
                                  f"Open since {hm(s['start'])}", "help_out", {"time": hm(s["start"]), "min": open_min},
                                  id=f"over12-{s['id']}", shift_id=s["id"]))
             elif past >= FORGOT_AFTER_H:
                 out.append(alert("forgot", "amber", w, f"{name} may have forgotten to check out",
-                                 f"Normal end {hm(db.iso(normal_end(w, s['start'])))} · {int(past)}h past", "help_out",
-                                 {"time": hm(db.iso(normal_end(w, s["start"]))), "h": int(past)},
+                                 f"Normal end {hm(db.iso(normal_end(w, s['start'], s)))} · {int(past)}h past", "help_out",
+                                 {"time": hm(db.iso(normal_end(w, s["start"], s))), "h": int(past)},
                                  id=f"forgot-{s['id']}", shift_id=s["id"]))
         elif s is None and now.weekday() != 6:  # Sunday is the rest day
             out.append(alert("notin", "grey", w, f"{name} hasn't checked in today", "No check-in yet", None, {},
@@ -292,17 +305,27 @@ def build_alerts(conn, employer, boss, now):
                                 f"{n} co-workers confirmed", "review",
                                 {"date": d["start"][:10], "mgr": mname, "n": n},
                                 id=f"dispute-{d['id']}", shift_id=d["shift_id"], dispute_id=d["id"]))
-        # The worker chose to send these to the project director ("Raise this").
+        # Pay claims the worker sent (claims.py) now with the Site Manager, and older raises to the director.
         for r in conn.execute("SELECT r.*, w.name FROM raises r JOIN workers w ON w.id=r.worker_id "
-                              "WHERE w.employer=? AND r.to_whom='director' AND r.status='waiting' ORDER BY r.id",
-                              (employer,)).fetchall():
+                              "WHERE w.employer=? AND ((r.stage='manager') OR (r.stage IS NULL AND r.to_whom='director' "
+                              "AND r.status='waiting')) ORDER BY r.id", (employer,)).fetchall():
             if allowed is not None and r["worker_id"] not in allowed:
                 continue
             owed = f"${r['owed']:,.2f}" if r["owed"] is not None else "money"
+            left = claims.hours_left(dict(r), now) if r["stage"] else None
             out.append(alert("pay", "red", {"id": r["worker_id"], "name": r["name"]},
                              f"{first(r['name'])} says {r['month']} pay is short by {owed}",
-                             (r["message"] or "").split("\n")[0][:140], None,
-                             {"month": r["month"], "amount": r["owed"]}, id=f"pay-{r['id']}"))
+                             (r["message"] or "").split("\n")[0][:140], "claim" if r["stage"] else None,
+                             {"month": r["month"], "amount": r["owed"], "h": left}, id=f"pay-{r['id']}", raise_id=r["id"]))
+    # A pay claim waiting for this Site Supervisor (their 48 hours).
+    who = caller()
+    if who and who["kind"] == "staff" and who["row"].get("role") == "manager":
+        for r in conn.execute("SELECT r.*, w.name FROM raises r JOIN workers w ON w.id=r.worker_id "
+                              "WHERE r.stage='supervisor' AND r.supervisor_id=? ORDER BY r.supervisor_due", (who["id"],)).fetchall():
+            left = claims.hours_left(dict(r), now)
+            out.append(alert("claim", "amber", {"id": r["worker_id"], "name": r["name"]},
+                             f"{first(r['name'])}'s {r['month']} pay claim", f"{left} hours left to answer", "claim",
+                             {"month": r["month"], "h": left}, id=f"claim-{r['id']}", raise_id=r["id"]))
     hidden = {r[0] for r in conn.execute("SELECT alert_id FROM alert_dismissals WHERE staff_id=?", (staff_id(),))}
     out = [a for a in out if a["id"] not in hidden or a["kind"] == "dispute"]
     out.sort(key=lambda a: LEVEL_ORDER[a["level"]])

@@ -152,7 +152,7 @@ def test_day_over_12_hours_and_monthly_cap_flagged():
 def test_open_shift_is_ignored():
     open_shift = {"id": 1, "start": "2026-11-16T08:00:00", "end": None, "break_min": 60, "status": "pending"}
     c = rules.check_pay([open_shift], payslip(ot_hours=0, ot_pay=0), BASIC)
-    assert c["logged"] == {"ot_hours": 0, "rest_days": 0, "public_holidays": 0, "weekly_ot_hours": 0} and c["owed"] == 0
+    assert c["logged"] == {"ot_hours": 0, "rest_days": 0, "public_holidays": 0, "weekly_ot_hours": 0, "grace_minutes": 0} and c["owed"] == 0
 
 
 # --- null fields: unknown, never zero -------------------------------------------------------
@@ -297,7 +297,7 @@ def test_weekly_overtime_is_named_in_the_item():
     c = rules.check_pay(week(NOV16, [8] * 6), payslip(ot_hours=0, ot_pay=0, rest_day_pay=0), BASIC)
     assert c["owed"] == round(4 * rules.exact_rates(BASIC)["ot_hourly"], 2) == 31.47
     assert "4 of them past the 44-hour week" in c["items"][0]["detail"]
-    assert c["engine"] == "rules-v2"
+    assert c["engine"] == "rules-v3"
 
 
 # --- public holidays (rules-v2) ---------------------------------------------------------------
@@ -362,3 +362,107 @@ def test_case_statement_names_public_holidays():
     case = case_builder.build(WORKER, shifts, [rules.check_pay(shifts, payslip(ot_hours=0, ot_pay=0, rest_day_pay=0), BASIC)])
     assert case["unpaid_public_holidays"] == 1 and case["totals_by_type"] == {"ph_unpaid": 38.46}
     assert "1 public holiday worked ($38.46)" in case["statement"]
+
+
+# --- overtime grace (rules-v3, OT_GRACE_MIN) ------------------------------------------------------
+# A company anti-abuse policy, not the law: overtime counts only when the check-out is more than
+# OT_GRACE_MIN minutes after the designated end. The minutes left out are flagged, never hidden.
+
+def grace_shift(end_hhmm, sid=1, **extra):
+    """Wed 18 Nov 2026, 8:00 to end_hhmm with a 60-minute break (designated end 17:00)."""
+    return {"id": sid, "start": "2026-11-18T08:00:00", "end": f"2026-11-18T{end_hhmm}:00", "break_min": 60,
+            "status": "confirmed", **extra}
+
+
+def no_ot_payslip():
+    return payslip(ot_hours=0, ot_pay=0, net=1000.0, deductions=0)
+
+
+def grace_flag(c):
+    return next((f for f in c["flags"] if f["kind"] == "ot_within_grace"), None)
+
+
+def test_ot_within_grace_is_not_counted_but_flagged(monkeypatch):
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 15.0)
+    s = grace_shift("17:10")
+    log = rules.logged([s])
+    assert log["ot_hours"] == 0 and log["ot_by_shift"][1] == 0
+    assert log["grace"] == [{"shift_id": 1, "date": "2026-11-18", "minutes": 10}] and log["grace_minutes"] == 10
+    c = rules.check_pay([s], no_ot_payslip(), BASIC)
+    f = grace_flag(c)
+    assert f == {"kind": "ot_within_grace", "days": 1, "minutes": 10, "amount": 1.31, "grace": 15}
+    assert c["logged"]["grace_minutes"] == 10
+
+
+def test_ot_past_grace_counts_from_the_end_time(monkeypatch):
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 15.0)
+    log = rules.logged([grace_shift("17:16")])
+    assert round(log["ot_hours"] * 60) == 16 and log["grace"] == []   # 16 minutes, not 1
+
+
+def test_exactly_grace_minutes_is_not_counted(monkeypatch):
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 15.0)
+    log = rules.logged([grace_shift("17:15")])
+    assert log["ot_hours"] == 0 and log["grace_minutes"] == 15
+
+
+def test_grace_zero_is_todays_engine(monkeypatch):
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 0.0)
+    assert round(rules.logged([grace_shift("17:10")])["ot_hours"] * 60) == 10    # every minute counts again
+    assert round(rules.logged([grace_shift("17:01")])["ot_hours"] * 60) == 1
+    month = month_with_ot(30)
+    off = rules.check_pay(month, payslip(), BASIC)
+    assert off["logged"]["ot_hours"] == 30 and grace_flag(off) is None and off["logged"]["grace_minutes"] == 0
+    # the v2 answers for this month (test_month_with_72h_ot_and_payslip_pays_40h style): 30 h logged, 72 paid
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 15.0)
+    on = rules.check_pay(month, payslip(), BASIC)
+    assert on["owed"] == off["owed"] and on["logged"]["ot_hours"] == 30   # whole-hour overtime is never in grace
+
+
+def test_grace_does_not_touch_weekly_overtime(monkeypatch):
+    week = [shift(date(2026, 11, d), 8, sid=d) for d in range(2, 8)]   # Mon 2 to Sat 7 Nov, 8 h each
+    for g in (0.0, 15.0, 60.0):
+        monkeypatch.setattr(rules.config, "OT_GRACE_MIN", g)
+        log = rules.logged(week)
+        assert log["ot_hours"] == 4 and log["weekly_ot_hours"] == 4 and log["grace"] == []
+
+
+def test_grace_uses_sealed_schedule_end(monkeypatch):
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 15.0)
+    s = grace_shift("17:40", sched_end="17:30")   # 40 min past 8 h, but only 10 min past the sealed end
+    log = rules.logged([s])
+    assert log["ot_hours"] == 0 and log["grace_minutes"] == 40
+    s = grace_shift("17:46", sched_end="17:30")
+    assert round(rules.logged([s])["ot_hours"] * 60) == 46
+
+
+def test_grace_amount_never_added_to_owed(monkeypatch):
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 15.0)
+    c = rules.check_pay([grace_shift("17:10")], no_ot_payslip(), BASIC)
+    assert grace_flag(c)["amount"] > 0 and c["owed"] == 0 and c["items"] == []
+
+
+def test_grace_skipped_above_part4(monkeypatch):
+    monkeypatch.setattr(rules.config, "OT_GRACE_MIN", 15.0)
+    c = rules.check_pay([grace_shift("17:10")], payslip(basic=5000.0), 5000.0)
+    assert grace_flag(c) is None
+
+
+def test_rahim_totals_unchanged_with_grace(tmp_path, monkeypatch):
+    import config
+    import db
+    import seed
+    monkeypatch.setattr(config, "DATABASE_PATH", tmp_path / "t.db")
+    monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "up")
+    monkeypatch.setattr(seed, "SAMPLE_DIR", tmp_path / "sample")
+    monkeypatch.setattr(config, "OT_GRACE_MIN", 15.0)
+    seed.main(full=False)
+    conn = db.connect()
+    nov = [s for s in db.worker_shifts(conn, 3) if s["start"].startswith("2026-11")]
+    c = rules.check_pay(nov, seed.rahim_figures("2026-11"), 1000.0, db.week_before(conn, 3, "2026-11"))
+    assert c["owed_total"] == 360.14 and grace_flag(c) is None
+    total = 0.0
+    for m in ("2026-07", "2026-08", "2026-09", "2026-10", "2026-11"):
+        ms = [s for s in db.worker_shifts(conn, 3) if s["start"].startswith(m)]
+        total += rules.check_pay(ms, seed.rahim_figures(m), 1000.0, db.week_before(conn, 3, m))["owed_total"]
+    assert round(total, 2) == 1720.26

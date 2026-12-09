@@ -10,7 +10,7 @@ import json
 import math
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, Response, g, jsonify, render_template, request, send_from_directory
@@ -18,10 +18,16 @@ from werkzeug.exceptions import HTTPException
 
 import config  # first: loads .env into the environment that ai/ai.py reads
 import case_builder
+import claims
+import contacts
 import db
+import deadline
+import evidence_pack
 import guard
 import proof
+import laws
 import rights
+import safety
 import salary
 import rules
 import sites
@@ -30,6 +36,7 @@ from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
 from auth import auth_bp, token_worker_id
 from common import ERROR_CODES, ApiError, body, fail, get_db, truthy, word
 from team import team_bp
+import groups
 from groups import groups_bp, worker_group
 import cloud
 
@@ -49,7 +56,13 @@ app.register_blueprint(groups_bp)
 app.register_blueprint(proof.proof_bp)
 app.register_blueprint(salary.salary_bp)
 app.register_blueprint(rights.rights_bp)
+app.register_blueprint(laws.laws_bp)
+app.register_blueprint(safety.safety_bp)
+app.register_blueprint(evidence_pack.pack_bp)
+app.register_blueprint(claims.claims_bp)
+app.register_blueprint(contacts.contacts_bp)
 cloud.keep_awake()  # free cloud host only: see cloud.py
+claims.start_ticker()  # pay claims time out (and the worker is told) even when nobody opens the app
 
 
 # --- plumbing ----------------------------------------------------------------
@@ -295,6 +308,7 @@ def worker_detail(worker_id):
     w["site_info"] = sites.worker_site(conn, w)
     w["day_pass"] = sites.day_pass_site(conn, worker_id, db.now().date().isoformat())
     w["group"] = worker_group(conn, w)  # {name, supervisor, site}: who the worker's Site Supervisor is
+    w["schedule"] = groups.schedule_out(conn, w, db.now().date())  # today's work hours and the 15-minute buffer
     return jsonify(db.public_worker(w))
 
 
@@ -348,10 +362,15 @@ def checkin():
             fail(400, "this check-in time is before the end of your last shift", "checkin_overlaps")
         selfie = save_upload("selfie", "selfies")
         audio = save_upload("audio", "voice")  # a voice note instead of the selfie (camera not working)
+        # The work hours that applied at check-in are saved (and sealed) on the shift, so a later change to the
+        # group's hours cannot move this shift's end time and erase overtime. None on Sundays and public holidays.
+        sch = groups.schedule_for(conn, worker, db.parse_time(start).date()) or {}
         cur = conn.execute(
             "INSERT INTO shifts (worker_id, start, break_min, lat, lng, selfie_path, selfie_sha256, start_source, "
-            "start_voice_path, start_voice_sha256, status) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'pending')",
-            (worker["id"], start, lat, lng, selfie, upload_sha(selfie), start_source, audio, upload_sha(audio)))
+            "start_voice_path, start_voice_sha256, sched_start, sched_end, status) "
+            "VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')",
+            (worker["id"], start, lat, lng, selfie, upload_sha(selfie), start_source, audio, upload_sha(audio),
+             sch.get("start"), sch.get("end")))
         conn.execute("COMMIT")
     except Exception:
         if conn.in_transaction:
@@ -474,9 +493,12 @@ def worker_shifts(worker_id):
     # Each shift's overtime as the pay check counts it (past 8 h a day or 44 h a week), so the app's
     # hours and the pay check always agree.
     before = db.week_before(conn, worker_id, month) if month and timesheet.valid_month(month) else ()
-    ot = rules.logged(shifts, before=before)["ot_by_shift"]
+    log = rules.logged(shifts, before=before)
+    ot = log["ot_by_shift"]
+    grace = {g["shift_id"]: g["minutes"] for g in log["grace"]}  # short overtime within the grace: shown, not counted
     for s in shifts:
         s["ot_hours"] = ot.get(s["id"]) if s.get("end") else None
+        s["ot_grace_min"] = grace.get(s["id"], 0)
     return jsonify(shifts)
 
 
@@ -976,10 +998,11 @@ RAISE_REPLY_DAYS = 7
 
 @app.post("/api/payslips/<int:payslip_id>/raise")
 def payslip_raise(payslip_id):
-    """"Raise this": {to: "director" | "caseworker", ngo (TWC2 / MWC for a caseworker), month, owed, message,
-    attachments, lang}, or multipart with the same fields plus a `voice` note -> {status, sent_at, reply_due}.
+    """"Raise this": {to: "supervisor" (default) | "director" | "caseworker", ngo (TWC2 / MWC for a caseworker),
+    message, attachments, lang, share_photo}, or multipart with the same fields plus a `voice` note.
 
-    To the director: it shows on the project director's alerts (the worker chose to send it).
+    To the Site Supervisor: a pay claim (claims.py) with 48 hours to answer, then the Site Manager with 120 hours;
+    "director" (older phones) starts at the Site Manager. 400 not_underpaid, 409 claim_open.
     To a caseworker: a case is shared with that NGO for this month (the case builder's statement only, so
     the reply is quick; the worker can still share a full case from the Share screen)."""
     conn = get_db()
@@ -987,32 +1010,44 @@ def payslip_raise(payslip_id):
     row = conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
     if row is None:
         fail(404, "payslip not found")
-    to = word(b.get("to"))
-    if to not in ("director", "caseworker"):
-        fail(400, "to must be director or caseworker")
-    ngo = (b.get("ngo") or "").strip() or None
+    to = word(b.get("to")) or "supervisor"
+    if to not in ("supervisor", "director", "caseworker"):
+        fail(400, "to must be supervisor, director or caseworker")
+    ngo = (b.get("ngo") or "").strip() or None if isinstance(b.get("ngo"), str) else None
     if to == "caseworker" and ngo not in ("TWC2", "MWC"):
         fail(400, "ngo must be TWC2 or MWC")
     message = short_text(b.get("message"), "message", 2000) or fail(400, "message is required")
     attachments = b.get("attachments") or []
     if isinstance(attachments, str):
         attachments = [a.strip() for a in attachments.split(",") if a.strip()]
-    voice = save_upload("voice", "voice")
     month = row["month"]
     check = json.loads(row["check_json"]) if row["check_json"] else {}
+    owed = check.get("owed", check.get("owed_total"))
     worker = get_worker(conn, row["worker_id"])
-    case_id = None
-    if to == "caseworker":
-        case_id = make_case(conn, worker, ngo, [month], list(SHAREABLE), use_ai=False)
+    if to in ("supervisor", "director"):
+        # A pay claim to the company (claims.py): Site Supervisor 48 h, then Site Manager 120 h.
+        claims.advance(conn)
+        if check.get("status") != "underpaid" or not (owed or 0) > 0:
+            fail(400, "Only a payslip check that found money owed can be sent as a pay claim.", "not_underpaid")
+        if claims.open_claim_for(conn, payslip_id):
+            fail(409, "A pay claim for this payslip is already waiting for an answer.", "claim_open")
+        voice = save_upload("voice", "voice")
+        rid = claims.start(conn, payslip_id=payslip_id, worker=worker, to=to, month=month, owed=owed, message=message,
+                           attachments=attachments, voice=voice, lang=b.get("lang") if isinstance(b.get("lang"), str) else None,
+                           share_photo=truthy(b.get("share_photo")))
+        r = claims.get_raise(conn, rid)
+        return jsonify(status="waiting", raise_id=rid, stage=r["stage"], sent_at=r["sent_at"], reply_due=r["reply_due"],
+                       supervisor_due=r["supervisor_due"], manager_due=r["manager_due"], case_id=None), 201
+    voice = save_upload("voice", "voice")
+    case_id = make_case(conn, worker, ngo, [month], list(SHAREABLE), use_ai=False)
     sent = db.now()
     due = (sent + timedelta(days=RAISE_REPLY_DAYS)).date().isoformat()
-    conn.execute("INSERT INTO raises (payslip_id, worker_id, to_whom, ngo, month, owed, message, attachments, "
-                 "voice_path, lang, case_id, status, sent_at, reply_due) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
-                 (payslip_id, worker["id"], to, ngo if to == "caseworker" else None, month,
-                  check.get("owed", check.get("owed_total")), message, json.dumps(attachments), voice,
-                  b.get("lang"), case_id, db.iso(sent), due))
-    return jsonify(status="waiting", sent_at=db.iso(sent), reply_due=due, case_id=case_id), 201
+    cur = conn.execute("INSERT INTO raises (payslip_id, worker_id, to_whom, ngo, month, owed, message, attachments, "
+                       "voice_path, lang, case_id, status, sent_at, reply_due) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+                       (payslip_id, worker["id"], to, ngo, month, owed, message, json.dumps(attachments), voice,
+                        b.get("lang"), case_id, db.iso(sent), due))
+    return jsonify(status="waiting", raise_id=cur.lastrowid, sent_at=db.iso(sent), reply_due=due, case_id=case_id), 201
 
 
 # --- cases (caseworker) --------------------------------------------------------
@@ -1108,7 +1143,52 @@ def case_summary(worker_id):
         shifts_logged=sum(1 for s in shifts if s["end"]),
         payslips=len(checks),
         voice_notes=sum(1 for s in shifts if s["note_text"]),
+        deadline=worker_deadline(conn, worker),
     )
+
+
+def owed_months(conn, worker_id):
+    return [c["month"] for c in latest_checks(conn, worker_id)
+            if c.get("month") and (c.get("owed_total", c.get("owed")) or 0) > 0]
+
+
+def worker_deadline(conn, worker):
+    """deadline.claim_deadline for this worker today (SGT), or None when nothing is owed."""
+    return deadline.claim_deadline(owed_months(conn, worker["id"]), db.now().date(), worker.get("left_on"))
+
+
+@app.get("/api/workers/<int:worker_id>/claim-deadline")
+def claim_deadline(worker_id):
+    """Time left to file a salary claim at TADM for the oldest money owed (deadline.py)."""
+    conn = get_db()
+    worker = get_worker(conn, worker_id)
+    d = worker_deadline(conn, worker)
+    return jsonify(d or {"deadline": None, "left_on": worker.get("left_on"), "source_checked": deadline.SOURCE_CHECKED})
+
+
+@app.post("/api/workers/<int:worker_id>/left-job")
+def left_job(worker_id):
+    """{left_on: "YYYY-MM-DD" | null}: the worker's last day at this employer (their own statement), or null
+    to say they still work there. Not in the future, not before their first shift."""
+    conn = get_db()
+    worker = get_worker(conn, worker_id)
+    raw = body().get("left_on")
+    left_on = None
+    if raw not in (None, ""):
+        try:
+            left_on = datetime.strptime(str(raw), "%Y-%m-%d").date() if isinstance(raw, str) else None
+        except ValueError:
+            left_on = None
+        if left_on is None:
+            fail(400, "left_on must be YYYY-MM-DD")
+        if left_on > db.now().date():
+            fail(400, "your last day cannot be in the future", "left_on_in_future")
+        first = conn.execute("SELECT MIN(start) FROM shifts WHERE worker_id=?", (worker_id,)).fetchone()[0]
+        if first and left_on.isoformat() < first[:10]:
+            fail(400, "your last day cannot be before your first shift", "left_on_too_early")
+    conn.execute("UPDATE workers SET left_on=? WHERE id=?", (left_on.isoformat() if left_on else None, worker_id))
+    worker["left_on"] = left_on.isoformat() if left_on else None
+    return jsonify(left_on=worker["left_on"], deadline=worker_deadline(conn, worker))
 
 
 @app.post("/api/cases")
@@ -1141,8 +1221,9 @@ def create_case():
     return jsonify(get_case(conn, case_id)), 201
 
 
-def make_case(conn, worker, ngo, months, shared, use_ai=True):
-    """Builds the case from only what the worker ticked and stores it; returns the case id."""
+def make_case(conn, worker, ngo, months, shared, use_ai=True, extra=None, status="shared"):
+    """Builds the case from only what the worker ticked and stores it; returns the case id.
+    extra: more sections stored (and so sealed) with the case, e.g. the evidence pack's (evidence_pack.py)."""
     shifts = db.worker_shifts(conn, worker["id"])
     if months:
         shifts = [s for s in shifts if s["start"][:7] in months]
@@ -1163,8 +1244,10 @@ def make_case(conn, worker, ngo, months, shared, use_ai=True):
             app.logger.exception("ai.summarise_case failed")
     if isinstance(statement, str) and statement.strip():
         case["statement"] = statement.strip()
-    cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, 'shared', ?, ?)",
-                       (worker["id"], ngo, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
+    if extra:
+        case.update(extra)
+    cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (worker["id"], ngo, status, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
     proof.seal_case(conn, cur.lastrowid)  # verify code + fingerprint printed on the claim summary
     return cur.lastrowid
 
@@ -1175,8 +1258,9 @@ def list_cases():
     sql, args = ("SELECT c.*, w.name AS worker_name, w.language AS worker_language FROM cases c "
                  "JOIN workers w ON w.id=c.worker_id"), []
     ngo = staff_org("caseworker") or request.args.get("ngo")  # a caseworker sees their NGO's cases only
+    sql += " WHERE c.status<>'pack'"   # evidence packs are the worker's own, never in an NGO inbox
     if ngo:
-        sql += " WHERE c.ngo=? AND c.status<>'withdrawn'"   # the worker stopped sharing it
+        sql += " AND c.ngo=? AND c.status<>'withdrawn'"   # the worker stopped sharing it
         args.append(ngo)
     sql += " ORDER BY c.created_at DESC, c.id DESC"
     return jsonify([db.case_out(r, full=False) for r in conn.execute(sql, args)])
@@ -1269,6 +1353,11 @@ def service_worker():
 @app.get("/manifest.webmanifest")
 def manifest():
     return send_from_directory(app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json")
+
+
+# evidence_pack.py builds on the case code above (it cannot import app: app imports it).
+evidence_pack.HOOKS.update(make_case=make_case, shareable=SHAREABLE, deadline=worker_deadline,
+                           get_worker=get_worker, month_span=month_span)
 
 
 def ensure_db():

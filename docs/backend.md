@@ -171,6 +171,23 @@ Example shift:
 - **Privacy.** Team screens never show pay, cases or voice notes (`voice` is always null in `/team/live`; the onboarding promises managers never hear them). `overview.ngo_cases` is null on purpose. The `pay` alert goes to the director only.
 - **Demo logins** (seed): company `SBPL`, worker `E10427` (Rahim), manager `M00012` (Tan), boss `D00001` (Lim); SMS code `123456` with `SMS_DEMO_CODE`.
 
+## Assigning, safety lessons and Singapore laws (10 Dec)
+
+- **Assign a worker** (`groups.py`, Site Manager): `POST /api/team/workers/{id}/assign` with `{group_id}` (into that group and its site), `{supervisor_id}` (into that Site Supervisor's group, the smallest if they run several; 409 `no_group` if they have none) or `{group_id: null}` (out of every group; the worker keeps their site). Returns `{ok, worker_id, from_group, group, supervisor}`. Moving a worker now also updates their `staff_list.site`. A group's Site Supervisor is still set with `PUT /api/team/groups/{id} {supervisor_id}`; the app warns when the old one is left without a group or the new one's other groups will move site.
+- **Safety lessons** (`safety.py`): `GET /api/safety?lang=` (any signed-in caller) gives 5 lessons (basics, cranes and lifting, heavy vehicles, work at height, heat) with a 3-question quiz each, and 7 official Singapore courses (CSOC, rigger and signalman, lifting supervisor, crane operator, LCOC, forklift, excavator). The quiz answers stay on the server. `POST /api/workers/{id}/safety {lesson, answers}` (the worker) grades it; all answers right = passed, the first pass is kept in `safety_passes`. `GET /api/workers/{id}/safety` (the worker, their Site Manager, their group's Site Supervisor) and `GET /api/team/safety` (Site Supervisor: own group; Site Manager: everyone or `?group=`) give progress. These are not official certificates and the screens say so.
+- **Singapore laws page** (`laws.py`, public like `/rights`): `GET /laws?lang=` with everyday rules (no public drinking 10.30pm to 7am, MRT rules, littering and smoking, vapes and drugs, work permit conditions, gambling, fireworks, e-scooters). Sources and the date checked are in the module docstring.
+- **Past payslip checks** open again from the Payslip screen (the server's stored figures and check; nothing is recomputed).
+- Translations for bn, ta, my, zh were written by AI and need a native speaker's check.
+
+## Spec features (10 Dec): grace, work hours, evidence pack, deadline, pay claims, hotlines
+
+- **Overtime grace** (`rules.py`, engine `rules-v3`, `OT_GRACE_MIN`): a day's overtime counts only when the check-out is more than 15 minutes after the designated end (sealed `sched_end`, else check-in + 8 h + break). Shorter overtime is flagged `ot_within_grace` with minutes and value, never added to owed (the law pays all overtime). Weekly overtime untouched; Rahim's totals unchanged.
+- **Work hours per group** (`groups.py`): `PUT /api/team/groups/{id}` takes `work_start`, `work_end`, `work_end_sat` (HH:MM, "" = company default). Check-in seals `sched_start` / `sched_end` on the shift (`db.SEALED_IF_SET`). Shifts, `/api/team/live` and the timesheet carry `late_min` / `early_min` (15-minute buffer); new grey alert `late`; `GET /api/workers/{id}` has `schedule`. Labels only: pay is never docked.
+- **Evidence pack** (`evidence_pack.py`): `POST /api/workers/{id}/evidence-pack` -> `{pack_id, code, url}`; `GET /api/evidence-packs/{id}/page?lang=&print=1&token=`. A sealed case with ngo `SELF`, status `pack`, never listed for an NGO; `/verify` says "Evidence pack kept by the worker".
+- **Claim deadline** (`deadline.py`): `GET /api/workers/{id}/claim-deadline`, `POST /api/workers/{id}/left-job {left_on}`; also in `case-summary`.
+- **Pay claims** (`claims.py`, `notify.py`): `POST /api/payslips/{id}/raise {to: "supervisor"}` -> Site Supervisor 48 h -> Site Manager 120 h -> unsuccessful (notification + web push). `GET /api/claims`, `GET /api/claims/{id}`, `POST /api/claims/{id}/answer {decision, pay_by, note}`, `POST /api/claims/{id}/withdraw`, `GET /api/workers/{id}/notifications`, `POST /api/notifications/{id}/read`, `GET /api/push/key`, `POST /api/push/subscribe|unsubscribe`. Staff see only that month's check, without basic salary or rates.
+- **Hotlines** (`contacts.py`): `GET /api/help/contacts` (public), one list used by the Hotlines tab, `/rights`, the evidence pack and What to do next.
+
 ## Demo laptop and HTTPS (Day 3)
 
 Run Flask on the same laptop as Ollama (`SAKSI_URL=http://localhost:11434/v1/chat/completions`) and tunnel to it so the phone gets HTTPS (needed for camera and location):

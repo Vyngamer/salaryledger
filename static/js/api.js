@@ -142,9 +142,11 @@
       return { type, amount: i.amount, rule: i.rule || rule, detail: detail || "" };
     });
     const flags = [...new Set((c.flags || []).map((f) => (typeof f === "string" ? f : FLAG[f.kind] || f.kind)))];
+    // The same flags with their numbers ({kind, days, minutes, amount, ...}), so the text can show them.
+    const flagData = (c.flags || []).map((f) => (typeof f === "string" ? { kind: FLAG[f] || f } : { ...f, kind: FLAG[f.kind] || f.kind }));
     const owed = c.owed ?? c.owed_total ?? 0;
     return { month: c.month || month, owed, status: STATUS[c.status] || c.status || (owed > 0.009 ? "short" : "paid_right"),
-      record: c.record || null, items, flags };
+      record: c.record || null, items, flags, flagData };
   }
   // The API already returns the payslip figures as the screen's list (payslip_id, figures, missing).
   function toPayslip(p) {
@@ -155,7 +157,8 @@
   // GET /api/workers/{id}/payslips lists every payslip; "Past checks" wants the newest check per month.
   function toHistory(list) {
     const byMonth = {};
-    (list || []).forEach((p) => { const c = toCheck(p.check, p.month); byMonth[p.month] = { month: p.month, status: c.status, owed: c.owed }; });
+    // payslip: the newest check of the month as the result screen reads it, so a past check can be opened again.
+    (list || []).forEach((p) => { const c = toCheck(p.check, p.month); byMonth[p.month] = { month: p.month, status: c.status, owed: c.owed, payslip: toPayslip(p), photo_path: p.photo_path || null }; });
     return Object.values(byMonth).sort((a, b) => b.month.localeCompare(a.month));
   }
   // Case number shown to the worker, e.g. SK-2026-0004 (the API's case id is a plain number).
@@ -292,6 +295,10 @@
     teamSaveGroup: (id, data) => call("POST /api/team/groups", () => http(id ? "PUT" : "POST", id ? `/api/team/groups/${id}` : "/api/team/groups", data), async () => data),
     // POST /api/team/groups/{id}/workers {worker_id}: move a worker into this group (and its site)
     teamMoveWorker: (groupId, workerId) => call("POST /api/team/groups/{id}/workers", () => http("POST", `/api/team/groups/${groupId}/workers`, { worker_id: workerId }), async () => ({ ok: true })),
+    // POST /api/team/workers/{id}/assign {group_id} | {supervisor_id} | {group_id: null} -> {ok, group | null, supervisor | null}
+    teamAssignWorker: (workerId, data) => call("POST /api/team/workers/{id}/assign", () => http("POST", `/api/team/workers/${workerId}/assign`, data), async () => ({ ok: true, group: null, supervisor: null })),
+    // GET /api/team/safety?lang= -> {lessons: [{id, icon, title}], workers: [{id, name, employee_no, trade, group, done: [{lesson, passed_at}], count, total, for_you}], total}
+    teamSafety: (lang) => call("GET /api/team/safety", () => http("GET", `/api/team/safety?lang=${lang || "en"}` + grp("&")), async () => ({ lessons: [], workers: [], total: 5 })),
     // POST /api/team/supervisors {name, phone} -> {id, name, employee_no, username, company_code}
     teamAddSupervisor: (data) => call("POST /api/team/supervisors", () => http("POST", "/api/team/supervisors", data), async () => ({ ...data, employee_no: "M00099", username: "m00099", company_code: "SBPL" })),
     // POST /api/team/supervisors/{id}/deploy {site_id}: the Site Supervisor and their whole group go to this site
@@ -406,17 +413,38 @@
       return r.blob();
     },
 
+    // POST /api/workers/{id}/evidence-pack {months?} -> {pack_id, code, fingerprint, url}
+    evidencePack: (workerId, months) => call("POST /api/workers/{id}/evidence-pack", () => http("POST", `/api/workers/${workerId}/evidence-pack`, months ? { months } : {}),
+      async () => { throw apiError("mock_only", "The evidence pack comes from the server's sealed record."); }),
+
+    // ----- claim deadline (deadline.py) -----
+    // GET /api/workers/{id}/claim-deadline -> {deadline, months_left, days_left, unit, month, rule, passed, passed_month, warn, left_on, source_checked}
+    claimDeadline: (workerId) => call("GET /api/workers/{id}/claim-deadline", () => http("GET", `/api/workers/${workerId}/claim-deadline`), async () => ({ deadline: null })),
+    // POST /api/workers/{id}/left-job {left_on: "YYYY-MM-DD" | null} -> {left_on, deadline}
+    leftJob: (workerId, leftOn) => call("POST /api/workers/{id}/left-job", () => http("POST", `/api/workers/${workerId}/left-job`, { left_on: leftOn }), async () => ({ left_on: leftOn, deadline: null })),
+
+    // ----- safety lessons (safety.py) -----
+    // GET /api/safety?lang= -> {lessons: [{id, icon, title, summary, points, quiz: [{q, options}], for_you}], courses: [{name, who}], records_url, report_url}
+    safetyLessons: (lang) => call("GET /api/safety", () => http("GET", `/api/safety?lang=${lang || "en"}`), async () => ({ lessons: [], courses: [] })),
+    // GET /api/workers/{id}/safety -> {done: [{lesson, score, total, passed_at}], total, for_you}
+    safetyProgress: (workerId) => call("GET /api/workers/{id}/safety", () => http("GET", `/api/workers/${workerId}/safety`), async () => ({ done: [], total: 5, for_you: [] })),
+    // POST /api/workers/{id}/safety {lesson, answers} -> {passed, correct, total, wrong: [question indexes], passed_at}
+    safetySubmit: (workerId, lesson, answers) => call("POST /api/workers/{id}/safety", () => http("POST", `/api/workers/${workerId}/safety`, { lesson, answers }),
+      async () => ({ passed: false, correct: 0, total: answers.length, wrong: answers.map((_, i) => i), passed_at: null })),
+
     // GET /api/workers/{id}/payslips -> [{month, status, owed}] for "Past checks" (newest check per month)
     payslipHistory: (workerId) => call("GET /api/workers/{id}/payslips",
       async () => toHistory(await http("GET", `/api/workers/${workerId}/payslips`)),
       async () => (await mockFile("payslip")).history),
 
-    // POST /api/payslips/{id}/raise {to: "director"|"caseworker", ngo?, message, attachments[]} (+ voice file,
-    // multipart) -> {sent_at, reply_due, status}
+    // POST /api/payslips/{id}/raise {to: "supervisor"|"caseworker", ngo?, message, attachments[], lang, share_photo}
+    // (+ voice file, multipart) -> {sent_at, reply_due, status}; a pay claim also gets {raise_id, stage,
+    // supervisor_due, manager_due}. Errors: not_underpaid (400), claim_open (409).
     raise: (payslipId, data, voice) => call("POST /api/payslips/{id}/raise", () => {
+      data = { ...data, share_photo: !!data.share_photo };
       if (!voice) return http("POST", `/api/payslips/${payslipId}/raise`, data);
       const f = new FormData();
-      Object.entries(data).forEach(([k, val]) => f.append(k, Array.isArray(val) ? val.join(",") : val ?? ""));
+      Object.entries(data).forEach(([k, val]) => f.append(k, Array.isArray(val) ? val.join(",") : typeof val === "boolean" ? String(val) : val ?? ""));
       f.append("voice", voice, "voice" + (voice.type.includes("mp4") ? ".m4a" : voice.type.includes("ogg") ? ".ogg" : ".webm"));
       return http("POST", `/api/payslips/${payslipId}/raise`, f);
     }, async () => {
@@ -425,6 +453,31 @@
       const sent = now(), due = new Date(sent + ":00"); due.setDate(due.getDate() + 7);
       return { status: "waiting", sent_at: sent, reply_due: due.toISOString().slice(0, 10) };
     }),
+
+    // ----- pay claims (claims.py): the worker's raise goes to their Site Supervisor (48 h), then the Site Manager -----
+    // GET /api/claims (staff) -> [{id, worker_id, worker_name, month, owed, stage, due, hours_left, sent_at, decided_at, pay_by}]
+    claimsList: () => call("GET /api/claims", () => http("GET", "/api/claims"), async () => []),
+    // GET /api/claims/{id} -> {id, worker_name, month, owed, stage, message, sent_at, supervisor, supervisor_due, manager_due,
+    //   due, hours_left, decided_at, decided_by, decision_note, reason, pay_by, share_photo, photo, check: {record, paid, items}}
+    claim: (id) => call("GET /api/claims/{id}", () => http("GET", `/api/claims/${encodeURIComponent(id)}`),
+      async () => { throw apiError("mock_only", "Pay claims come from the server."); }),
+    // POST /api/claims/{id}/answer {decision: approve|not_approved, pay_by?, note?} -> claim
+    claimAnswer: (id, data) => call("POST /api/claims/{id}/answer", () => http("POST", `/api/claims/${encodeURIComponent(id)}/answer`, data),
+      async () => { throw apiError("mock_only", "Pay claims come from the server."); }),
+    // POST /api/claims/{id}/withdraw (worker) -> claim
+    claimWithdraw: (id) => call("POST /api/claims/{id}/withdraw", () => http("POST", `/api/claims/${encodeURIComponent(id)}/withdraw`, {}),
+      async () => ({ id, stage: "withdrawn" })),
+    // GET /api/workers/{id}/notifications -> [{id, kind: claim_unsuccessful|claim_approved, raise_id, read_at, month, owed, ...}]
+    notifications: (workerId) => call("GET /api/workers/{id}/notifications", () => http("GET", `/api/workers/${workerId}/notifications`, null, 10000), async () => []),
+    // POST /api/notifications/{id}/read
+    notificationRead: (id) => call("POST /api/notifications/{id}/read", () => http("POST", `/api/notifications/${encodeURIComponent(id)}/read`, {}), async () => ({ ok: true })),
+    // Web push: GET /api/push/key -> {key, enabled}; POST /api/push/subscribe {endpoint, keys}; POST /api/push/unsubscribe {endpoint}
+    pushKey: () => call("GET /api/push/key", () => http("GET", "/api/push/key", null, 8000), async () => ({ key: null, enabled: false })),
+    pushSubscribe: (sub) => call("POST /api/push/subscribe", () => http("POST", "/api/push/subscribe", sub), async () => ({ ok: true, push: false })),
+    pushUnsubscribe: (endpoint) => call("POST /api/push/unsubscribe", () => http("POST", "/api/push/unsubscribe", { endpoint }), async () => ({ ok: true })),
+    // GET /api/help/contacts (public) -> {contacts: [{id, name, short, tel?, wa?, web?, show, key, hours, kind: help|emergency}], checked, tadm_claim_form}
+    helpContacts: () => call("GET /api/help/contacts", () => http("GET", "/api/help/contacts", null, 10000),
+      async () => ({ contacts: [], checked: null, tadm_claim_form: null })),
 
     // POST /api/shifts/{id}/voice (audio, language) -> { text, english, facts }. Screen comes on Day 2.
     voice: (shiftId, audio, language) => call("POST /api/shifts/{id}/voice", () => {

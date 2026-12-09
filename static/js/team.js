@@ -86,13 +86,105 @@ window.Team = (function () {
   window.addEventListener("hashchange", stopLive);
   window.addEventListener("hashchange", () => window.SaksiMap?.clear());
 
+  // ---------- Pay claims (claims.py): the Site Supervisor has 48 h, then the Site Manager 5 days ----------
+  const money = (n) => S().money(n ?? 0);
+  const monthLbl = (ym) => (ym ? S().fmtDate(new Date(ym + "-01T00:00"), { month: "long", year: "numeric" }) : "");
+  const OPEN_STAGES = ["supervisor", "manager"];
+  const stageLbl = (st) => ({ supervisor: t("role_manager"), manager: t("role_boss"), approved: t("tm_claim_st_approved"),
+    unsuccessful: t("tm_claim_not_approved"), withdrawn: t("tm_claim_st_withdrawn") }[st] || st);
+  const stageTag = (st) => ({ approved: "green", unsuccessful: "red", withdrawn: "grey" }[st] || "amber");
+  const canAnswer = (c) => (c.stage === "supervisor" && profile().role === "manager") || (c.stage === "manager" && profile().role === "boss");
+  function claimsCard(C) {
+    if (!C || !C.length) return "";
+    const open = C.filter((c) => OPEN_STAGES.includes(c.stage)).length;
+    return `<div class="card tm-claims"><div class="row between"><b>${t("tm_claims_title")}</b><span class="tag ${open ? "amber" : "grey"}">${open}</span></div>
+      ${C.map((c) => `<button class="tm-claim-row" data-claim="${esc(c.id)}"><div style="flex:1;min-width:0"><b>${esc(c.worker_name)}</b>
+        <div class="tiny">${esc(monthLbl(c.month))} · ${money(c.owed)}</div></div>
+        ${OPEN_STAGES.includes(c.stage) ? (c.hours_left != null ? `<span class="tag ${c.hours_left < 12 ? "red" : "amber"}">${t("tm_claim_left", { h: esc(c.hours_left) })}</span>` : "")
+          : `<span class="tag ${stageTag(c.stage)}">${esc(stageLbl(c.stage))}</span>`}<span class="muted">›</span></button>`).join("")}</div>`;
+  }
+  function bindClaims(after) {
+    document.querySelectorAll("[data-claim]").forEach((b) => b.onclick = () => claimSheet(b.dataset.claim, after));
+  }
+  // One claim: the payslip against the worker's record (no rates or basic salary: the server leaves them out),
+  // what is owed, the worker's message and the payslip photo if they shared it. Approve with a pay-by date, or
+  // not approved with a reason the worker will see.
+  const ITEM_LBL = { unpaid_overtime: "fig_ot_pay", unpaid_rest_day: "ps_rest_pay", unpaid_public_holiday: "ps_ph_pay" };
+  async function claimSheet(id, after) {
+    let c;
+    try { c = await API.claim(id); } catch (e) { S().toast(S().errText(e)); return; }
+    const rec = c.check?.record || {}, paid = c.check?.paid || {}, items = c.check?.items || [];
+    const hrsF = (v) => `${v}h`;
+    const rows = [["fig_ot_hours", "ot_hours", hrsF], ["fig_ot_pay", "ot_pay", money], ["ps_rest_pay", "rest_day_pay", money], ["ps_ph_pay", "ph_pay", money], ["total", "total", money]]
+      .filter(([, k]) => rec[k] != null || paid[k] != null);
+    const open = OPEN_STAGES.includes(c.stage), answer = open && canAnswer(c);
+    const today = API.today(), max = new Date(today + "T12:00"); max.setDate(max.getDate() + 14);
+    const maxDay = `${max.getFullYear()}-${String(max.getMonth() + 1).padStart(2, "0")}-${String(max.getDate()).padStart(2, "0")}`;
+    S().sheet(`<h2>${esc(c.worker_name)}${c.employee_no ? ` <span class="tiny">(${esc(c.employee_no)})</span>` : ""}</h2>
+      <p class="small">${esc(monthLbl(c.month))} · <b>${money(c.owed)}</b></p>
+      <p class="tiny"><span class="tag ${stageTag(c.stage)}">${esc(stageLbl(c.stage))}</span>${open && c.hours_left != null ? ` ${t("tm_claim_left", { h: esc(c.hours_left) })}` : ""}
+        ${!open && c.decided_by ? ` · ${esc(c.decided_by)}` : ""}${c.stage === "approved" && c.pay_by ? ` · ${t("tm_claim_pay_by")} ${esc(dayLbl(c.pay_by))}` : ""}</p>
+      ${!open && c.decision_note ? `<p class="small">“${esc(c.decision_note)}”</p>` : ""}
+      ${rows.length ? `<div class="card ps-cmp"><div class="r hd"><span></span><span>${t("ps_col_payslip")}</span><span>${t("ps_col_record")}</span></div>
+        ${rows.map(([l, k, f]) => { const diff = Math.abs((paid[k] ?? 0) - (rec[k] ?? 0)) > 0.009 && paid[k] != null; return `<div class="r ${diff ? "diff" : ""}"><span>${t(l)}</span><span>${paid[k] == null ? "—" : f(paid[k])}</span><b>${rec[k] == null ? "—" : f(rec[k])}</b></div>`; }).join("")}</div>` : ""}
+      ${items.length ? `<div class="card sum">${items.map((i) => `<div class="r"><span>${esc(ITEM_LBL[i.kind] ? t(ITEM_LBL[i.kind]) : i.kind)}</span><b>${money(i.amount)}</b></div>`).join("")}
+        <div class="r total"><b>${t("total")}</b><b>${money(c.owed)}</b></div></div>` : ""}
+      ${c.message ? `<div class="card tm-say worker"><div class="tiny cap">${t("tm_claim_msg_lbl", { name: esc(first(c.worker_name)) })}</div><p class="small" style="white-space:pre-line">${esc(c.message)}</p></div>` : ""}
+      ${c.photo ? `<img src="${esc(c.photo)}" alt="" style="width:100%;border-radius:12px">` : ""}
+      <p class="tiny muted">${t("tm_record_note")}</p>
+      ${answer ? `
+      <div class="tm-two" id="clBtns"><button class="btn primary sm" id="clYes">${t("tm_claim_approve")}</button><button class="btn white sm" id="clNo">${t("tm_claim_not_approved")}</button></div>
+      <div class="tm-claim-form" id="clYesF" hidden>
+        <label class="small"><b>${t("tm_claim_pay_by")}</b><input type="date" id="clDate" class="tm-in" min="${today}" max="${maxDay}" value="${today}"></label>
+        <button class="btn primary" id="clYesGo">${t("tm_claim_approve")}</button></div>
+      <div class="tm-claim-form" id="clNoF" hidden>
+        <label class="small"><b>${t("tm_claim_reason")} *</b><textarea id="clNote" class="tm-in" rows="3" maxlength="500"></textarea></label>
+        ${c.stage === "supervisor" ? `<div class="tm-amber">${t("tm_claim_goes_up")}</div>` : ""}
+        <button class="btn primary" id="clNoGo">${t("tm_claim_not_approved")}</button></div>` : ""}
+      <button class="btn white" id="clX">${t("close")}</button>`, (el, close) => {
+      $("#clX", el).onclick = close;
+      if (!answer) return;
+      const show = (which) => { $("#clYesF", el).hidden = which !== "yes"; $("#clNoF", el).hidden = which !== "no";
+        $("#clYes", el).classList.toggle("primary", which !== "no"); $("#clYes", el).classList.toggle("white", which === "no");
+        $("#clNo", el).classList.toggle("primary", which === "no"); $("#clNo", el).classList.toggle("white", which !== "no"); };
+      $("#clYes", el).onclick = () => show("yes");
+      $("#clNo", el).onclick = () => { show("no"); $("#clNote", el).focus(); };
+      const send = async (btn, data, label) => {
+        btn.innerHTML = `<div class="spinner"></div>`;
+        try {
+          await API.claimAnswer(c.id, data);
+          close(); S().toast(t("tm_claim_answered", { name: first(c.worker_name) }), 3500); after ? after() : S().route();
+        } catch (e) {
+          btn.textContent = label;
+          if (e.status === 409) { close(); S().toast(S().errText(e), 4000); after ? after() : S().route(); return; }
+          if (["pay_by_required", "pay_by_range"].includes(e.code)) $("#clDate", el).classList.add("bad");
+          if (e.code === "reason_required") $("#clNote", el).classList.add("bad");
+          S().toast(S().errText(e));
+        }
+      };
+      $("#clYesGo", el).onclick = (e) => {
+        const v = $("#clDate", el).value;
+        const bad = !v || v < today || v > maxDay;
+        $("#clDate", el).classList.toggle("bad", bad);
+        if (!bad) send(e.currentTarget, { decision: "approve", pay_by: v }, t("tm_claim_approve"));
+      };
+      $("#clNoGo", el).onclick = (e) => {
+        const note = $("#clNote", el).value.trim();
+        $("#clNote", el).classList.toggle("bad", !note);
+        if (note) send(e.currentTarget, { decision: "not_approved", note }, t("tm_claim_not_approved"));
+      };
+    });
+  }
+
   // ---------- Manager · Today's check-ins (a list only: the app never tracks workers between check-in and out) ----------
   async function live() {
     const h = await head(t("tm_live"), "", "live");
-    const L = await API.teamLive();
+    // Pay claims waiting for this Site Supervisor (not for the Site Manager looking at a group: theirs are on Overview).
+    const [L, C] = await Promise.all([API.teamLive(), profile().role === "manager" ? API.claimsList().catch(() => []) : Promise.resolve([])]);
     const c = { on_site: 0, away: 0, out: 0, not_in: 0 };
     L.workers.forEach((w) => c[w.state]++);
     paint(`${h}
+      ${claimsCard(C)}
       <p class="small muted tm-sub">${esc(L.site.name)} · ${t("tm_updates", { s: 20 })}<br>📍 ${t("tm_loc_only")}</p>
       <div class="tm-tiles four">${["on_site", "away", "out", "not_in"].map((k) => `<div class="tm-tile"><button class="tm-info" data-info="${k}" aria-label="${t("tm_info_label", { what: t("tm_st_" + k) })}">i</button><span class="tiny">${t("tm_st_" + k)}</span><b class="${k === "on_site" ? "green" : k === "away" ? "red" : k === "not_in" ? "amber" : ""}">${c[k]}</b></div>`).join("")}</div>
       <div id="liveBody">${L.workers.map(workerCard).join("")}</div>`);
@@ -104,6 +196,7 @@ window.Team = (function () {
         (el, close) => { el.querySelector("#infoOk").onclick = close; });
     });
     bindWorkerCards(L);
+    bindClaims(live);
     stopLive();
     liveTimer = setInterval(() => { if (location.hash === "#live" && !document.querySelector(".sheet-bg")) live(); else stopLive(); }, 20000);
   }
@@ -111,12 +204,20 @@ window.Team = (function () {
   // (camera not working). The manager is told a voice note exists, never what it says.
   const proofBadge = (w) => w.proof === "voice" ? `<span class="tm-voice" title="${t("tm_proof_voice")}" aria-label="${t("tm_proof_voice")}">${ICON.mic}</span>`
     : w.selfie ? `<span class="tm-selfie"></span>` : "";
+  // Against the work hours sealed at check-in, with the buffer (team.py / db.schedule_marks). Labels only:
+  // Saksi never docks pay for being late.
+  function timeChips(w) {
+    if (!w.start || !w.sched_start) return "";
+    const late = w.late_min ? `<span class="tag amber">${t("tm_late_min", { min: w.late_min })}</span>` : `<span class="tag grey">${t("tm_on_time")}</span>`;
+    return late + (w.end && w.early_min ? ` <span class="tag amber">${t("tm_left_early", { min: w.early_min })}</span>` : "");
+  }
   function workerCard(w) {
     const open = w.state === "on_site" || w.state === "away";
     const stTag = { on_site: "green", away: "red", out: "grey", not_in: "amber" }[w.state];
     const line = w.state === "not_in" ? t("tm_not_in_line") : w.state === "out" ? `${t("tm_in")} ${hhmm(w.start)} · ${t("tm_out")} ${hhmm(w.end)}` : `${t("tm_in")} ${hhmm(w.start)} · ${dur(minsBetween(w.start, w.now))}`;
     return `<div class="card tm-w ${w.state === "away" ? "alert" : ""}" data-w="${w.id}">
       <div class="row">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${line}</div></div>${proofBadge(w)}</div>
+      ${timeChips(w) ? `<div class="row" style="gap:6px;margin:6px 0 0">${timeChips(w)}</div>` : ""}
       <div class="row between tm-w-st"><span><span class="tag ${stTag}">${t(w.day_pass ? "tm_st_daypass" : "tm_st_" + w.state, { site: esc(w.day_pass || "") })}</span>
         <span class="tiny">${w.state === "away" ? t("tm_from_site", { km: w.distance_km }) : w.state === "on_site" ? t("tm_from_centre", { m: w.distance_m }) : w.state === "out" ? dur(w.worked_min) : t("tm_no_checkin")}${w.end_set_by === "manager" ? " · " + t("tm_by_you") : ""}</span></span>
         ${open ? `<button class="btn sm ${w.state === "away" ? "primary" : "white"}" data-help="${w.id}">${t("tm_help_out")}</button>` : ""}</div>
@@ -130,21 +231,46 @@ window.Team = (function () {
   // A worker's day, from a card or "Open record" / "Open worker".
   async function workerSheet(w, L) {
     if (!w) return;
-    const rec = await API.teamWorker(w.id);
+    const [rec, sf] = await Promise.all([API.teamWorker(w.id), API.safetyProgress(w.id).catch(() => null)]);
+    const boss = profile().role === "boss";
     S().sheet(`<div class="row">${avatar(w)}<div style="flex:1"><h2>${esc(w.name)}</h2><p class="tiny">${esc(rec.site || "")}</p></div></div>
       <div class="card sum">
         <div class="r"><span>${t("tm_today")}</span><b>${w.start ? `${hhmm(w.start)} – ${w.end ? hhmm(w.end) : t("now")}` : t("tm_no_checkin")}</b></div>
+        ${timeChips(w) ? `<div class="r"><span>${t("tm_hours_title")}${w.sched_start ? ` · ${esc(w.sched_start)}–${esc(w.sched_end || "")}` : ""}</span><span>${timeChips(w)}</span></div>` : ""}
         <div class="r"><span>${t("location")}</span><b>${w.state === "away" ? t("tm_from_site", { km: w.distance_km }) : w.state === "on_site" ? t("tm_st_on_site") : "—"}</b></div>
         <div class="r"><span>${t("tm_ot_month")}</span><b class="${rec.ot_month >= 64 ? "amber" : ""}">${rec.ot_month}h / 72h</b></div>
         <div class="r"><span>${t("tm_to_confirm")}</span><b>${rec.to_confirm}</b></div>
+        ${sf ? `<div class="r"><span>🦺 ${t("tm_safety")}</span><b class="${sf.done.length >= sf.total ? "green" : "amber"}">${sf.done.length}/${sf.total}</b></div>` : ""}
       </div>
       ${w.voice ? `<p class="small">${ICON.mic} “${esc(w.voice)}”</p>` : ""}
       <p class="tiny muted">${t("tm_record_note")}</p>
       ${(w.state === "on_site" || w.state === "away") ? `<button class="btn primary" id="wsHelp">${t("tm_help_out")}</button>` : ""}
+      ${boss ? `<button class="btn white" id="wsGroup">${t("tm_change_group")}</button>` : ""}
       <button class="btn white" id="wsClose">${t("close")}</button>`, (el, close) => {
       $("#wsClose", el).onclick = close;
       $("#wsHelp", el)?.addEventListener("click", () => { close(); helpCheckout(w, L); });
+      // Site Manager only: put this worker in another group, under another Site Supervisor, or in no group.
+      // Load the groups first, then swap sheets in one go: closing a sheet goes Back in history a moment later,
+      // which would also close a sheet opened after waiting for the network.
+      $("#wsGroup", el)?.addEventListener("click", async (e) => {
+        const b = e.currentTarget; b.innerHTML = `<div class="spinner dark"></div>`;
+        let G;
+        try { G = await API.teamGroups(); } catch (err) { S().toast(S().errText(err)); b.textContent = t("tm_change_group"); return; }
+        const all = [...G.unassigned, ...G.groups.flatMap((g) => g.workers.map((x) => ({ ...x, group: g })))];
+        close();
+        assignSheet(all.find((x) => x.id === w.id) || { id: w.id, name: w.name }, G, () => S().route());
+      });
     });
+  }
+
+  // Safety lessons a worker passed in the Saksi app (not official certificates), from My group.
+  function safetySheet(x, lessons) {
+    const done = new Map((x.done || []).map((d) => [d.lesson, d]));
+    S().sheet(`<h2>${t("tm_safety_title", { name: esc(first(x.name)) })}</h2>
+      <div class="card sum">${lessons.map((l) => `<div class="r"><span>${esc(l.icon)} ${esc(l.title)}</span>${done.has(l.id)
+        ? `<span class="tag green">✓ ${esc(dayLbl(done.get(l.id).passed_at))}</span>` : `<span class="tag ${x.for_you?.includes(l.id) ? "amber" : "grey"}">${t("tm_safety_none")}</span>`}</div>`).join("")}</div>
+      <p class="tiny muted">${t("tm_safety_note")}</p>
+      <button class="btn white" id="sfX">${t("close")}</button>`, (el, close) => { $("#sfX", el).onclick = close; });
   }
 
   // Help <name> check out: finish time, reason, note, "I spoke to the worker". Stays pending for the worker.
@@ -192,7 +318,8 @@ window.Team = (function () {
     const p = a.p, name = first(a.worker_name);
     if (!p || t("tm_al_" + a.kind) === "tm_al_" + a.kind) return [a.title, a.sub];
     const day = p.date ? (p.date === API.today() ? t("tm_today") : dayLbl(p.date)) : "";
-    const v = { ...p, name, day, dur: p.min != null ? dur(p.min) : "", reason: p.reason ? t("tm_reason_" + p.reason) : "" };
+    const v = { ...p, name, day, dur: p.min != null ? dur(p.min) : "", reason: p.reason ? t("tm_reason_" + p.reason) : "",
+      month: p.month ? monthLbl(p.month) : "" };
     const sub = { away: `${day} ${p.time || ""}`, notin: t("tm_no_checkin") }[a.kind] ?? t("tm_al_" + a.kind + "_sub", v);
     return [t("tm_al_" + a.kind, v), sub];
   }
@@ -211,7 +338,10 @@ window.Team = (function () {
     document.querySelectorAll(".tm-filters button").forEach((b) => b.onclick = () => { alertFilter = b.dataset.f; alerts(boss); });
     document.querySelectorAll("[data-d]").forEach((b) => b.onclick = async () => { await API.teamDismiss(b.dataset.d); alerts(boss); });
     document.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
-      const a = A.find((x) => x.id === b.dataset.a), L = await API.teamLive();
+      const a = A.find((x) => x.id === b.dataset.a);
+      // A pay claim (kind "claim" for the Site Supervisor, "pay" for the Site Manager): open the claim itself.
+      if (a.raise_id && (a.action === "claim" || a.kind === "claim")) return claimSheet(a.raise_id, () => alerts(boss));
+      const L = await API.teamLive();
       const w = L.workers.find((x) => x.id === a.worker_id);
       if (a.action === "review") { location.hash = "#dispute?" + a.dispute_id; return; }
       if (a.action === "help_out") return helpCheckout(w, L, () => alerts(boss));
@@ -506,9 +636,10 @@ window.Team = (function () {
   const hrs = (h) => `${Math.round(h || 0).toLocaleString()}h`;
   async function team() {
     const h = await head(t("tm_overview"), "", "team");
-    const O = await API.teamOverview();
+    const [O, C] = await Promise.all([API.teamOverview(), API.claimsList().catch(() => [])]);
     const groups = O.groups || O.managers.map((m) => ({ ...m, name: m.group || m.name, supervisor: { id: m.id, name: m.name } }));
     paint(`${h}
+      ${claimsCard(C)}
       <p class="small muted tm-sub">${t("tm_counts", { m: O.supervisors_total ?? groups.length, g: groups.length, w: O.workers_total })}</p>
       <div class="tm-tiles two">
         <div class="tm-tile"><span class="tiny">${t("tm_on_site_now")}</span><b class="green">${O.on_site} ${t("tm_of")} ${O.workers_total}</b></div>
@@ -524,6 +655,7 @@ window.Team = (function () {
         <div class="tm-stats">${[["on_site", "tm_st_on_site"], ["to_confirm", "tm_to_confirm"], ["no_reply", "tm_no_reply"], ["disputes", "tm_disputes"]].map(([k, l]) => `<div><b class="${k === "on_site" ? "green" : k === "to_confirm" && m[k] ? "amber" : k === "disputes" && m[k] ? "red" : ""}">${m[k]}</b><span class="tiny">${t(l)}</span></div>`).join("")}</div>
         ${m.hours_month != null ? `<p class="tiny muted" style="margin-top:6px">${t("tm_month_line", { h: hrs(m.hours_month), ot: hrs(m.ot_month) })}</p>` : ""}
       </div>`).join("")}`);
+    bindClaims(team);
     // A group card opens that group's Today's check-ins (the Site Supervisor's screens, for this group only).
     document.querySelectorAll(".tm-mgr").forEach((c) => c.onclick = () => {
       localStorage.setItem("saksi.teamView", "manager");
@@ -535,12 +667,16 @@ window.Team = (function () {
   // ---------- Site Supervisor · My group (read only: only the Site Manager moves workers or changes sites) ----------
   async function group() {
     const h = await head(t("tm_my_group"), "", "group");
-    const G = await API.teamGroups();
+    const [G, SF] = await Promise.all([API.teamGroups(), API.teamSafety(S().lang).catch(() => null)]);
+    const sf = new Map((SF?.workers || []).map((x) => [x.id, x]));
+    const sfTag = (x) => x ? `<span class="tag ${x.count >= x.total ? "green" : "amber"}">🦺 ${x.count}/${x.total}</span>` : "";
     paint(`${h}${G.groups.length ? G.groups.map((g) => `
       <div class="card"><div class="row"><span class="tm-site-ic">${ICON.team}</span><div style="flex:1"><b>${esc(g.name)}</b><div class="tiny">${esc(g.site?.name || "—")}${g.site?.address ? ` · ${esc(g.site.address)}` : ""}</div></div><span class="tag green">${t(g.size === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: g.size })}</span></div></div>
-      <div class="card tm-gl">${g.workers.map((w) => `<div class="tm-gw">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${esc(w.employee_no || "")}${w.trade ? ` · ${esc(w.trade)}` : ""}</div></div></div>`).join("")}</div>`).join("")
+      <div class="card tm-gl">${g.workers.map((w) => `<button class="tm-gw sf-row" data-sf="${w.id}">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${esc(w.employee_no || "")}${w.trade ? ` · ${esc(w.trade)}` : ""}</div></div>${sfTag(sf.get(w.id))}</button>`).join("")}</div>`).join("")
       : `<div class="empty"><p class="muted">${t("tm_no_group")}</p></div>`}
+      ${SF ? `<p class="tiny muted">🦺 ${t("tm_safety_note")}</p>` : ""}
       <p class="tiny muted">${t("tm_group_note")}</p>`);
+    document.querySelectorAll("[data-sf]").forEach((b) => b.onclick = () => { const x = sf.get(Number(b.dataset.sf)); if (x) safetySheet(x, SF.lessons); });
   }
 
   // ---------- Site Manager · Groups: who is in which group, its Site Supervisor and site; move a worker ----------
@@ -555,30 +691,79 @@ window.Team = (function () {
         <div class="row"><div style="flex:1"><b>${esc(g.name)}</b><div class="tiny">${t("role_manager")}: <b>${esc(g.supervisor?.name || t("tm_no_supervisor"))}</b>${g.supervisor?.employee_no ? ` (${esc(g.supervisor.employee_no)})` : ""}<br>${t("tm_site")}: ${esc(g.site?.name || "—")}</div></div>
           <span class="tag ${g.size === size ? "green" : "amber"}">${g.size}/${size}</span></div>
         <div class="tm-chips-w">${g.workers.map(wcard).join("") || `<span class="tiny muted">${t("tm_no_workers")}</span>`}</div>
-        <div class="row" style="gap:8px">${g.supervisor ? `<button class="btn primary sm" data-dep="${g.supervisor.id}" data-site="${g.site?.id || ""}">${t("tm_deploy_btn_short")}</button>` : ""}<button class="btn white sm tm-edit" data-eg="${g.id}">${t("tm_edit")}</button></div></div>`).join("")}
+        <div class="row" style="gap:8px;flex-wrap:wrap">${g.supervisor ? `<button class="btn primary sm" data-dep="${g.supervisor.id}" data-site="${g.site?.id || ""}">${t("tm_deploy_btn_short")}</button>` : ""}<button class="btn white sm" data-as="${g.id}">${t("tm_assign_sup_btn")}</button><button class="btn white sm tm-edit" data-eg="${g.id}">${t("tm_edit")}</button></div></div>`).join("")}
       <div class="tm-two"><button class="btn white sm" id="addGroup">+ ${t("tm_add_group")}</button><button class="btn white sm" id="addSup">+ ${t("tm_add_supervisor")}</button></div>
       <p class="tiny muted">${t("tm_move_hint")}</p>`);
     $("#tmAct").innerHTML = "";
     const all = [...G.unassigned, ...G.groups.flatMap((g) => g.workers.map((w) => ({ ...w, group: g })))];
-    document.querySelectorAll("[data-mv]").forEach((b) => b.onclick = () => moveSheet(all.find((w) => String(w.id) === b.dataset.mv), G));
+    document.querySelectorAll("[data-mv]").forEach((b) => b.onclick = () => assignSheet(all.find((w) => String(w.id) === b.dataset.mv), G));
     document.querySelectorAll("[data-eg]").forEach((b) => b.onclick = () => groupSheet(G.groups.find((g) => String(g.id) === b.dataset.eg), G));
+    document.querySelectorAll("[data-as]").forEach((b) => b.onclick = () => supAssignSheet(G.groups.find((g) => String(g.id) === b.dataset.as), G));
     $("#addGroup").onclick = () => groupSheet(null, G);
     document.querySelectorAll("[data-dep]").forEach((b) => b.onclick = async () => deploySheet(await API.teamSites(), Number(b.dataset.site) || null, Number(b.dataset.dep)));
     $("#addSup").onclick = () => supervisorSheet();
   }
-  function moveSheet(w, G) {
+  // Assign a worker: into a group, to a Site Supervisor (their group; the smallest if they run several),
+  // or out of every group. The worker's past record stays as it is.
+  function assignSheet(w, G, after) {
     if (!w) return;
     const size = G.group_size || 10;
-    S().sheet(`<h2>${t("tm_move_title", { name: esc(first(w.name)) })}</h2>
+    const others = G.groups.filter((g) => g.id !== w.group?.id);
+    const sups = G.supervisors.filter((s) => s.groups.length && !(s.groups.length === 1 && s.groups[0] === w.group?.id));
+    let mode = "group";
+    S().sheet(`<h2>${t("tm_assign_title", { name: esc(first(w.name)) })}</h2>
       <p class="tiny">${esc(w.name)}${w.employee_no ? ` · ${esc(w.employee_no)}` : ""} · ${w.group ? t("tm_now_in", { group: esc(w.group.name) }) : t("tm_in_no_group")}</p>
-      <label class="small"><b>${t("tm_move_to")}</b><select id="mg" class="tm-in">${G.groups.filter((g) => g.id !== w.group?.id).map((g) => `<option value="${g.id}">${esc(g.name)} · ${esc(g.supervisor?.name || "—")} · ${esc(g.site?.name || "—")} (${g.size}/${size})</option>`).join("")}</select></label>
-      <div class="tm-amber">${t("tm_move_note")}</div>
+      ${sups.length ? `<div class="tm-seg" id="am"><button data-m="group" class="on">${t("tm_assign_by_group")}</button><button data-m="sup">${t("tm_assign_by_sup")}</button></div>` : ""}
+      <label class="small" id="amG"><b>${t("tm_move_to")}</b><select id="mg" class="tm-in">${others.map((g) => `<option value="${g.id}">${esc(g.name)} · ${esc(g.supervisor?.name || "—")} · ${esc(g.site?.name || "—")} (${g.size}/${size})</option>`).join("")}${w.group ? `<option value="none">${t("tm_no_group_opt")}</option>` : ""}</select></label>
+      <label class="small" id="amS" hidden><b>${t("role_manager")}</b><select id="ms" class="tm-in">${sups.map((s) => `<option value="${s.id}">${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""} · ${esc(s.site?.name || "—")}</option>`).join("")}</select></label>
+      <div class="tm-amber" id="amNote"></div>
       <button class="btn primary" id="mvGo">${t("tm_move_btn")}</button>`, (el, close) => {
-      $("#mvGo", el).onclick = async () => {
-        const gid = Number($("#mg", el).value), g = G.groups.find((x) => x.id === gid);
-        $("#mvGo", el).innerHTML = `<div class="spinner"></div>`;
-        try { await API.teamMoveWorker(gid, w.id); close(); S().toast(t("tm_moved", { name: first(w.name), group: g.name })); groups(); }
-        catch (e) { S().toast(S().errText(e)); $("#mvGo", el).textContent = t("tm_move_btn"); }
+      const gSel = $("#mg", el), sSel = $("#ms", el), note = $("#amNote", el), go = $("#mvGo", el);
+      const paint = () => {
+        $("#amG", el).hidden = mode !== "group"; $("#amS", el).hidden = mode !== "sup";
+        el.querySelectorAll("#am button").forEach((b) => b.classList.toggle("on", b.dataset.m === mode));
+        const s = G.supervisors.find((x) => String(x.id) === sSel.value);
+        note.textContent = mode === "sup" ? (s && s.groups.length > 1 ? t("tm_assign_sup_many", { name: s.name, n: s.groups.length }) : t("tm_assign_sup_note"))
+          : gSel.value === "none" ? t("tm_assign_none_note") : t("tm_move_note");
+        go.disabled = mode === "group" ? !gSel.value : !sSel.value;
+      };
+      $("#am", el)?.addEventListener("click", (e) => { const b = e.target.closest("[data-m]"); if (!b) return; mode = b.dataset.m; paint(); });
+      gSel.onchange = paint; sSel.onchange = paint;
+      paint();
+      go.onclick = async () => {
+        const data = mode === "sup" ? { supervisor_id: Number(sSel.value) } : gSel.value === "none" ? { group_id: null } : { group_id: Number(gSel.value) };
+        go.innerHTML = `<div class="spinner"></div>`;
+        try {
+          const r = await API.teamAssignWorker(w.id, data);
+          close();
+          S().toast(r.group ? t("tm_moved", { name: first(w.name), group: r.group.name }) : t("tm_unassigned_done", { name: first(w.name) }));
+          after ? after() : groups();
+        } catch (e) { S().toast(S().errText(e)); go.textContent = t("tm_move_btn"); }
+      };
+    });
+  }
+  // Give a group its Site Supervisor (or none). Warns when the old one is left with no group, and when the new
+  // one's other groups will move to this group's site (a Site Supervisor is at one site).
+  function supAssignSheet(g, G) {
+    if (!g) return;
+    S().sheet(`<h2>${t("tm_assign_sup_title", { group: esc(g.name) })}</h2>
+      <label class="small"><b>${t("role_manager")}</b><select id="ss" class="tm-in"><option value="">${t("tm_sup_none_opt")}</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}${s.site ? ` · ${esc(s.site.name)}` : ""}</option>`).join("")}</select></label>
+      <div class="tm-amber" id="ssNote" hidden></div>
+      <button class="btn primary" id="ssGo">${t("tm_save_group")}</button>`, (el, close) => {
+      const sel = $("#ss", el), note = $("#ssNote", el), go = $("#ssGo", el);
+      const warn = () => {
+        const sid = sel.value ? Number(sel.value) : null, lines = [];
+        const old = g.supervisor && g.supervisor.id !== sid ? G.supervisors.find((s) => s.id === g.supervisor.id) : null;
+        if (old && !old.groups.some((id) => id !== g.id)) lines.push(t("tm_sup_left_alone", { name: esc(old.name) }));
+        const nu = sid && sid !== g.supervisor?.id ? G.supervisors.find((s) => s.id === sid) : null;
+        if (nu && g.site && nu.site && nu.site.id !== g.site.id && nu.groups.some((id) => id !== g.id)) lines.push(t("tm_sup_moves", { name: esc(nu.name), site: esc(g.site.name) }));
+        note.innerHTML = lines.join("<br>"); note.hidden = !lines.length;
+      };
+      sel.onchange = warn; warn();
+      go.onclick = async () => {
+        go.innerHTML = `<div class="spinner"></div>`;
+        try { await API.teamSaveGroup(g.id, { supervisor_id: sel.value ? Number(sel.value) : null }); close(); S().toast(t("tm_group_saved", { group: g.name })); groups(); }
+        catch (e) { S().toast(S().errText(e)); go.textContent = t("tm_save_group"); }
       };
     });
   }
@@ -587,11 +772,19 @@ window.Team = (function () {
       <label class="small"><b>${t("tm_group_name")}</b><input id="gn" class="tm-in" maxlength="40" value="${esc(g?.name || "")}" placeholder="Group F"></label>
       <label class="small"><b>${t("role_manager")}</b><select id="gs" class="tm-in"><option value="">—</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g?.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}${s.groups.length && !s.groups.includes(g?.id) ? ` · ${t("tm_has_group")}` : ""}</option>`).join("")}</select></label>
       <p class="tiny muted">${t("tm_site")}: <b>${esc(g?.site?.name || "—")}</b>. ${t("tm_group_site_note")}</p>
+      <div><div class="small"><b>${t("tm_hours_title")}</b></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <label class="small" style="flex:1">${t("tm_hours_start")}<input type="time" id="hs" class="tm-in" value="${esc(g?.work_start || "")}"></label>
+          <label class="small" style="flex:1">${t("tm_hours_end")}<input type="time" id="he" class="tm-in" value="${esc(g?.work_end || "")}"></label>
+          <label class="small" style="flex:1">${t("tm_hours_end_sat")}<input type="time" id="hsat" class="tm-in" value="${esc(g?.work_end_sat || "")}"></label>
+        </div>
+        <p class="tiny muted">${t("tm_hours_default", { start: esc(G.defaults?.start || "08:00"), end: esc(G.defaults?.end || "17:00") })}<br>${t("tm_hours_help", { n: G.defaults?.buffer_min ?? 15 })}</p></div>
       <button class="btn primary" id="gGo">${t("tm_save_group")}</button>`, (el, close) => {
       $("#gGo", el).onclick = async () => {
         const name = $("#gn", el).value.trim();
         if (!name) { $("#gn", el).classList.add("bad"); return; }
-        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null };
+        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null,
+          work_start: $("#hs", el).value || null, work_end: $("#he", el).value || null, work_end_sat: $("#hsat", el).value || null };
         try { await API.teamSaveGroup(g?.id, data); close(); S().toast(t("tm_group_saved", { group: name })); groups(); }
         catch (e) { S().toast(S().errText(e)); }
       };

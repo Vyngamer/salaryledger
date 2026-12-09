@@ -35,8 +35,10 @@ LOCATION_TEXT = {
 }
 SET_BY_TEXT = {"device": "Check-out on the phone", "worker": "Added by the worker",
                "manager": "Added by the Site Supervisor"}
+# New columns go at the end, so spreadsheets made from older exports keep their column positions.
 CSV_COLUMNS = ["date", "day", "start", "end", "break_min", "hours", "ot_hours", "rest_day", "location",
-               "finish_time_set_by", "manager", "coworker_confirms", "seal"]
+               "finish_time_set_by", "manager", "coworker_confirms", "seal", "ot_within_grace_min", "scheduled",
+               "late_min", "early_min"]
 
 
 def valid_month(month):
@@ -79,10 +81,16 @@ def build(conn, worker, month):
             "manager_end": s.get("manager_end"),
             "seal": (s.get("hash") or "")[:12],
             "long_day": hours is not None and hours > cfg["max_day_hours"],
+            # Work hours sealed at check-in (groups.schedule_for) and the labels against them (db.schedule_marks).
+            "scheduled": f"{s['sched_start']}\u2013{s['sched_end']}" if s.get("sched_start") and s.get("sched_end") else "",
+            "late_min": s.get("late_min") or 0,
+            "early_min": s.get("early_min") or 0,
         })
     done = [r for r in rows if r["hours"] is not None]
     logged = rules.logged(shifts, cfg, db.week_before(conn, worker["id"], month))
+    grace = {g["shift_id"]: g["minutes"] for g in logged["grace"]}
     for s, row in zip(shifts, rows):
+        row["grace_min"] = grace.get(s.get("id"), 0)  # overtime within the grace: shown, not counted (rules.py)
         if row["hours"] is not None:
             row["ot_hours"] = logged["ot_by_shift"].get(s.get("id"), 0.0)
     counts = {}
@@ -138,7 +146,7 @@ def to_csv(data):
         w.writerow([r["date"], r["day"], r["start"], r["end"], r["break_min"],
                     "" if r["hours"] is None else r["hours"], "" if r["ot_hours"] is None else r["ot_hours"],
                     "yes" if r["rest_day"] else "", r["location"], r["set_by"], r["manager"], r["coworkers"],
-                    r["seal"]])
+                    r["seal"], r["grace_min"] or "", r["scheduled"], r["late_min"] or "", r["early_min"] or ""])
     t = data["totals"]
     w.writerow([])
     w.writerow(["total", f"{t['days']} days", "", "", "", t["hours"], t["ot_hours"], t["rest_days"]])

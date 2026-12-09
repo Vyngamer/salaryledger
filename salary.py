@@ -118,6 +118,9 @@ def log_salary(worker_id):
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (worker_id, month, kind, amount, received_on, photo,
          db.file_sha256(config.UPLOAD_DIR / photo) if photo else None, db.iso(db.now())))
+    if kind == "not_paid":  # an approved pay claim for this month whose pay-by date has passed is now unsuccessful
+        import claims
+        claims.advance(conn)
     conn.commit()
     return jsonify(event_out(conn.execute("SELECT * FROM salary_events WHERE id=?", (cur.lastrowid,)).fetchone())), 201
 

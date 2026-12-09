@@ -99,13 +99,17 @@ main { flex: 1; padding: 6px 18px calc(96px + var(--safe-b)); display: flex; fle
 /* Bottom nav: dark floating bar (Figma dashboard) */
 .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; padding: 0 14px calc(10px + var(--safe-b)); pointer-events: none; }
 .tabbar .inner {
-  max-width: 452px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  max-width: 452px; margin: 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px;
   background: var(--ink); border-radius: 20px; padding: 6px; pointer-events: auto; box-shadow: 0 6px 20px rgba(15,26,23,.25);
 }
+/* 4 or 5 tabs share the bar; on a 360 px phone each tab is about 62 px wide (labels wrap at spaces if needed) */
 .tabbar a {
-  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0; border-radius: 14px;
-  text-decoration: none; color: #C9D1CE; font-size: 12px; font-weight: 600;
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px; border-radius: 14px; min-width: 0;
+  text-decoration: none; color: #C9D1CE; font-size: 12px; font-weight: 600; text-align: center; line-height: 1.15;
 }
+.tabbar a span { max-width: 100%; }
+/* Red dot on the Payslip tab: a pay claim answer is waiting */
+.tabbar a .tab-dot { position: absolute; top: 6px; right: calc(50% - 16px); width: 9px; height: 9px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2px var(--ink); }
 .tabbar a svg { width: 22px; height: 22px; }
 .tabbar a.active { background: var(--orange); color: #fff; }
 
@@ -754,3 +758,28 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .tm-demo .btn.on rect { fill: #C2362B; }
 .tm-demo .btn.on text { fill: #fff; }
 .tm-help-steps { margin: 8px 0 4px; padding-left: 20px; line-height: 1.5; }
+
+/* Safety lessons (worker: #safety, #lesson; team: My group) */
+.sf-card { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; border: 0; font: inherit; color: inherit; cursor: pointer; }
+.sf-card .tag { margin-top: 6px; display: inline-block; }
+.sf-ic { flex: none; width: 44px; height: 44px; border-radius: 12px; background: var(--amber-bg); display: flex; align-items: center; justify-content: center; font-size: 22px; }
+.sf-big { display: inline-flex; width: 56px; height: 56px; border-radius: 14px; background: var(--amber-bg); align-items: center; justify-content: center; font-size: 28px; margin-bottom: 8px; }
+.sf-q .choice { width: 100%; text-align: left; font: inherit; color: inherit; padding: 12px 14px; border: 2px solid var(--line); background: var(--ground); }
+.sf-q .choice.on { border-color: var(--orange); background: var(--card); }
+.sf-q.bad { box-shadow: inset 0 0 0 2px var(--red); }
+.sf-course { padding: 8px 0; border-top: 1px solid var(--line); }
+.sf-course:first-of-type { border-top: 0; }
+.tm-gw.sf-row { width: 100%; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+/* Past payslip checks open again */
+.ps-past .ps-past-open { width: 100%; background: none; border: 0; border-top: 1px solid var(--line); font: inherit; color: inherit; cursor: pointer; text-align: left; }
+
+/* Pay claims (Feature 3): answer banners on Today, What to do next, Hotlines, team claim list */
+#noteBanners:empty { display: none; }
+.note-bn { width: 100%; border: 0; font: inherit; text-align: left; cursor: pointer; align-items: center; }
+.note-bn b { color: inherit; font-size: 14px; }
+.nx-card { position: relative; padding-left: 52px; }
+.nx-card .nx-n { position: absolute; left: 16px; top: 16px; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #fff; font-weight: 700; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.nx-card h3, .hl-card b { margin: 0; }
+.hl-card .tiny { margin-top: 2px; }
+.tm-claim-row { display: flex; gap: 10px; align-items: center; width: 100%; background: none; border: 0; border-top: 1px solid var(--line); padding: 10px 0 0; margin-top: 10px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.tm-claim-form { display: flex; flex-direction: column; gap: 8px; }

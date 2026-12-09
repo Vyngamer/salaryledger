@@ -3,3 +3,4 @@ Pillow>=10.0
 pytest>=8.0
 tzdata>=2024.1
 cryptography>=42  # only for python app.py --https
+pywebpush>=2.0  # web push for pay claim answers (claims.py, notify.py); optional at runtime

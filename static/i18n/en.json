@@ -601,7 +601,7 @@
   "tm_ot_month": "Overtime this month",
   "tm_to_confirm": "To confirm",
   "tm_record_note": "You see check-in and check-out times, location and selfies. Never the worker's payslips.",
-  "tm_help_title": "Help {name} check out",
+  "tm_help_title": "How to draw a site boundary",
   "tm_finish_time": "Finish time",
   "tm_now": "Now",
   "tm_normal_end": "Normal end",
@@ -882,5 +882,14 @@
   "tm_deploy_btn_short": "Deploy to a site",
   "tm_deploy_note": "{name} and the {n} workers in {group} will all be assigned to {site} from now on.",
   "tm_deployed": "{name} and {n} workers now work at {site}",
-  "tm_no_sup_groups": "No Site Supervisor has a group yet. Make a group on the Groups tab first."
+  "tm_no_sup_groups": "No Site Supervisor has a group yet. Make a group on the Groups tab first.",
+  "tm_clear": "Clear all",
+  "tm_help_draw_h": "Draw the boundary",
+  "tm_help_draw_1": "Tap {draw} at the top.",
+  "tm_help_draw_2": "Tap the map at each corner of the site, going round in order. You need at least 3 corners.",
+  "tm_help_draw_3": "The shape closes by itself. Check it covers the whole site, then tap {save}.",
+  "tm_help_undo_h": "Remove corners",
+  "tm_help_undo_1": "Tap {undo} under the map to remove the last corner you added. Tap it again to remove the one before.",
+  "tm_help_undo_2": "Tap {clear} to remove every corner and start again.",
+  "tm_help_ok": "Got it"
 }

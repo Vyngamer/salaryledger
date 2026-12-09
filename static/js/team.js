@@ -318,11 +318,11 @@ window.Team = (function () {
     // The real map (OneMap): tap where the site is. The latitude/longitude boxes are only for when it can't load.
     let real = !!window.SaksiMap?.usable(), live = null;
     S().main.innerHTML = `
-      <div class="ob-head"><button class="ob-back" id="back" aria-label="${t("back")}">‹</button><div><h2>${t(site ? "tm_edit_site" : "tm_add_site")}</h2></div></div>
+      <div class="ob-head"><button class="ob-back" id="back" aria-label="${t("back")}">‹</button><div><h2>${t(site ? "tm_edit_site" : "tm_add_site")}</h2></div><button type="button" class="tm-info-btn" id="bHelp" aria-label="${t("tm_help_title")}">i</button></div>
       <div class="tm-seg"><button data-sh="circle">${t("tm_circle")}</button><button data-sh="polygon">${t("tm_draw")}</button></div>
       <div class="card tm-map" id="emap"></div>
       <div id="radRow" class="row small"><b>${t("tm_radius")}</b><input type="range" id="rad" min="50" max="500" step="10" value="${s.radius_m}" style="flex:1"><b id="radV">${s.radius_m} m</b></div>
-      <p class="tiny" id="polyHint" hidden>${t("tm_draw_hint")} <button class="link-btn" id="undo">${t("tm_undo")}</button></p>
+      <p class="tiny" id="polyHint" hidden>${t("tm_draw_hint")} <button type="button" class="link-btn" id="undo">${t("tm_undo")}</button> · <button type="button" class="link-btn" id="clr">${t("tm_clear")}</button></p>
       <form class="stack ob-form" id="f" novalidate>
         <label>${t("tm_site_name")}<input id="nm" value="${esc(s.name)}" placeholder="Punggol grass cutting"></label>
         <label>${t("tm_site_address")}<input id="addr" value="${esc(s.address && !/^-?[\d.]+, -?[\d.]+$/.test(s.address) ? s.address : "")}" placeholder="Sentul Crescent, by Punggol Waterway" maxlength="120"></label>
@@ -400,6 +400,8 @@ window.Team = (function () {
     document.querySelectorAll("[data-sh]").forEach((b) => b.onclick = () => setShape(b.dataset.sh));
     $("#rad").oninput = () => { s.radius_m = Number($("#rad").value); $("#radV").textContent = `${s.radius_m} m`; drawMap(); };
     $("#undo").onclick = () => { s.boundary.pop(); if (real) middle(); drawMap(); };
+    $("#clr").onclick = () => { s.boundary = []; drawMap(); };
+    $("#bHelp").onclick = boundaryHelp;
     $("#nm").oninput = drawMap;
     $("#useRef").onclick = () => { $("#lat").value = ref.lat; $("#lng").value = ref.lng; drawMap(); };
     ["#lat", "#lng"].forEach((k) => ($(k).oninput = () => drawMap()));
@@ -417,6 +419,46 @@ window.Team = (function () {
       catch (e) { S().toast(S().errText(e)); $("#save").textContent = t("tm_save_site"); }
     };
     setShape(s.shape);
+  }
+  // The "i" on the site editor: a short moving demo of drawing a boundary, then removing corners.
+  function boundaryHelp() {
+    const P = [[62, 46], [228, 34], [250, 148], [86, 168]];
+    const demo = (id, btn) => `<svg viewBox="0 0 300 200" class="tm-demo" id="${id}"><rect width="300" height="200" rx="10" fill="#EEF0EE"/>
+      <path d="M0 150 C80 132 150 172 300 140" stroke="#BFD7E8" stroke-width="12" fill="none"/><path d="M0 92 L300 100 M150 0 L160 200" stroke="#fff" stroke-width="8"/>
+      <g class="shape"></g>${btn ? `<g class="btn"><rect x="206" y="168" width="84" height="24" rx="12"/><text x="248" y="184" text-anchor="middle">${esc(btn)}</text></g>` : ""}
+      <g class="finger"><circle r="13" class="ring"/><circle r="6" class="dot"/></g></svg>`;
+    S().sheet(`<h2>${t("tm_help_title")}</h2>
+      <h3 class="tm-help-h">1. ${t("tm_help_draw_h")}</h3>
+      ${demo("hDraw")}
+      <ol class="tm-help-steps small"><li>${t("tm_help_draw_1", { draw: `<b>${t("tm_draw")}</b>` })}</li><li>${t("tm_help_draw_2")}</li><li>${t("tm_help_draw_3", { save: `<b>${t("tm_save_site")}</b>` })}</li></ol>
+      <h3 class="tm-help-h">2. ${t("tm_help_undo_h")}</h3>
+      ${demo("hUndo", t("tm_undo"))}
+      <ol class="tm-help-steps small"><li>${t("tm_help_undo_1", { undo: `<b>${t("tm_undo")}</b>` })}</li><li>${t("tm_help_undo_2", { clear: `<b>${t("tm_clear")}</b>` })}</li></ol>
+      <button class="btn primary" id="hOk">${t("tm_help_ok")}</button>`, (el, close) => {
+      $("#hOk", el).onclick = close;
+      const paint = (svg, n, closed, finger, press) => {
+        const pts = P.slice(0, n);
+        svg.querySelector(".shape").innerHTML = (n >= 2 ? `<polyline points="${(closed ? [...pts, pts[0]] : pts).map((p) => p.join(",")).join(" ")}" fill="${closed ? "rgba(255,106,43,.16)" : "none"}" stroke="#C2362B" stroke-width="2"/>` : "")
+          + pts.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="6" fill="#C2362B" stroke="#fff" stroke-width="2"/>`).join("");
+        const f = svg.querySelector(".finger");
+        f.style.opacity = finger ? 1 : 0;
+        if (finger) { f.setAttribute("transform", `translate(${finger[0]} ${finger[1]})`); f.classList.remove("tap"); void f.getBBox(); f.classList.add("tap"); }
+        svg.querySelector(".btn")?.classList.toggle("on", !!press);
+      };
+      // draw: tap each corner in turn, the shape closes after 3+; remove: Undo takes away the last corner each time
+      const draw = [[0, 0, P[0]], [1, 0, P[1]], [2, 0, P[2]], [3, 1, P[3]], [4, 1, null], [4, 1, null], [0, 0, null]];
+      const undo = [[4, 1, null], [4, 1, [248, 180], 1], [3, 1, null], [3, 1, [248, 180], 1], [2, 0, null], [2, 0, [248, 180], 1], [1, 0, null], [1, 0, null]];
+      let i = 0;
+      const tick = () => {
+        if (!el.isConnected) return clearInterval(timer);
+        const a = draw[i % draw.length];
+        paint($("#hDraw", el), a[2] ? a[0] + 1 : a[0], a[2] ? a[0] + 1 >= 3 : a[1], a[2]);
+        const b = undo[i % undo.length];
+        paint($("#hUndo", el), b[0], b[1], b[2], b[3]);
+        i++;
+      };
+      const timer = setInterval(tick, 900); tick();
+    });
   }
   // Site Manager: deploy a Site Supervisor to a site; their whole group of workers goes with them.
   function deploySheet(W, siteId, supId) {

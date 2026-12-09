@@ -739,3 +739,18 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .tm-say.worker { background: #FFF6F1; }
 .tm-say .cap { color: var(--ink-3); }
 .tm-say.worker .cap { color: #B3541E; }
+
+/* site editor: the "i" button and its how-to pop-up */
+.tm-info-btn { margin-left: auto; width: 30px; height: 30px; flex: none; border-radius: 50%; border: 2px solid var(--green); background: #fff; color: var(--green); font: italic 700 16px/1 Georgia, serif; cursor: pointer; }
+.tm-help-h { font-size: 15px; margin: 14px 0 6px; }
+.sheet .tm-demo { width: 100%; height: auto; max-height: none; aspect-ratio: 3 / 2; flex: none; display: block; max-width: 320px; margin: 0 auto; border-radius: 10px; }
+.tm-demo .finger { transition: opacity .2s; pointer-events: none; }
+.tm-demo .finger .dot { fill: rgba(20, 20, 20, .55); }
+.tm-demo .finger .ring { fill: none; stroke: rgba(20, 20, 20, .45); stroke-width: 2; }
+.tm-demo .finger.tap .ring { animation: tmTap .6s ease-out; }
+@keyframes tmTap { from { r: 4; opacity: 1; } to { r: 18; opacity: 0; } }
+.tm-demo .btn rect { fill: #fff; stroke: #C2362B; stroke-width: 1.5; }
+.tm-demo .btn text { fill: #C2362B; font-size: 12px; font-weight: 700; }
+.tm-demo .btn.on rect { fill: #C2362B; }
+.tm-demo .btn.on text { fill: #fff; }
+.tm-help-steps { margin: 8px 0 4px; padding-left: 20px; line-height: 1.5; }

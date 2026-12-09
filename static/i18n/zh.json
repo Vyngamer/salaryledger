@@ -601,7 +601,7 @@
   "tm_ot_month": "本月加班",
   "tm_to_confirm": "待确认",
   "tm_record_note": "你能看到上下班时间、位置和自拍。永远看不到工人的工资单。",
-  "tm_help_title": "帮 {name} 打卡下班",
+  "tm_help_title": "如何画工地边界",
   "tm_finish_time": "下班时间",
   "tm_now": "现在",
   "tm_normal_end": "正常下班",
@@ -882,5 +882,14 @@
   "tm_deploy_btn_short": "派到工地",
   "tm_deploy_note": "从现在起，{name} 和 {group} 的 {n} 名工人都将在 {site} 工作。",
   "tm_deployed": "{name} 和 {n} 名工人现在在 {site} 工作",
-  "tm_no_sup_groups": "还没有工地主管有小组。请先在“小组”页建立小组。"
+  "tm_no_sup_groups": "还没有工地主管有小组。请先在“小组”页建立小组。",
+  "tm_clear": "全部清除",
+  "tm_help_draw_h": "画边界",
+  "tm_help_draw_1": "点上方的“{draw}”。",
+  "tm_help_draw_2": "按顺序绕一圈，在地图上点工地的每个角。至少要 3 个角。",
+  "tm_help_draw_3": "图形会自动闭合。确认它覆盖整个工地后，点“{save}”。",
+  "tm_help_undo_h": "删除角点",
+  "tm_help_undo_1": "点地图下方的“{undo}”删除最后加的角。再点一次删除前一个。",
+  "tm_help_undo_2": "点“{clear}”删除所有角，重新开始。",
+  "tm_help_ok": "知道了"
 }

@@ -464,7 +464,17 @@ def list_sites():
     conn = get_db()
     employer, today = org(), db.now().date().isoformat()
     rows = conn.execute("SELECT * FROM sites WHERE org=? ORDER BY id", (employer,)).fetchall()
-    return jsonify(today=today, sites=[sites.site_out(conn, r, today) for r in rows],
+    out = [sites.site_out(conn, r, today) for r in rows]
+    for x in out:  # the Site Supervisors deployed here, with their group
+        x["supervisors"] = [dict(r) for r in conn.execute(
+            "SELECT s.id, s.name, gr.name AS grp FROM work_groups gr JOIN staff s ON s.id=gr.supervisor_id "
+            "WHERE gr.site_id=? ORDER BY gr.name", (x["id"],))]
+    sups = [dict(r) for r in conn.execute(
+        "SELECT s.id, s.name, (SELECT group_concat(name, ', ') FROM work_groups WHERE supervisor_id=s.id) AS grp, "
+        "(SELECT si.name FROM work_groups gr JOIN sites si ON si.id=gr.site_id WHERE gr.supervisor_id=s.id LIMIT 1) AS site, "
+        "(SELECT COUNT(*) FROM workers w JOIN work_groups gr ON gr.id=w.group_id WHERE gr.supervisor_id=s.id) AS workers "
+        "FROM staff s WHERE s.org=? AND s.role='manager' ORDER BY s.id", (employer,))]
+    return jsonify(today=today, sites=out, supervisors=sups,
                    workers=[{"id": w["id"], "name": w["name"], "group_id": w.get("group_id")}
                             for w in org_workers(conn, employer)])
 

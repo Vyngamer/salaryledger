@@ -863,7 +863,7 @@
   "tm_edit_group": "编辑小组",
   "tm_group_name": "小组名称",
   "tm_has_group": "已有小组",
-  "tm_group_site_note": "更改工地会把这个小组的所有工人调到新工地。",
+  "tm_group_site_note": "要更换工地，请派遣工地主管：整个小组会一起调过去。",
   "tm_save_group": "保存小组",
   "tm_group_saved": "{group} 已保存",
   "tm_full_name": "全名",
@@ -874,6 +874,13 @@
   "tm_company_code": "公司代码",
   "tm_employee_no": "员工编号",
   "tm_sup_signin": "把这两项交给他。然后在本页让他负责一个小组。",
-  "tm_site_groups_note": "谁在这里工作由“小组”页决定：每个小组有一个工地。",
-  "my_supervisor": "工地主管：{name} · {group} · {site}"
+  "tm_site_groups_note": "谁在这里工作：派一名工地主管到这个工地，他的整个小组会一起过来。",
+  "my_supervisor": "工地主管：{name} · {group} · {site}",
+  "tm_deploy_here": "派一名工地主管到这里",
+  "tm_deploy_title": "派遣工地主管",
+  "tm_deploy_btn": "派遣",
+  "tm_deploy_btn_short": "派到工地",
+  "tm_deploy_note": "从现在起，{name} 和 {group} 的 {n} 名工人都将在 {site} 工作。",
+  "tm_deployed": "{name} 和 {n} 名工人现在在 {site} 工作",
+  "tm_no_sup_groups": "还没有工地主管有小组。请先在“小组”页建立小组。"
 }

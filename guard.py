@@ -192,6 +192,7 @@ RULES = {
     "groups.edit_group": lambda c, w: is_staff(w, "director"),
     "groups.move_worker": lambda c, w: is_staff(w, "director"),
     "groups.add_supervisor": lambda c, w: is_staff(w, "director"),
+    "groups.deploy_supervisor": lambda c, w: is_staff(w, "director"),
     # payslips: the worker, or their caseworker (read only)
     "payslip_check": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),
     "payslip_recheck": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_payslip(c, view("payslip_id"))),

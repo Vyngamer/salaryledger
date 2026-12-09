@@ -264,13 +264,15 @@ window.Team = (function () {
     paint(`${h}
       ${sitesMap(W)}
       ${W.sites.map((s, i) => `<div class="card tm-site"><div class="row"><span class="tm-site-ic ${i ? "warm" : ""}">${ICON.pin}</span><div><b>${esc(s.name)}</b><div class="tiny">${esc(s.address)} · ${s.shape === "polygon" ? t("tm_boundary") : `${s.radius_m} m`}</div></div></div>
-        <p class="tiny">${s.workers.length ? t(s.workers.length === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: s.workers.length }) : t("tm_no_perm")}</p>
+        <p class="tiny">${(s.supervisors || []).length ? `${t("role_manager")}: <b>${s.supervisors.map((x) => `${esc(x.name)} (${esc(x.grp)})`).join(", ")}</b><br>` : ""}${s.workers.length ? t(s.workers.length === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: s.workers.length }) : t("tm_no_perm")}</p>
+        ${W.supervisors ? `<button class="btn primary sm" data-deploy="${s.id}">${t("tm_deploy_here")}</button>` : ""}
         ${s.passes.map((p) => `<span class="tag-amber">${esc(first(W.workers.find((w) => w.id === p.worker_id)?.name))} · ${p.date === W.today ? t("tm_today_only") : esc(dayLbl(p.date))}</span>`).join(" ")}
         <div class="tm-two"><button class="btn white sm" data-edit="${s.id}">${t("tm_edit")}</button><button class="btn white sm" data-day="${s.id}">${t("tm_send_day")}</button></div></div>`).join("")}`);
     $("#tmAct").innerHTML = `<button class="btn primary sm" id="add">+ ${t("tm_add")}</button>`;
     $("#add").onclick = () => siteEditor(null, W);
     document.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => siteEditor(W.sites.find((s) => String(s.id) === b.dataset.edit), W));
     document.querySelectorAll("[data-day]").forEach((b) => b.onclick = () => sendForDay(W, Number(b.dataset.day)));
+    document.querySelectorAll("[data-deploy]").forEach((b) => b.onclick = () => deploySheet(W, Number(b.dataset.deploy)));
     drawSitesMap(W);
   }
   // Real OneMap map (street map + land lots, each site outlined in blue) when it can load; the drawn map otherwise.
@@ -416,6 +418,26 @@ window.Team = (function () {
     };
     setShape(s.shape);
   }
+  // Site Manager: deploy a Site Supervisor to a site; their whole group of workers goes with them.
+  function deploySheet(W, siteId, supId) {
+    const sups = (W.supervisors || []).filter((x) => x.grp);
+    if (!sups.length) return S().toast(t("tm_no_sup_groups"));
+    S().sheet(`<h2>${t("tm_deploy_title")}</h2>
+      <label class="small"><b>${t("role_manager")}</b><select id="ds2" class="tm-in">${sups.map((x) => `<option value="${x.id}" ${x.id === supId ? "selected" : ""}>${esc(x.name)} · ${esc(x.grp)} · ${esc(x.site || "—")}</option>`).join("")}</select></label>
+      <label class="small"><b>${t("tm_site")}</b><select id="dsite" class="tm-in">${W.sites.map((x) => `<option value="${x.id}" ${x.id === siteId ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+      <div class="tm-amber" id="dnote2"></div>
+      <button class="btn primary" id="dGo">${t("tm_deploy_btn")}</button>`, (el, close) => {
+      const cur = () => ({ sup: sups.find((x) => String(x.id) === $("#ds2", el).value), site: W.sites.find((x) => String(x.id) === $("#dsite", el).value) });
+      const upd = () => { const c = cur(); $("#dnote2", el).innerHTML = t("tm_deploy_note", { name: esc(first(c.sup.name)), n: c.sup.workers, group: esc(c.sup.grp), site: esc(c.site.name) }); };
+      $("#ds2", el).onchange = upd; $("#dsite", el).onchange = upd; upd();
+      $("#dGo", el).onclick = async () => {
+        const c = cur();
+        $("#dGo", el).innerHTML = `<div class="spinner"></div>`;
+        try { const r = await API.teamDeploy(c.sup.id, c.site.id); close(); S().toast(t("tm_deployed", { name: first(c.sup.name), n: r.workers_moved ?? c.sup.workers, site: c.site.name }), 4000); S().route(); }
+        catch (e) { S().toast(S().errText(e)); $("#dGo", el).textContent = t("tm_deploy_btn"); }
+      };
+    });
+  }
   function sendForDay(W, siteId) {
     const days = [0, 1, 2, 3].map((i) => { const x = d(W.today + "T12:00"); x.setDate(x.getDate() + i); return x.toISOString().slice(0, 10); });
     S().sheet(`<h2>${t("tm_day_title")}</h2>
@@ -490,7 +512,7 @@ window.Team = (function () {
         <div class="row"><div style="flex:1"><b>${esc(g.name)}</b><div class="tiny">${t("role_manager")}: <b>${esc(g.supervisor?.name || t("tm_no_supervisor"))}</b>${g.supervisor?.employee_no ? ` (${esc(g.supervisor.employee_no)})` : ""}<br>${t("tm_site")}: ${esc(g.site?.name || "—")}</div></div>
           <span class="tag ${g.size === size ? "green" : "amber"}">${g.size}/${size}</span></div>
         <div class="tm-chips-w">${g.workers.map(wcard).join("") || `<span class="tiny muted">${t("tm_no_workers")}</span>`}</div>
-        <button class="btn white sm" data-eg="${g.id}">${t("tm_edit")}</button></div>`).join("")}
+        <div class="row" style="gap:8px">${g.supervisor ? `<button class="btn primary sm" data-dep="${g.supervisor.id}" data-site="${g.site?.id || ""}">${t("tm_deploy_btn_short")}</button>` : ""}<button class="btn white sm tm-edit" data-eg="${g.id}">${t("tm_edit")}</button></div></div>`).join("")}
       <div class="tm-two"><button class="btn white sm" id="addGroup">+ ${t("tm_add_group")}</button><button class="btn white sm" id="addSup">+ ${t("tm_add_supervisor")}</button></div>
       <p class="tiny muted">${t("tm_move_hint")}</p>`);
     $("#tmAct").innerHTML = "";
@@ -498,6 +520,7 @@ window.Team = (function () {
     document.querySelectorAll("[data-mv]").forEach((b) => b.onclick = () => moveSheet(all.find((w) => String(w.id) === b.dataset.mv), G));
     document.querySelectorAll("[data-eg]").forEach((b) => b.onclick = () => groupSheet(G.groups.find((g) => String(g.id) === b.dataset.eg), G));
     $("#addGroup").onclick = () => groupSheet(null, G);
+    document.querySelectorAll("[data-dep]").forEach((b) => b.onclick = async () => deploySheet(await API.teamSites(), Number(b.dataset.site) || null, Number(b.dataset.dep)));
     $("#addSup").onclick = () => supervisorSheet();
   }
   function moveSheet(w, G) {
@@ -520,13 +543,12 @@ window.Team = (function () {
     S().sheet(`<h2>${t(g ? "tm_edit_group" : "tm_add_group")}</h2>
       <label class="small"><b>${t("tm_group_name")}</b><input id="gn" class="tm-in" maxlength="40" value="${esc(g?.name || "")}" placeholder="Group F"></label>
       <label class="small"><b>${t("role_manager")}</b><select id="gs" class="tm-in"><option value="">—</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g?.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}${s.groups.length && !s.groups.includes(g?.id) ? ` · ${t("tm_has_group")}` : ""}</option>`).join("")}</select></label>
-      <label class="small"><b>${t("tm_site")}</b><select id="gsi" class="tm-in"><option value="">—</option>${G.sites.map((s) => `<option value="${s.id}" ${g?.site?.id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
-      ${g ? `<p class="tiny muted">${t("tm_group_site_note")}</p>` : ""}
+      <p class="tiny muted">${t("tm_site")}: <b>${esc(g?.site?.name || "—")}</b>. ${t("tm_group_site_note")}</p>
       <button class="btn primary" id="gGo">${t("tm_save_group")}</button>`, (el, close) => {
       $("#gGo", el).onclick = async () => {
         const name = $("#gn", el).value.trim();
         if (!name) { $("#gn", el).classList.add("bad"); return; }
-        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null, site_id: $("#gsi", el).value ? Number($("#gsi", el).value) : null };
+        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null };
         try { await API.teamSaveGroup(g?.id, data); close(); S().toast(t("tm_group_saved", { group: name })); groups(); }
         catch (e) { S().toast(S().errText(e)); }
       };

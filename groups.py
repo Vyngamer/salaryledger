@@ -18,6 +18,8 @@ Nobody on the company side ever sees pay, payslips, voice note contents or cases
     PUT  /api/team/groups/<id>            {name?, supervisor_id?, site_id?}         Site Manager
     POST /api/team/groups/<id>/workers    {worker_id}: move the worker into this group   Site Manager
     POST /api/team/supervisors            {name, phone}: a new Site Supervisor account  Site Manager
+    POST /api/team/supervisors/<id>/deploy {site_id}: deploy a Site Supervisor to a site; their whole
+                                          group of workers is assigned to the same site      Site Manager
 """
 import re
 
@@ -180,7 +182,10 @@ def list_groups():
     for s in conn.execute("SELECT s.id, s.name, s.username, l.employee_no FROM staff s "
                           "LEFT JOIN staff_list l ON l.staff_id=s.id WHERE s.org=? AND s.role='manager' ORDER BY s.id",
                           (org,)):
+        site = conn.execute("SELECT si.id, si.name FROM work_groups gr JOIN sites si ON si.id=gr.site_id "
+                            "WHERE gr.supervisor_id=? LIMIT 1", (s["id"],)).fetchone()
         sups.append({"id": s["id"], "name": s["name"], "employee_no": s["employee_no"], "username": s["username"],
+                     "site": dict(site) if site else None,
                      "groups": [r[0] for r in conn.execute("SELECT id FROM work_groups WHERE supervisor_id=?", (s["id"],))]})
     sites = [{"id": r["id"], "name": r["name"]} for r in conn.execute("SELECT id, name FROM sites WHERE org=? ORDER BY id", (org,))]
     return jsonify(groups=groups, unassigned=unassigned, supervisors=sups, sites=sites, group_size=GROUP_SIZE)
@@ -191,8 +196,14 @@ def add_group():
     conn = get_db()
     org = caller_org()
     data = group_body(conn, org)
+    if data["supervisor_id"] and not data["site_id"]:  # a new group goes where its Site Supervisor is deployed
+        row = conn.execute("SELECT site_id FROM work_groups WHERE supervisor_id=? AND site_id IS NOT NULL LIMIT 1",
+                           (data["supervisor_id"],)).fetchone()
+        data["site_id"] = row["site_id"] if row else None
     gid = conn.execute("INSERT INTO work_groups (org, name, supervisor_id, site_id) VALUES (?, ?, ?, ?)",
                        (org, data["name"], data["supervisor_id"], data["site_id"])).lastrowid
+    if data["supervisor_id"] and data["site_id"]:
+        deploy(conn, data["supervisor_id"], data["site_id"])  # a Site Supervisor is at one site
     return jsonify(group_out(conn, get_group(conn, gid, org))), 201
 
 
@@ -212,6 +223,10 @@ def edit_group(group_id):
             # The whole group moves to the new site.
             for (wid,) in conn.execute("SELECT id FROM workers WHERE group_id=?", (group_id,)).fetchall():
                 put_on_site(conn, wid, data["site_id"])
+        new = get_group(conn, group_id, org)
+        if new["supervisor_id"] and new["site_id"]:
+            # A Site Supervisor is at one site: all their groups (and workers) follow this group's site.
+            deploy(conn, new["supervisor_id"], new["site_id"])
         conn.execute("COMMIT")
     finally:
         if conn.in_transaction:
@@ -242,6 +257,49 @@ def move_worker(group_id):
         if conn.in_transaction:
             conn.execute("ROLLBACK")
     return jsonify(ok=True, worker_id=wid, from_group=w["group_id"], group=group_out(conn, get_group(conn, group_id, org)))
+
+
+def deploy(conn, supervisor_id, site_id):
+    """The Site Supervisor goes to this site, and every group they run (with all its workers) goes with them.
+    Returns the ids of the workers moved. The caller holds the transaction."""
+    site = conn.execute("SELECT * FROM sites WHERE id=?", (site_id,)).fetchone()
+    moved = []
+    for (gid,) in conn.execute("SELECT id FROM work_groups WHERE supervisor_id=?", (supervisor_id,)).fetchall():
+        conn.execute("UPDATE work_groups SET site_id=? WHERE id=?", (site_id, gid))
+        for (wid,) in conn.execute("SELECT id FROM workers WHERE group_id=?", (gid,)).fetchall():
+            put_on_site(conn, wid, site_id)
+            conn.execute("UPDATE staff_list SET site=? WHERE worker_id=?", (site["name"], wid))
+            moved.append(wid)
+    conn.execute("UPDATE staff_list SET site=? WHERE staff_id=?", (site["name"], supervisor_id))
+    return moved
+
+
+@groups_bp.post("/api/team/supervisors/<int:supervisor_id>/deploy")
+def deploy_supervisor(supervisor_id):
+    """{site_id}: the Site Manager deploys a Site Supervisor to a site; their whole group follows."""
+    conn = get_db()
+    org = caller_org()
+    sup = conn.execute("SELECT * FROM staff WHERE id=? AND org=? AND role='manager'", (supervisor_id, org)).fetchone()
+    if sup is None:
+        fail(404, "Site Supervisor not found")
+    try:
+        site_id = int(body().get("site_id"))
+    except (TypeError, ValueError):
+        fail(400, "site_id is required")
+    site = conn.execute("SELECT id, name FROM sites WHERE id=? AND org=?", (site_id, org)).fetchone()
+    if site is None:
+        fail(400, "site_id must be one of your sites")
+    if conn.execute("SELECT 1 FROM work_groups WHERE supervisor_id=?", (supervisor_id,)).fetchone() is None:
+        fail(409, "This Site Supervisor has no group yet. Give them a group first.", "no_group")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        moved = deploy(conn, supervisor_id, site_id)
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+    return jsonify(ok=True, supervisor={"id": sup["id"], "name": sup["name"]}, site={"id": site["id"], "name": site["name"]},
+                   workers_moved=len(moved))
 
 
 @groups_bp.post("/api/team/supervisors")

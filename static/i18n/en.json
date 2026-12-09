@@ -863,7 +863,7 @@
   "tm_edit_group": "Edit group",
   "tm_group_name": "Group name",
   "tm_has_group": "has a group",
-  "tm_group_site_note": "Changing the site moves every worker in this group to it.",
+  "tm_group_site_note": "To change the site, deploy the Site Supervisor: the whole group follows.",
   "tm_save_group": "Save group",
   "tm_group_saved": "{group} saved",
   "tm_full_name": "Full name",
@@ -874,6 +874,13 @@
   "tm_company_code": "Company code",
   "tm_employee_no": "Employee number",
   "tm_sup_signin": "Give them these two. Then put them in charge of a group on this screen.",
-  "tm_site_groups_note": "Who works here is set on the Groups tab: each group has one site.",
-  "my_supervisor": "Site Supervisor: {name} · {group} · {site}"
+  "tm_site_groups_note": "Who works here: deploy a Site Supervisor to this site and their whole group follows.",
+  "my_supervisor": "Site Supervisor: {name} · {group} · {site}",
+  "tm_deploy_here": "Deploy a Site Supervisor here",
+  "tm_deploy_title": "Deploy Site Supervisor",
+  "tm_deploy_btn": "Deploy",
+  "tm_deploy_btn_short": "Deploy to a site",
+  "tm_deploy_note": "{name} and the {n} workers in {group} will all be assigned to {site} from now on.",
+  "tm_deployed": "{name} and {n} workers now work at {site}",
+  "tm_no_sup_groups": "No Site Supervisor has a group yet. Make a group on the Groups tab first."
 }

@@ -729,7 +729,8 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .tm-chip-w { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .tm-chip-w:active { background: var(--line); }
 .tm-grp { margin: -4px 0 8px; }
-.tm-grp-card > .btn { align-self: flex-start; border: 1px solid var(--line); }
+.tm-grp-card .tm-edit { border: 1px solid var(--line); }
+.tm-site [data-deploy] { margin-top: 8px; width: 100%; }
 .tm-gl { padding: 4px 14px; }
 .tm-gw { display: flex; align-items: center; gap: 12px; padding: 10px 0; text-align: left; }
 .tm-gw + .tm-gw { border-top: 1px solid var(--line); }

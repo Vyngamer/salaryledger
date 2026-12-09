@@ -7,7 +7,7 @@ Screens: `static/js/team.js`, `static/js/api.js`, `static/js/app.js` (worker men
 
 | In the app | Database role | How many (demo) | Does |
 |---|---|---|---|
-| **Site Manager** | `staff.role = 'director'` (staff list `boss`) | 1 | Creates and edits work sites. Creates Site Supervisor accounts. Puts every worker into a group, gives each group one Site Supervisor and one site, moves a worker to another group. Gives day passes. Decides disputed shifts. Sees every group and this month's hours and overtime (never pay). |
+| **Site Manager** | `staff.role = 'director'` (staff list `boss`) | 1 | Creates and edits work sites. Creates Site Supervisor accounts. Puts every worker into a group and gives each group one Site Supervisor. **Deploys a Site Supervisor to a site: their whole group of 10 goes to the same site automatically.** moves a worker to another group. Gives day passes. Decides disputed shifts. Sees every group and this month's hours and overtime (never pay). |
 | **Site Supervisor** | `staff.role = 'manager'` (staff list `manager`) | 5 | Runs one group of 10 on one site: Today's check-ins, Alerts, Confirm hours (48 h), Help check out, File report (goes to the Site Manager). Sees **only their own group**: other workers 403 / 404. Cannot add sites, move workers or give day passes. |
 | **Worker** | worker | 50 | Unchanged app. Belongs to one group (`workers.group_id`). The menu shows their Site Supervisor, group and site. |
 
@@ -19,6 +19,7 @@ Privacy is unchanged: no company-side role sees pay, payslips, voice note conten
 
 - `GET /api/team/groups`: Site Manager gets every group, ungrouped workers, supervisors and sites; a Site Supervisor gets only their own group.
 - `POST /api/team/groups`, `PUT /api/team/groups/<id>` `{name, supervisor_id, site_id}`: Site Manager only. Changing a group's site moves all its workers there.
+- `POST /api/team/supervisors/<id>/deploy {site_id}`: Site Manager only. The Site Supervisor and every worker in their group(s) move to that site (site_workers, workers.site, staff_list.site). 404 unknown supervisor, 400 bad site, 409 `no_group` if they have no group yet. Screens: **Deploy a Site Supervisor here** on each Sites card, **Deploy to a site** on each Groups card. A new group given to a supervisor starts at that supervisor's site.
 - `POST /api/team/groups/<id>/workers {worker_id}`: Site Manager only. The worker gets the new group's supervisor and site; past shifts are untouched.
 - `POST /api/team/supervisors {name, phone}`: Site Manager only. Returns the new employee number (M000NN) and username.
 - `GET /api/team/overview`: now has `groups` (per group: supervisor, site, counts, `hours_month`, `ot_month`), plus `managers` kept for old screens.

@@ -148,3 +148,82 @@ def test_rahim_totals_unchanged(client, t):
     import seed
     check = rules.check_pay(nov, seed.rahim_figures("2026-11"), 1000.0, db.week_before(conn, 3, "2026-11"))
     assert round(check["owed_total"], 2) == 360.14 and len(shifts) == 141
+
+
+def site_id(client, b, name):
+    return [s["id"] for s in client.get("/api/team/sites", headers=h(b)).get_json()["sites"] if s["name"] == name][0]
+
+
+def test_deploy_supervisor_moves_whole_group(client, t):
+    """The Site Manager deploys only the Site Supervisor; their group of 10 goes to the same site."""
+    b = t["boss"]
+    punggol = site_id(client, b, "Punggol grass cutting")
+    r = client.post("/api/team/supervisors/12/deploy", json={"site_id": punggol}, headers=h(b))
+    assert r.status_code == 404  # 12 is not a supervisor's staff id
+    tan = [s for s in client.get("/api/team/groups", headers=h(b)).get_json()["supervisors"] if s["name"] == "Tan Wei Ming"][0]
+    assert tan["site"]["name"] == "Tuas Block C"
+    r = client.post(f"/api/team/supervisors/{tan['id']}/deploy", json={"site_id": punggol}, headers=h(b))
+    assert r.status_code == 200, r.get_json()
+    out = r.get_json()
+    assert out["workers_moved"] == 10 and out["site"]["name"] == "Punggol grass cutting"
+    conn = db.connect()
+    ids = [i for (i,) in conn.execute("SELECT w.id FROM workers w JOIN work_groups g ON g.id=w.group_id "
+                                      "WHERE g.supervisor_id=?", (tan["id"],))]
+    assert sorted(ids) == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    for wid in ids:
+        assert conn.execute("SELECT site FROM workers WHERE id=?", (wid,)).fetchone()[0] == "Punggol grass cutting"
+        assert [s for (s,) in conn.execute("SELECT site_id FROM site_workers WHERE worker_id=?", (wid,))] == [punggol]
+        assert conn.execute("SELECT site FROM staff_list WHERE worker_id=?", (wid,)).fetchone()[0] in (None, "Punggol grass cutting")
+    assert conn.execute("SELECT site FROM staff_list WHERE staff_id=?", (tan["id"],)).fetchone()[0] == "Punggol grass cutting"
+    # what everyone sees afterwards
+    assert client.get("/api/workers/3", headers=h(t["rahim"])).get_json()["group"]["site"] == "Punggol grass cutting"
+    assert client.get("/api/team/live", headers=h(t["manager"])).get_json()["site"]["name"] == "Punggol grass cutting"
+    G = client.get("/api/team/groups", headers=h(b)).get_json()
+    assert G["groups"][0]["site"]["name"] == "Punggol grass cutting" and G["groups"][1]["site"]["name"] == "Tuas Block C"
+    S = client.get("/api/team/sites", headers=h(b)).get_json()
+    pg = [s for s in S["sites"] if s["id"] == punggol][0]
+    assert "Tan Wei Ming" in [x["name"] for x in pg["supervisors"]]
+    assert set(ids) <= set(pg["workers"])
+    tuas = [s for s in S["sites"] if s["name"] == "Tuas Block C"][0]
+    assert not set(ids) & set(tuas["workers"]) and "Tan Wei Ming" not in [x["name"] for x in tuas["supervisors"]]
+    # Group B (Muthu) did not move
+    assert client.get("/api/team/live", headers=h(sup2(client))).get_json()["site"]["name"] == "Tuas Block C"
+
+
+def test_deploy_is_site_manager_only_and_checked(client, t):
+    b = t["boss"]
+    punggol = site_id(client, b, "Punggol grass cutting")
+    tan = [s for s in client.get("/api/team/groups", headers=h(b)).get_json()["supervisors"] if s["name"] == "Tan Wei Ming"][0]
+    url = f"/api/team/supervisors/{tan['id']}/deploy"
+    for tok in (t["manager"], sup2(client), t["rahim"], t["twc2"]):
+        assert client.post(url, json={"site_id": punggol}, headers=h(tok)).status_code == 403
+    assert client.post(url, json={"site_id": punggol}).status_code == 401
+    assert client.post(url, json={}, headers=h(b)).status_code == 400
+    assert client.post(url, json={"site_id": 9999}, headers=h(b)).status_code == 400
+    assert client.post("/api/team/supervisors/9999/deploy", json={"site_id": punggol}, headers=h(b)).status_code == 404
+    # a supervisor with no group yet cannot be deployed
+    new = client.post("/api/team/supervisors", json={"name": "Ng Boon Huat", "phone": "81234567"}, headers=h(b)).get_json()
+    r = client.post(f"/api/team/supervisors/{new['id']}/deploy", json={"site_id": punggol}, headers=h(b))
+    assert r.status_code == 409
+    # nothing moved after all the refusals
+    assert client.get("/api/workers/3", headers=h(t["rahim"])).get_json()["site"] == "Tuas Block C"
+    # only the Site Manager adds or edits sites
+    site = {"name": "Jurong pier", "address": "Jurong Pier Rd", "lat": 1.3, "lng": 103.7, "radius_m": 150}
+    for tok in (t["manager"], t["rahim"], t["twc2"]):
+        assert client.post("/api/team/sites", json=site, headers=h(tok)).status_code == 403
+        assert client.put(f"/api/team/sites/{punggol}", json={"name": "X"}, headers=h(tok)).status_code == 403
+        assert client.post(f"/api/team/sites/{punggol}/day-pass", json={"worker_id": 3}, headers=h(tok)).status_code == 403
+    assert client.post("/api/team/sites", json=site, headers=h(b)).status_code in (200, 201)
+
+
+def test_new_group_follows_its_supervisor(client, t):
+    """A group given to a supervisor goes where that supervisor is deployed."""
+    b = t["boss"]
+    sups = client.get("/api/team/groups", headers=h(b)).get_json()["supervisors"]
+    tan = [s for s in sups if s["name"] == "Tan Wei Ming"][0]
+    g = client.post("/api/team/groups", json={"name": "Group F", "supervisor_id": tan["id"]}, headers=h(b)).get_json()
+    assert g["site"]["name"] == "Tuas Block C"
+    changi = site_id(client, b, "Changi depot")
+    assert client.post(f"/api/team/supervisors/{tan['id']}/deploy", json={"site_id": changi}, headers=h(b)).get_json()["workers_moved"] == 10
+    G = client.get("/api/team/groups", headers=h(b)).get_json()
+    assert {x["site"]["name"] for x in G["groups"] if x["supervisor"] and x["supervisor"]["id"] == tan["id"]} == {"Changi depot"}

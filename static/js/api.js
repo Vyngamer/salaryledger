@@ -278,6 +278,8 @@
     teamMoveWorker: (groupId, workerId) => call("POST /api/team/groups/{id}/workers", () => http("POST", `/api/team/groups/${groupId}/workers`, { worker_id: workerId }), async () => ({ ok: true })),
     // POST /api/team/supervisors {name, phone} -> {id, name, employee_no, username, company_code}
     teamAddSupervisor: (data) => call("POST /api/team/supervisors", () => http("POST", "/api/team/supervisors", data), async () => ({ ...data, employee_no: "M00099", username: "m00099", company_code: "SBPL" })),
+    // POST /api/team/supervisors/{id}/deploy {site_id}: the Site Supervisor and their whole group go to this site
+    teamDeploy: (supId, siteId) => call("POST /api/team/supervisors/{id}/deploy", () => http("POST", `/api/team/supervisors/${supId}/deploy`, { site_id: siteId }), async () => ({ ok: true })),
     teamOverview: () => call("GET /api/team/overview", () => http("GET", "/api/team/overview"), async () => { await sleep(200); return TeamMock.overview(); }),
     // GET /api/disputes, GET /api/disputes/{id}, POST /api/disputes/{id}/decision {side: worker|manager, note}
     teamDisputes: () => call("GET /api/disputes", async () => (await http("GET", "/api/disputes")).map(toDispute), async () => TeamMock.disputes()),

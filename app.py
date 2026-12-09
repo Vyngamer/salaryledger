@@ -478,9 +478,12 @@ def worker_shifts(worker_id):
     # Each shift's overtime as the pay check counts it (past 8 h a day or 44 h a week), so the app's
     # hours and the pay check always agree.
     before = db.week_before(conn, worker_id, month) if month and timesheet.valid_month(month) else ()
-    ot = rules.logged(shifts, before=before)["ot_by_shift"]
+    log = rules.logged(shifts, before=before)
+    ot = log["ot_by_shift"]
+    grace = {g["shift_id"]: g["minutes"] for g in log["grace"]}  # short overtime within the grace: shown, not counted
     for s in shifts:
         s["ot_hours"] = ot.get(s["id"]) if s.get("end") else None
+        s["ot_grace_min"] = grace.get(s["id"], 0)
     return jsonify(shifts)
 
 

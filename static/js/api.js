@@ -142,9 +142,11 @@
       return { type, amount: i.amount, rule: i.rule || rule, detail: detail || "" };
     });
     const flags = [...new Set((c.flags || []).map((f) => (typeof f === "string" ? f : FLAG[f.kind] || f.kind)))];
+    // The same flags with their numbers ({kind, days, minutes, amount, ...}), so the text can show them.
+    const flagData = (c.flags || []).map((f) => (typeof f === "string" ? { kind: FLAG[f] || f } : { ...f, kind: FLAG[f.kind] || f.kind }));
     const owed = c.owed ?? c.owed_total ?? 0;
     return { month: c.month || month, owed, status: STATUS[c.status] || c.status || (owed > 0.009 ? "short" : "paid_right"),
-      record: c.record || null, items, flags };
+      record: c.record || null, items, flags, flagData };
   }
   // The API already returns the payslip figures as the screen's list (payslip_id, figures, missing).
   function toPayslip(p) {

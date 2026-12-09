@@ -936,5 +936,8 @@
   "tm_change_group": "Change group or Site Supervisor",
   "tm_safety_title": "{name}: safety lessons",
   "tm_safety_none": "Not done",
-  "tm_safety_note": "Safety lessons in the Saksi app, not official courses. Check official certificates (CSOC, rigger, forklift) as usual."
+  "tm_safety_note": "Safety lessons in the Saksi app, not official courses. Check official certificates (CSOC, rigger, forklift) as usual.",
+  "flag_ot_within_grace": "{days} days with overtime of {grace} minutes or less were not counted ({minutes} min, about ${amount}). The law says all overtime must be paid: ask MWC or TWC2.",
+  "ts_grace_note": "Within the {grace}-minute grace: not counted",
+  "sh_grace_tag": "Short overtime, not counted"
 }

@@ -1287,6 +1287,7 @@
         <div class="row between"><b>${time(s.start)} – ${s.end ? time(s.end) : t("now")}</b><span class="badge ${s.status}">${t("st_" + s.status)}</span></div>
         <div class="tiny">${s.end ? t("h_worked", { h: fmtH(hours(s)) }) + " · " : ""}${esc(s.site)}${s.rest_day ? " · " + t("rest_day") : ""}${s.end_set_by === "worker" ? " · " + t("set_by_you") : s.end_set_by === "manager" ? " · " + t("set_by_manager") : ""}</div>
         ${s.coworker_confirms ? `<div class="tiny">👥 ${t("cw_confirmed", { n: s.coworker_confirms })}</div>` : ""}
+        ${s.ot_grace_min ? `<div class="tiny"><span class="tag amber">${t("sh_grace_tag")} · ${s.ot_grace_min} min</span> ${t("ts_grace_note", { grace: worker?.schedule?.ot_grace_min ?? 15 })}</div>` : ""}
         ${s.note_text ? `<div class="note">🎙 “${esc(s.note_text)}”</div>` : ""}
         ${s.status === "disputed" && s.manager_report ? `<div class="dispute"><b>${t("manager_says", { time: time(s.manager_end) })}</b><br>${esc(s.manager_report)}<br><button class="btn link" style="padding:6px 0 0;justify-content:flex-start;color:var(--red)" data-reply="${s.id}">${t("reply")} →</button></div>` : ""}
         ${s.status === "no_response" ? `<div class="tiny" style="color:var(--amber);margin-top:4px">${t("no_response_help")}</div>` : ""}
@@ -1611,7 +1612,13 @@
   }
 
   // What else the check found (unread lines, limits); shown on both results.
-  const flagsCard = (c) => c.flags?.length ? `<div class="card stack small"><b>${t("also_found")}</b>${c.flags.map((f) => `<div>⚠ ${esc(t("flag_" + f) === "flag_" + f ? f : t("flag_" + f))}</div>`).join("")}</div>` : "";
+  // Flags carry their numbers (api.js flagData), so a line such as the overtime grace can say how much.
+  const flagVars = (f) => Object.fromEntries(Object.entries(f).filter(([k]) => k !== "kind")
+    .map(([k, v]) => [k, k === "amount" && typeof v === "number" ? v.toLocaleString("en-SG", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : esc(v)]));
+  const flagsCard = (c) => {
+    const seen = new Set(), list = (c.flagData || (c.flags || []).map((k) => ({ kind: k }))).filter((f) => !seen.has(f.kind) && seen.add(f.kind));
+    return list.length ? `<div class="card stack small"><b>${t("also_found")}</b>${list.map((f) => `<div>⚠ ${t("flag_" + f.kind) === "flag_" + f.kind ? esc(f.kind) : t("flag_" + f.kind, flagVars(f))}</div>`).join("")}</div>` : "";
+  };
 
   // P5 short / P5b paid right
   function showResult() {

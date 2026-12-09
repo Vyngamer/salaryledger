@@ -66,6 +66,12 @@ OT_MULTIPLIER = float(_get("OT_MULTIPLIER", "1.5"))
 PAY_TOLERANCE = float(_get("PAY_TOLERANCE", "0.01"))  # smaller differences are payslip rounding
 # Part 4 (overtime, rest days) covers workmen earning up to this basic salary; above it no OT claim is made.
 PART4_BASIC_LIMIT = float(_get("PART4_BASIC_LIMIT", "4500"))
+# Minutes around the start and end of the work day that count as on time (groups.schedule_for, team.py).
+CHECK_BUFFER_MIN = float(_get("CHECK_BUFFER_MIN", "15"))
+# Overtime grace (rules.py): a day's overtime counts only when the check-out is MORE than this many minutes
+# after the designated end. An anti-abuse company policy, NOT the law (the Employment Act pays all overtime):
+# the minutes left out are still shown and sealed for a caseworker to claim. 0 = off. Default: CHECK_BUFFER_MIN.
+OT_GRACE_MIN = float(_get("OT_GRACE_MIN", "") or CHECK_BUFFER_MIN)
 # proof.py: an RFC 3161 timestamp authority for the daily anchor (only the root hash is sent). Empty = off.
 ANCHOR_TSA_URL = _get("ANCHOR_TSA_URL", "").strip()
 SITE_RADIUS_M = float(_get("SITE_RADIUS_M", "300"))

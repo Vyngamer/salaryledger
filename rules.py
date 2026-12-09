@@ -53,12 +53,20 @@ Not covered yet (tell the caseworker, not the worker): rest days worked at the e
 (half the pay), a public holiday that falls on a worker's non-working day (an extra day's pay or a day
 off, which the record cannot show), workers on a 5-day week (normal day 9 h), and the $13.60/h OT cap
 for non-workmen earning $2,601-$4,500 (the app is for workmen).
+
+Overtime grace (rules-v3, OT_GRACE_MIN, default 15 minutes; 0 = off). A company anti-abuse POLICY, not the law:
+a day's overtime (hours past 8) counts only when the check-out is more than OT_GRACE_MIN minutes after the
+designated end (the schedule end sealed on the shift, else check-in + 8 h + break). Past it, the whole day's
+overtime counts from the end time (40 minutes late = 40 minutes). Weekly (44-hour) overtime is not touched.
+The Employment Act requires ALL overtime to be paid at 1.5x, so the minutes left out are never hidden: they
+are returned in logged()["grace"], flagged as ot_within_grace with their dollar value (not added to owed),
+and shown to the worker and in the evidence pack, so a caseworker can claim them.
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import config
 
-ENGINE = "rules-v2"   # v2: 44-hour week and public holidays
+ENGINE = "rules-v3"   # v2: 44-hour week and public holidays; v3: overtime grace (OT_GRACE_MIN)
 
 # Gazetted public holidays (MOM press releases of 16 Jun 2025 and 18 Jun 2026). A holiday that falls on a
 # Sunday is listed on the Monday after it, the day the law makes the holiday. Hari Raya Puasa and
@@ -91,6 +99,7 @@ def settings():
         "max_day_hours": _setting("MAX_DAY_HOURS", 12),
         "tolerance": _setting("PAY_TOLERANCE", 0.01),
         "part4_limit": _setting("PART4_BASIC_LIMIT", 4500),
+        "ot_grace_min": _setting("OT_GRACE_MIN", 15),
     }
 
 
@@ -136,12 +145,29 @@ def public_holiday(s):
     return getattr(config, "PUBLIC_HOLIDAYS", PUBLIC_HOLIDAYS).get(str(s["start"])[:10])
 
 
+def designated_end(s, cfg=None):
+    """When the shift was meant to end: the schedule end sealed on the shift at check-in (sched_end, HH:MM on
+    the start's date, the next day if it is before the start), else check-in + the normal day + the break."""
+    cfg = cfg or settings()
+    start = _parse(s["start"])
+    sched = s.get("sched_end")
+    if isinstance(sched, str) and len(sched) == 5:
+        try:
+            end = datetime.fromisoformat(f"{start.date().isoformat()}T{sched}")
+        except ValueError:
+            end = None
+        if end is not None:
+            return end + timedelta(days=1) if end <= start else end
+    return start + timedelta(hours=cfg["normal_day_hours"], minutes=s.get("break_min") or 0)
+
+
 def logged(shifts, cfg=None, before=()):
     """What the worker's own record shows for the month. before: shifts earlier in the month's first
     week (they count toward its 44 hours; their own overtime belongs to the month before)."""
     cfg = cfg or settings()
     normal, weekly = cfg["normal_day_hours"], cfg["weekly_hours"]
     ot_hours, weekly_ot, rest_days, holidays, long_days, by_shift = 0.0, 0.0, [], [], [], {}
+    grace, grace_min = [], cfg.get("ot_grace_min", 0) or 0
     week_normal = {}  # (ISO year, week) -> normal working-day hours so far
     tagged = [(s, False) for s in before or ()] + [(s, True) for s in shifts]
     tagged = [t for t in tagged if t[0].get("end") and t[0].get("start")]
@@ -158,6 +184,13 @@ def logged(shifts, cfg=None, before=()):
             week_ot = max(0.0, week_normal[wk] - weekly) - max(0.0, done - weekly)
         if not mine:
             continue
+        # Overtime grace (company policy, not the law): a check-out no more than ot_grace_min minutes after
+        # the designated end does not count that day's overtime. It is kept in `grace` and shown, never hidden.
+        if day_ot > 0 and grace_min > 0:
+            late_out_min = (_parse(s["end"]) - designated_end(s, cfg)).total_seconds() / 60
+            if late_out_min <= grace_min + 1e-9:
+                grace.append({"shift_id": s.get("id"), "date": str(s["start"])[:10], "minutes": round(day_ot * 60)})
+                day_ot = 0.0
         ot_hours += day_ot + week_ot
         weekly_ot += week_ot
         by_shift[s.get("id")] = round(day_ot + week_ot, 2)
@@ -170,7 +203,8 @@ def logged(shifts, cfg=None, before=()):
         if h > cfg["max_day_hours"]:
             long_days.append({"shift_id": s.get("id"), "date": date, "hours": round(h, 2)})
     return {"ot_hours": ot_hours, "weekly_ot_hours": weekly_ot, "rest_days": rest_days,
-            "public_holidays": holidays, "long_days": long_days, "ot_by_shift": by_shift}
+            "public_holidays": holidays, "long_days": long_days, "ot_by_shift": by_shift,
+            "grace": grace, "grace_minutes": sum(g["minutes"] for g in grace)}
 
 
 def _num(figures, key):
@@ -326,6 +360,11 @@ def check_pay(shifts, figures, basic, before=()):
         flags.append({"kind": "ot_over_monthly_cap", "hours": _whole(ot_logged), "cap": _whole(cfg["ot_monthly_cap"])})
     for d in log["long_days"]:
         flags.append({"kind": "day_over_limit", **d, "limit": _whole(cfg["max_day_hours"])})
+    if log["grace"] and not above_part4:
+        # Shown, never added to owed: the law says all overtime must be paid, so a caseworker may still claim it.
+        m = log["grace_minutes"]
+        flags.append({"kind": "ot_within_grace", "days": len(log["grace"]), "minutes": m,
+                      "amount": cents(m / 60 * r["ot_hourly"]), "grace": _whole(cfg["ot_grace_min"])})
     if figures.get("payment_method") == "cash":
         flags.append({"kind": "paid_in_cash"})
     if no_payslip:
@@ -362,7 +401,8 @@ def check_pay(shifts, figures, basic, before=()):
         "items": items,
         "flags": flags,
         "logged": {"ot_hours": _whole(ot_logged), "rest_days": len(rest), "public_holidays": len(hols),
-                   "weekly_ot_hours": 0 if above_part4 else _whole(log["weekly_ot_hours"])},
+                   "weekly_ot_hours": 0 if above_part4 else _whole(log["weekly_ot_hours"]),
+                   "grace_minutes": 0 if above_part4 else log["grace_minutes"]},
         "paid": {"ot_hours": None if ot_unknown else _whole(ot_hours_paid or 0),
                  "ot_pay": ot_pay, "rest_day_pay": rest_pay, "ph_pay": ph_pay},
         "rates": rates(rate_basic),

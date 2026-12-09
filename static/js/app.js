@@ -220,8 +220,9 @@
   const basicPay = () => Number(profile().basic_monthly || worker.basic_monthly || 0);
   // Employment Act: hourly basic = 12 x monthly basic / (52 x 44); overtime = 1.5 x hourly.
   const otRate = () => (12 * basicPay()) / (52 * 44) * 1.5;
-  // GUESS at a simple rule until the rules engine answers: overtime = hours past the normal day, and every hour on a rest day.
-  const otOf = (s) => !s.end ? 0 : s.rest_day ? hours(s) : Math.max(0, hours(s) - (profile().hours_per_day || 8));
+  // Overtime as the rules engine counts it: the server sends each saved shift's ot_hours (past 8 h a day or 44 h a
+  // week). A shift not on the server yet (just checked out, offline) shows the hours past the normal day.
+  const otOf = (s) => !s.end ? 0 : typeof s.ot_hours === "number" ? s.ot_hours : Math.max(0, hours(s) - (profile().hours_per_day || 8));
   function monthTotals(all) {
     const done = all.filter((s) => s.end);
     return { worked: done.reduce((a, s) => a + hours(s), 0), ot: done.reduce((a, s) => a + otOf(s), 0), days: new Set(done.map((s) => s.start.slice(0, 10))).size };
@@ -489,12 +490,26 @@
     }
   }
 
+  // Installing the app on the home screen: Android / desktop Chrome offer it (beforeinstallprompt); on an iPhone
+  // the worker adds it from Safari's Share menu, so the app says how. Hidden once it runs as an installed app.
+  let installEvt = null;
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; });
+  window.addEventListener("appinstalled", () => { installEvt = null; toast(t("install_done"), 3000); });
+  const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  async function installApp() {
+    if (installEvt) { installEvt.prompt(); await installEvt.userChoice.catch(() => null); installEvt = null; return; }
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    sheet(`<h2>${t("menu_install")}</h2><p>${t(ios ? "install_ios" : "install_other")}</p>
+      <button class="btn primary" id="iOk">${t("done")}</button>`, (el, close) => { $("#iOk", el).onclick = close; });
+  }
+
   function menuSheet() {
     const p = store.get("profile", {}) || {};
     const isWorker = !p.role || p.role === "worker";
     sheet(`
       <h2>${esc(p.name || worker?.name || "")}</h2>
       ${isWorker ? `<button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>` : ""}
+      ${installed() ? "" : `<button class="btn ghost" id="mInstall">📲 ${t("menu_install")}</button>`}
       <button class="btn ghost" id="mLang">🌐 ${t("menu_language")} · <span lang="${LANG}">${LANG_NATIVE[LANG] || "English"}</span></button>
       ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
       ${p.pin_hash && !p.bio_id ? `<button class="btn ghost" id="mBio" hidden>👆 ${t("ob_bio_turn_on", { m: Onboarding.bio.name() })}</button>` : ""}
@@ -507,6 +522,7 @@
       if ($("#mBio", el)) Onboarding.bio.available().then((ok) => { const b = $("#mBio", el); if (ok && b) b.hidden = false; });
       $("#mBio", el)?.addEventListener("click", async () => { close(); await Onboarding.bio.turnOn(); });
       $("#mSet", el).onclick = () => { close(); demoPanel(); };
+      $("#mInstall", el)?.addEventListener("click", () => { close(); installApp(); });
       $("#mOut", el).onclick = () => { close(); logOutSheet(); };
     });
   }

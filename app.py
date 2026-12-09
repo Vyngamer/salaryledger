@@ -410,7 +410,15 @@ def voice(shift_id):
 def worker_shifts(worker_id):
     conn = get_db()
     get_worker(conn, worker_id)
-    return jsonify(db.worker_shifts(conn, worker_id, request.args.get("month")))
+    month = request.args.get("month")
+    shifts = db.worker_shifts(conn, worker_id, month)
+    # Each shift's overtime as the pay check counts it (past 8 h a day or 44 h a week), so the app's
+    # hours and the pay check always agree.
+    before = db.week_before(conn, worker_id, month) if month and timesheet.valid_month(month) else ()
+    ot = rules.logged(shifts, before=before)["ot_by_shift"]
+    for s in shifts:
+        s["ot_hours"] = ot.get(s["id"]) if s.get("end") else None
+    return jsonify(shifts)
 
 
 @app.get("/api/shifts/<int:shift_id>")

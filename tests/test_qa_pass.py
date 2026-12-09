@@ -1,0 +1,54 @@
+"""Full test pass, 9 Dec 2026: privacy of the company side and bad input.
+
+The worker app promises that the Site Supervisor and Site Manager never hear or read a voice note, never
+see a worker's exact position and never see pay (guard.company_view). Rahim's seeded dispute shift has a
+voice note ("Told to finish the slab pour...").
+"""
+from test_team import NOW, client, h, t, verify, worker_signup  # noqa: F401  (pytest fixtures)
+
+import db
+
+HIDDEN = ("note_text", "note_facts", "start_voice_path", "end_voice_path", "lat", "lng", "end_lat", "end_lng")
+
+
+def dispute_shift(client):
+    return db.connect().execute("SELECT shift_id FROM disputes ORDER BY id LIMIT 1").fetchone()[0]
+
+
+def test_company_never_gets_voice_notes_positions_or_pay(client, t):
+    sid = dispute_shift(client)
+    # the worker and the caseworker still see the voice note and position
+    mine = client.get(f"/api/shifts/{sid}", headers=h(t["rahim"])).get_json()
+    assert mine["note_text"] and mine["lat"] is not None
+    for who in ("manager", "boss"):
+        sh = client.get(f"/api/shifts/{sid}", headers=h(t[who])).get_json()
+        assert sh["id"] == sid and all(sh[k] is None for k in HIDDEN), who
+        assert sh["start"] and sh["proof_in"] in ("selfie", "voice", None)  # times and proof kind stay
+        d = client.get("/api/disputes", headers=h(t[who])).get_json()[0]
+        assert all(d["shift"][k] is None for k in HIDDEN) and d["worker"]["basic_salary"] is None
+        assert d["checkout_m"] is not None  # the distance is worked out on the server, before blanking
+        shifts = client.get("/api/workers/3/shifts", headers=h(t[who])).get_json()
+        assert shifts and all(s.get(k) is None for s in shifts for k in HIDDEN)
+        assert client.get("/api/workers/3", headers=h(t[who])).get_json()["basic_salary"] is None
+        assert all(w["basic_salary"] is None for w in client.get("/api/workers", headers=h(t[who])).get_json())
+        day = client.get("/api/shifts?date=2026-12-09", headers=h(t[who])).get_json()
+        assert day and all(s.get(k) is None for s in day for k in HIDDEN)
+    # sites keep their own map position
+    sites = client.get("/api/team/sites", headers=h(t["boss"])).get_json()
+    sites = sites.get("sites", sites) if isinstance(sites, dict) else sites
+    assert all(s["lat"] is not None for s in sites)
+
+
+def test_odd_field_types_are_400_not_500(client, t):
+    sid = dispute_shift(client)
+    did = db.connect().execute("SELECT id FROM disputes ORDER BY id LIMIT 1").fetchone()[0]
+    r = client.post(f"/api/disputes/{did}/decision", json={"side": ["worker"]}, headers=h(t["boss"]))
+    assert r.status_code == 400
+    r = client.post(f"/api/disputes/{did}/decide", json={"decision": {"x": 1}}, headers=h(t["boss"]))
+    assert r.status_code == 400
+    r = client.post(f"/api/shifts/{sid}/coworker", json={"decision": {"x": 1}}, headers=h(t["suresh"]))
+    assert r.status_code < 500
+    r = client.post("/api/payslips", json={"month": "0000-00", "payment_method": "cash"}, headers=h(t["rahim"]))
+    assert r.status_code == 400
+    r = client.post("/api/payslips", json={"month": ["2026-11"], "payment_method": "cash"}, headers=h(t["rahim"]))
+    assert r.status_code == 400

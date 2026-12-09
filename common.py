@@ -25,6 +25,11 @@ def body() -> dict:
     return request.form.to_dict()
 
 
+def word(value, default=""):
+    """A text field as lower-case text; a number, list or object sent by mistake counts as not sent."""
+    return value.strip().lower() if isinstance(value, str) and value.strip() else default
+
+
 def truthy(value):
     return value is True or str(value).strip().lower() in ("1", "true", "yes", "on")
 

@@ -26,7 +26,7 @@ import sites
 import timesheet
 from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
 from auth import auth_bp, token_worker_id
-from common import ERROR_CODES, ApiError, body, fail, get_db, truthy
+from common import ERROR_CODES, ApiError, body, fail, get_db, truthy, word
 from team import team_bp
 from groups import groups_bp, worker_group
 
@@ -79,6 +79,12 @@ def preflight():
 def sign_in_check():
     """401 without a valid token, 403 when this caller may not use this route (guard.py)."""
     guard.check(get_db())
+
+
+@app.after_request
+def company_view(resp):
+    """The company side never gets voice notes, exact positions or pay (guard.company_view)."""
+    return guard.company_view(resp)
 
 
 def who():
@@ -492,7 +498,7 @@ def manager_confirm(shift_id):
     conn = get_db()
     b = body()
     row = get_shift_row(conn, shift_id)
-    decision = (b.get("decision") or "confirm").lower()
+    decision = word(b.get("decision"), "confirm")
     if row["status"] in ("disputed", "decided"):
         fail(409, f"shift is {row['status']}; it can no longer be confirmed")
     now = db.iso(db.now())
@@ -583,7 +589,7 @@ def coworker_confirm(shift_id):
     conn = get_db()
     b = body()
     row = get_shift_row(conn, shift_id)
-    decision = (b.get("decision") or "confirm").lower()
+    decision = word(b.get("decision"), "confirm")
     if decision not in ("confirm", "deny"):
         fail(400, "decision must be confirm or deny")
     stored = "denied" if decision == "deny" else ("confirmed_end" if b.get("end") else "confirmed")
@@ -690,13 +696,13 @@ def dispute_reply(dispute_id):
 @app.post("/api/disputes/<int:dispute_id>/decide")
 def dispute_decide(dispute_id):
     """Director: {"decision": "worker" | "manager", "note": "..."}. Locks the dispute."""
-    return decide(dispute_id, (body().get("decision") or "").lower())
+    return decide(dispute_id, word(body().get("decision")))
 
 
 @app.post("/api/disputes/<int:dispute_id>/decision")
 def dispute_decision(dispute_id):
     """The team screens' name for /decide: {"side": "worker" | "manager", "note": "..."}."""
-    return decide(dispute_id, (body().get("side") or "").lower())
+    return decide(dispute_id, word(body().get("side")))
 
 
 def decide(dispute_id, decision):
@@ -810,6 +816,8 @@ def payslip_check():
     if worker_id is None:
         fail(400, "worker_id is required")
     worker = get_worker(conn, worker_id)
+    if b.get("month") and not (isinstance(b["month"], str) and timesheet.valid_month(b["month"])):
+        fail(400, "month must be YYYY-MM")
     photo = save_upload("photo", "payslips")
 
     if photo:
@@ -939,7 +947,7 @@ def payslip_raise(payslip_id):
     row = conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
     if row is None:
         fail(404, "payslip not found")
-    to = (b.get("to") or "").lower()
+    to = word(b.get("to"))
     if to not in ("director", "caseworker"):
         fail(400, "to must be director or caseworker")
     ngo = (b.get("ngo") or "").strip() or None
@@ -1168,7 +1176,7 @@ def case_status(case_id):
     """Caseworker moves a case along: shared -> reviewing -> filed -> closed."""
     conn = get_db()
     get_case(conn, case_id)
-    status = (body().get("status") or "").lower()
+    status = word(body().get("status"))
     if status not in ("shared", "reviewing", "filed", "closed"):
         fail(400, "status must be shared, reviewing, filed or closed")
     conn.execute("UPDATE cases SET status=? WHERE id=?", (status, case_id))

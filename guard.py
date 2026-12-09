@@ -21,6 +21,8 @@ header, so that one route also takes ?token=.
 AUTH_REQUIRED=false in .env switches all of this off (local testing only, never on a demo
 that other people can reach).
 """
+import json
+
 from flask import g, request
 
 import config
@@ -234,3 +236,44 @@ def check(conn):
     rule = RULES.get(endpoint)
     if rule is None or not rule(conn, who):
         fail(403, "You do not have access to this.", "forbidden")
+
+
+# --- what the company side never receives ------------------------------------------
+# The worker app promises that the Site Supervisor and Site Manager never hear or read a voice note,
+# never see a worker's exact position, and never see pay. Routes they may call still share shift and
+# worker rows with the worker's own screens, so every JSON answer to a manager or director passes
+# through here: these keys are blanked wherever they appear. The worker and their caseworker keep them.
+COMPANY_HIDDEN_SHIFT = ("note_text", "note_facts", "start_voice_path", "end_voice_path",
+                        "lat", "lng", "end_lat", "end_lng")
+COMPANY_HIDDEN_WORKER = ("basic_salary", "hours_per_day", "pay_day", "days_per_week")
+
+
+def _blank(obj):
+    if isinstance(obj, list):
+        for x in obj:
+            _blank(x)
+    elif isinstance(obj, dict):
+        if "worker_id" in obj and "start" in obj:  # a shift row (sites keep their own lat / lng)
+            for k in COMPANY_HIDDEN_SHIFT:
+                if k in obj:
+                    obj[k] = None
+        if "basic_salary" in obj:  # a worker row
+            for k in COMPANY_HIDDEN_WORKER:
+                if k in obj:
+                    obj[k] = None
+        for v in obj.values():
+            _blank(v)
+
+
+def company_view(resp):
+    """after_request: blanks voice notes, exact positions and pay in answers to a manager or director."""
+    who = g.get("who")
+    if not (who and is_staff(who, *EMPLOYER_ROLES)) or resp.mimetype != "application/json" or resp.direct_passthrough:
+        return resp
+    try:
+        data = json.loads(resp.get_data())
+    except ValueError:
+        return resp
+    _blank(data)
+    resp.set_data(json.dumps(data, ensure_ascii=False))
+    return resp

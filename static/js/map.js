@@ -13,10 +13,14 @@ window.SaksiMap = (function () {
   const LOTS = "https://www.onemap.gov.sg/maps/tiles/LandLot/{z}/{x}/{y}.png"; // land lots, laid over the street map
   const SG = [[1.13, 103.55], [1.50, 104.10]]; // OneMap covers Singapore only
   const COLOR = { in: "#0B6B50", out: "#B3261E", wait: "#7C8884", site: "#2F4BE0" };
-  let failed = false; // tiles did not load once: use the drawn map for the rest of this visit
+  // Tiles failed to load recently: draw the Saksi map straight away for a short while instead of waiting again.
+  // Not for the rest of the visit: one slow moment (an in-app browser, weak signal) used to leave every later
+  // screen on the drawn picture.
+  let failedAt = 0;
+  const RETRY_MS = 20000;
   const maps = new Map(); // element id -> Leaflet map, so a repaint removes the old one first
 
-  const usable = () => !!window.L && !failed && navigator.onLine !== false;
+  const usable = () => !!window.L && Date.now() - failedAt > RETRY_MS && navigator.onLine !== false;
   const num = (x) => typeof x === "number" && isFinite(x);
   const hasPoint = (p) => !!p && num(p.lat) && num(p.lng);
 
@@ -48,15 +52,17 @@ window.SaksiMap = (function () {
     let loaded = 0, errors = 0, gaveUp = false;
     const giveUp = () => {
       if (gaveUp || loaded || maps.get(id) !== map) return; // already loading, or replaced by a repaint
-      gaveUp = true; failed = true;
+      gaveUp = true; failedAt = Date.now();
       map.remove(); maps.delete(id);
       onFail?.();
     };
     L.tileLayer(TILES, { detectRetina: true, maxZoom: 19, minZoom: 11, attribution: ATTR })
       .on("tileload", () => { loaded++; })
-      .on("tileerror", () => { if (++errors >= 3) giveUp(); })
+      .on("tileerror", () => { if (++errors >= 8) giveUp(); }) // many failures and not one tile: blocked
       .addTo(map);
-    setTimeout(giveUp, 8000); // nothing loaded in 8 s: a slow or blocked network
+    setTimeout(giveUp, 12000); // nothing loaded in 12 s: a slow or blocked network
+    // The map's box may get its size only after the screen is laid out: without this Leaflet asks for no tiles.
+    [0, 250, 1000].forEach((ms) => setTimeout(() => { if (maps.get(id) === map) map.invalidateSize(); }, ms));
     return map;
   }
 
@@ -67,9 +73,9 @@ window.SaksiMap = (function () {
   }
   function drawCheckin(id, { site, me, state, onFail }) {
     const haveSite = hasPoint(site), haveMe = hasPoint(me);
-    if (!haveSite && !haveMe) return null;
     const map = base(id, onFail);
     if (!map) return null;
+    if (!haveSite && !haveMe) { map.fitBounds(SG); return map; } // no site set and no location yet: all of Singapore
     const color = state === "in" ? COLOR.in : state === "out" ? COLOR.out : COLOR.wait;
     const fit = [];
     if (haveSite) {

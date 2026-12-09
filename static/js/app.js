@@ -1304,7 +1304,7 @@
     main.innerHTML = `
       <label class="ps-drop" for="pf">
         <span class="ti">${PI.file}</span><b>${t("ps_choose")}</b><span class="tiny">${t("ps_choose_sub")}</span>
-        <span class="src"><span>${t("ps_src_files")}</span><span>${t("ps_src_photos")}</span><span>WhatsApp</span></span>
+        <span class="src"><span>${t("ps_src_files")}</span><span>${t("ps_src_photos")}</span></span>
       </label>
       <input type="file" id="pf" accept="application/pdf,image/*" hidden>
       <div id="sel"></div>

@@ -59,6 +59,10 @@ STAFF_LIST = [("SBPL", "E10427", "worker", "Rahim Uddin", "+6580000003", "Tuas B
               ("SBPL", "E10433", "worker", "Suresh Kumar", "+6580000004", "Tuas Block C", "suresh"),
               ("SBPL", "E10440", "worker", "Hossain Mia", "+6580000005", "Tuas Block C", "hossain"),
               ("SBPL", "M00012", "manager", "Tan Wei Ming", "+6580000012", "Tuas Block C", "manager"),
+              ("SBPL", "M00013", "manager", "Muthu Rajan", "+6580000013", "Tuas Block C", "supervisor2"),
+              ("SBPL", "M00014", "manager", "Aung Kyaw Min", "+6580000014", "Punggol grass cutting", "supervisor3"),
+              ("SBPL", "M00015", "manager", "Chen Jian Hua", "+6580000015", "Tengah Block 5", "supervisor4"),
+              ("SBPL", "M00016", "manager", "Siti Rahmah", "+6580000016", "Changi depot", "supervisor5"),
               ("SBPL", "D00001", "boss", "Lim Hui Ling", "+6580000101", "All sites", "director"),
               ("SMPL", "E20001", "worker", "Murugan Selvam", "+6580000001", "Jurong Port Road", "murugan")]
 # (org, name, address, area, lat, lng, radius_m, worker keys). Addresses are the streets at these points on
@@ -67,10 +71,17 @@ SITES = [("Sample Builders Pte Ltd", "Tuas Block C", "Tuas Avenue 11", "Tuas", 1
           ["karim", "rahim", "suresh", "hossain"]),
          ("Sample Builders Pte Ltd", "Punggol grass cutting", "Sentul Crescent, by Punggol Waterway", "Punggol",
           1.4103, 103.9026, 150, []),
+         ("Sample Builders Pte Ltd", "Tengah Block 5", "Tengah Drive", "Tengah", 1.3580, 103.7360, 250, []),
+         ("Sample Builders Pte Ltd", "Changi depot", "Changi Business Park Crescent", "Changi", 1.3340, 103.9650, 200, []),
          ("Sample Marine Pte Ltd", "Jurong Port Road", "Jalan Buroh, Jurong Wharf", "Jurong", 1.3080, 103.7180, 300,
           ["murugan"])]
 # (name, role, org, sign-in username). Every demo staff password is config.STAFF_DEMO_PASSWORD.
+# In the app: role 'manager' = Site Supervisor (one per group of 10 workers), 'director' = Site Manager.
 STAFF = [("Tan Wei Ming", "manager", "Sample Builders Pte Ltd", "manager"),
+         ("Muthu Rajan", "manager", "Sample Builders Pte Ltd", "supervisor2"),
+         ("Aung Kyaw Min", "manager", "Sample Builders Pte Ltd", "supervisor3"),
+         ("Chen Jian Hua", "manager", "Sample Builders Pte Ltd", "supervisor4"),
+         ("Siti Rahmah", "manager", "Sample Builders Pte Ltd", "supervisor5"),
          ("Lim Hui Ling", "director", "Sample Builders Pte Ltd", "director"),
          ("Priya Nair", "caseworker", "TWC2", "twc2"),
          ("Daniel Ong", "caseworker", "MWC", "mwc")]
@@ -353,6 +364,94 @@ def seed_to_confirm(conn, hossain):
     db.seal_shift(conn, sid, end=db.iso(end), end_lat=lat, end_lng=lng, sealed_at=db.iso(end))
 
 
+# The rest of Sample Builders' 50 workers (sample names; employee numbers E10501-E10546, phones +65 8000 1001-1046).
+CREW = [
+    ("Abdul Karim", "bn", "rebar worker"), ("Mohammad Rafiq", "bn", "general worker"), ("Shahidul Islam", "bn", "scaffolder"),
+    ("Jahangir Alam", "bn", "rebar worker"), ("Nurul Amin", "bn", "concreter"), ("Rubel Hossain", "bn", "general worker"),
+    ("Sohel Rana", "bn", "formwork carpenter"), ("Mizanur Rahman", "bn", "rebar worker"), ("Faruk Ahmed", "bn", "scaffolder"),
+    ("Kamal Uddin", "bn", "general worker"), ("Monir Hossain", "bn", "concreter"), ("Arif Hasan", "bn", "rebar worker"),
+    ("Shafiqul Islam", "bn", "general worker"), ("Rasel Mia", "bn", "formwork carpenter"), ("Habibur Rahman", "bn", "scaffolder"),
+    ("Delwar Hossain", "bn", "general worker"),
+    ("Murali Krishnan", "ta", "formwork carpenter"), ("Senthil Kumar", "ta", "general worker"), ("Rajesh Pandian", "ta", "electrician"),
+    ("Vignesh Raman", "ta", "plumber"), ("Karthik Subramaniam", "ta", "general worker"), ("Ganesan Velu", "ta", "concreter"),
+    ("Prakash Arumugam", "ta", "formwork carpenter"), ("Saravanan Muthu", "ta", "general worker"), ("Arjun Selvaraj", "ta", "rebar worker"),
+    ("Manikandan Ravi", "ta", "scaffolder"), ("Balaji Natarajan", "ta", "electrician"),
+    ("Kyaw Zin Htet", "my", "general worker"), ("Min Thu Aung", "my", "scaffolder"), ("Zaw Lin Oo", "my", "rebar worker"),
+    ("Htet Aung Naing", "my", "general worker"), ("Thant Zin Win", "my", "concreter"), ("Soe Moe Kyaw", "my", "formwork carpenter"),
+    ("Ye Min Tun", "my", "general worker"), ("Naing Lin Aung", "my", "plumber"), ("Win Ko Ko", "my", "general worker"),
+    ("Wang Jun", "zh", "formwork carpenter"), ("Li Qiang", "zh", "general worker"), ("Zhang Wei", "zh", "electrician"),
+    ("Liu Yang", "zh", "rebar worker"), ("Chen Gang", "zh", "concreter"), ("Zhao Lei", "zh", "general worker"),
+    ("Huang Ming", "zh", "scaffolder"), ("Zhou Bin", "zh", "plumber"), ("Wu Hao", "zh", "general worker"),
+    ("Xu Feng", "zh", "formwork carpenter"),
+]
+# (group, Site Supervisor username, site). Group A is the demo group: Rahim, Karim, Suresh, Hossain and 6 more.
+GROUPS = [("Group A", "manager", "Tuas Block C"), ("Group B", "supervisor2", "Tuas Block C"),
+          ("Group C", "supervisor3", "Punggol grass cutting"), ("Group D", "supervisor4", "Tengah Block 5"),
+          ("Group E", "supervisor5", "Changi depot")]
+NOT_IN_TODAY = {7, 19, 33, 44}      # CREW indexes with no check-in yet today (grey "hasn't checked in" alerts)
+PENDING_YESTERDAY = {2, 11, 25, 38}  # CREW indexes whose last working day still waits for their Site Supervisor
+
+
+def last_working_day(today):
+    day = today - timedelta(days=1)
+    return day - timedelta(days=1) if day.weekday() == 6 else day
+
+
+def seed_crew(conn, staff_ids, demo_workers):
+    """46 more Sample Builders workers, 5 groups of 10 (each with a Site Supervisor and a site), and their
+    December so far: Monday to Saturday, confirmed by their supervisor; most checked in this morning.
+    Uses its own random numbers, so Rahim's record and totals do not change."""
+    rng = random.Random(23)
+    site_of = {r["name"]: dict(r) for r in conn.execute("SELECT * FROM sites WHERE org='Sample Builders Pte Ltd'")}
+    group_ids = []
+    for name, username, site in GROUPS:
+        group_ids.append(conn.execute("INSERT INTO work_groups (org, name, supervisor_id, site_id) VALUES (?, ?, ?, ?)",
+                                      ("Sample Builders Pte Ltd", name, staff_ids[username], site_of[site]["id"])).lastrowid)
+    # Group A: the four demo workers + the first 6 of the crew; then 10 to a group.
+    members = {0: [w["id"] for w in demo_workers]}
+    now = db.now()
+    today = now.date()
+    yesterday = last_working_day(today)
+    crew = []
+    for i, (name, lang, trade) in enumerate(CREW):
+        gi = 0 if i < 6 else 1 + (i - 6) // 10
+        site = site_of[GROUPS[gi][2]]
+        w = dict(name=name, language=lang, basic_salary=float(rng.choice([900, 950, 1000, 1050, 1100])), trade=trade,
+                 employer="Sample Builders Pte Ltd", site=site["name"], site_lat=site["lat"], site_lng=site["lng"],
+                 phone=f"+658000{1001 + i}", hours_per_day=8, pay_day=7, days_per_week=6)
+        w["id"] = add_worker(conn, w)
+        eno = f"E{10501 + i}"
+        conn.execute("UPDATE workers SET company_code='SBPL', employee_no=?, verified=1 WHERE id=?", (eno, w["id"]))
+        conn.execute("INSERT INTO staff_list (company_code, employee_no, role, name, phone, site, worker_id) "
+                     "VALUES ('SBPL', ?, 'worker', ?, ?, ?, ?)", (eno, name, w["phone"], site["name"], w["id"]))
+        members.setdefault(gi, []).append(w["id"])
+        crew.append((i, w))
+    for gi, ids in members.items():
+        site = site_of[GROUPS[gi][2]]
+        for wid in ids:
+            conn.execute("UPDATE workers SET group_id=? WHERE id=?", (group_ids[gi], wid))
+            conn.execute("DELETE FROM site_workers WHERE worker_id=?", (wid,))
+            conn.execute("INSERT INTO site_workers (site_id, worker_id) VALUES (?, ?)", (site["id"], wid))
+    for i, w in crew:
+        day = date(2026, 12, 1)
+        while day < today:
+            if day.weekday() != 6:
+                start = datetime(day.year, day.month, day.day, 8, 0)
+                net = 4.0 if day.weekday() == 5 else 8.0
+                net += rng.choice([0, 1, 1.5, 2, 2.5, 3])
+                if start + timedelta(hours=net + 2) <= now:
+                    sid, end = add_shift(conn, rng, w, start, net)
+                    if not (day == yesterday and i in PENDING_YESTERDAY):
+                        confirm(conn, sid, end, delay_h=rng.randint(6, 20))
+            day += timedelta(days=1)
+        start = now.replace(hour=7, minute=50, second=0, microsecond=0) + timedelta(minutes=rng.randint(0, 25))
+        if today.weekday() != 6 and i not in NOT_IN_TODAY and start <= now:
+            conn.execute("INSERT INTO shifts (worker_id, start, break_min, lat, lng, status) VALUES (?, ?, 60, ?, ?, 'pending')",
+                         (w["id"], db.iso(start), round(w["site_lat"] + rng.uniform(-0.0006, 0.0006), 6),
+                          round(w["site_lng"] + rng.uniform(-0.0006, 0.0006), 6)))
+    return group_ids
+
+
 def seed_murugan(conn, rng, worker):
     """Second case for the caseworker inbox: paid in cash, no payslips."""
     for d in range(2, 29):
@@ -400,6 +499,7 @@ def main(full=False):
     seed_murugan(conn, rng, murugan)
     seed_today(conn, suresh)
     seed_to_confirm(conn, hossain)
+    seed_crew(conn, staff_ids, [karim, rahim, suresh, hossain])
 
     if full:
         dest = config.UPLOAD_DIR / "payslips" / "seed_payslip_2026-11.png"
@@ -415,9 +515,9 @@ def main(full=False):
           f"Murugan (id {murugan['id']}); {len(shifts)} shifts for Rahim; chain ok={chain['ok']}")
     print(f"November check (not stored unless --full): owed ${nov['owed_total']:.2f}")
     print(f"Sample payslip photo for the demo: {sample}")
-    print("Staff sign-in (POST /api/staff/login): usernames manager, director, twc2, mwc; "
-          "password from STAFF_DEMO_PASSWORD in .env")
-    print("App sign-up by staff list: company SBPL, E10427 Rahim, M00012 manager, D00001 director "
+    print("Staff sign-in (POST /api/staff/login): Site Supervisors manager, supervisor2-supervisor5; Site Manager "
+          "director; caseworkers twc2, mwc; password from STAFF_DEMO_PASSWORD in .env")
+    print("App sign-up by staff list: company SBPL, E10427 Rahim, Site Supervisors M00012-M00016, Site Manager D00001 "
           "(SMS code = SMS_DEMO_CODE)")
     conn.close()
 

@@ -104,7 +104,7 @@ def build(worker, shifts, checks, pay_events=None):
                                   and (s.get("coworker_confirms") or 0) > 0),
              "not_backed": {k: sum(1 for s in sealed if s.get("status") == k and not (s.get("coworker_confirms") or 0))
                             for k in ("pending", "no_reply", "disputed")},
-             "formula": "shifts confirmed by the manager, decided by the director, or confirmed by at least one "
+             "formula": "shifts confirmed by the Site Supervisor, decided by the Site Manager, or confirmed by at least one "
                         "co-worker, divided by all sealed shifts"}
 
     timeline = [{"shift_id": s.get("id"), "date": str(s["start"])[:10], "start": s["start"], "end": s["end"],

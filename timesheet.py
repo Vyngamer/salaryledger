@@ -21,11 +21,11 @@ import rules
 import sites
 
 STATUS_TEXT = {
-    "pending": "Waiting for the manager",
-    "confirmed": "Confirmed by the manager",
-    "no_reply": "No manager reply within 48 hours: the worker's record stands",
-    "disputed": "Manager disputed it: waiting for the director",
-    "decided": "Decided by the director",
+    "pending": "Waiting for the Site Supervisor",
+    "confirmed": "Confirmed by the Site Supervisor",
+    "no_reply": "No Site Supervisor reply within 48 hours: the worker's record stands",
+    "disputed": "Site Supervisor disputed it: waiting for the Site Manager",
+    "decided": "Decided by the Site Manager",
 }
 LOCATION_TEXT = {
     "on_site": "At the site",
@@ -34,7 +34,7 @@ LOCATION_TEXT = {
     "no_location": "No location",
 }
 SET_BY_TEXT = {"device": "Check-out on the phone", "worker": "Added by the worker",
-               "manager": "Added by the manager"}
+               "manager": "Added by the Site Supervisor"}
 CSV_COLUMNS = ["date", "day", "start", "end", "break_min", "hours", "ot_hours", "rest_day", "location",
                "finish_time_set_by", "manager", "coworker_confirms", "seal"]
 

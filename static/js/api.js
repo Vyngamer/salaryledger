@@ -55,6 +55,8 @@
   }
 
   // Run the live call or the mock, depending on SOURCE.
+  // The Site Manager looking at one group's screens (Team overview -> a group card): ?group=<id>.
+  const grp = (sep) => { const g = localStorage.getItem("saksi.teamGroup"); return g ? `${sep}group=${encodeURIComponent(g)}` : ""; };
   async function call(name, live, mock) {
     if (SOURCE === "mock") return mock();
     try { return await live(); }
@@ -242,12 +244,12 @@
 
     // ----- team screens (manager / project director). All GUESSES, see docs/worker-app-api.md -----
     // GET /api/team/summary?as=manager|boss -> {now, me: {name, title}, alert_count}
-    teamSummary: (as) => call("GET /api/team/summary", () => http("GET", `/api/team/summary?as=${as}`), async () => TeamMock.summary(as)),
+    teamSummary: (as) => call("GET /api/team/summary", () => http("GET", `/api/team/summary?as=${as}` + grp("&")), async () => TeamMock.summary(as)),
     // GET /api/team/live -> {now, site: {id, name, radius_m}, workers: [{id, name, shift_id, start, end, state: on_site|away|out|not_in,
     //   distance_m | distance_km, voice, selfie, normal_end, worked_min, end_set_by, day_pass}]}
-    teamLive: () => call("GET /api/team/live", () => http("GET", "/api/team/live"), async () => { await sleep(200); return TeamMock.live(); }),
+    teamLive: () => call("GET /api/team/live", () => http("GET", "/api/team/live" + grp("?")), async () => { await sleep(200); return TeamMock.live(); }),
     // GET /api/team/alerts?as=manager|boss -> [{id, level: red|amber|grey, kind, worker_id, worker_name, shift_id?, title, sub, action, dispute_id?}]
-    teamAlerts: (as) => call("GET /api/team/alerts", () => http("GET", `/api/team/alerts?as=${as}`), async () => { await sleep(200); return TeamMock.alerts(as); }),
+    teamAlerts: (as) => call("GET /api/team/alerts", () => http("GET", `/api/team/alerts?as=${as}` + grp("&")), async () => { await sleep(200); return TeamMock.alerts(as); }),
     // POST /api/team/alerts/{id}/dismiss
     teamDismiss: (id) => call("POST /api/team/alerts/{id}/dismiss", () => http("POST", `/api/team/alerts/${id}/dismiss`, {}), async () => TeamMock.dismiss(id)),
     // GET /api/team/workers/{id} -> {site, ot_month, to_confirm}
@@ -255,7 +257,7 @@
     // POST /api/shifts/{id}/manager-checkout {end, reason, note, spoke_to_worker} -> shift stays pending; the worker sees "finish time added by your manager"
     teamCheckout: (shiftId, data) => call("POST /api/shifts/{id}/manager-checkout", () => http("POST", `/api/shifts/${shiftId}/manager-checkout`, data), async () => { await sleep(500); return TeamMock.checkout(shiftId, data); }),
     // GET /api/team/to-confirm -> [{shift_id, worker_id, name, start, end, worked_min, hours_left, tag?, reason?, lapsed?, reported?}]
-    teamToConfirm: () => call("GET /api/team/to-confirm", () => http("GET", "/api/team/to-confirm"), async () => { await sleep(200); return TeamMock.toConfirm(); }),
+    teamToConfirm: () => call("GET /api/team/to-confirm", () => http("GET", "/api/team/to-confirm" + grp("?")), async () => { await sleep(200); return TeamMock.toConfirm(); }),
     // POST /api/shifts/{id}/confirm
     teamConfirm: (shiftId) => call("POST /api/shifts/{id}/confirm", () => http("POST", `/api/shifts/${shiftId}/confirm`, {}), async () => { await sleep(300); return TeamMock.confirmShift(shiftId); }),
     // POST /api/shifts/{id}/report {manager_end, report} -> opens a dispute the worker can reply to
@@ -267,6 +269,15 @@
     // POST /api/team/sites/{id}/day-pass {worker_id, date}: the worker may check in there on that day only
     teamDayPass: (p) => call("POST /api/team/sites/{id}/day-pass", () => http("POST", `/api/team/sites/${p.site_id}/day-pass`, p), async () => { await sleep(300); return TeamMock.dayPass(p); }),
     // GET /api/team/overview (project director) -> {managers: [{id, name, site, workers, red, amber, on_site, to_confirm, no_reply, disputes}], workers_total, on_site, red, disputes, ngo_cases, open_dispute}
+    // ----- groups (Site Manager sets up; a Site Supervisor reads their own) -----
+    // GET /api/team/groups -> {groups: [{id, name, supervisor: {id, name, employee_no}, site: {id, name}, workers: [{id, name, employee_no, trade}], size}], unassigned, supervisors, sites, group_size}
+    teamGroups: () => call("GET /api/team/groups", () => http("GET", "/api/team/groups"), async () => ({ groups: [], unassigned: [], supervisors: [], sites: [], group_size: 10 })),
+    // POST /api/team/groups {name, supervisor_id, site_id} or PUT /api/team/groups/{id}
+    teamSaveGroup: (id, data) => call("POST /api/team/groups", () => http(id ? "PUT" : "POST", id ? `/api/team/groups/${id}` : "/api/team/groups", data), async () => data),
+    // POST /api/team/groups/{id}/workers {worker_id}: move a worker into this group (and its site)
+    teamMoveWorker: (groupId, workerId) => call("POST /api/team/groups/{id}/workers", () => http("POST", `/api/team/groups/${groupId}/workers`, { worker_id: workerId }), async () => ({ ok: true })),
+    // POST /api/team/supervisors {name, phone} -> {id, name, employee_no, username, company_code}
+    teamAddSupervisor: (data) => call("POST /api/team/supervisors", () => http("POST", "/api/team/supervisors", data), async () => ({ ...data, employee_no: "M00099", username: "m00099", company_code: "SBPL" })),
     teamOverview: () => call("GET /api/team/overview", () => http("GET", "/api/team/overview"), async () => { await sleep(200); return TeamMock.overview(); }),
     // GET /api/disputes, GET /api/disputes/{id}, POST /api/disputes/{id}/decision {side: worker|manager, note}
     teamDisputes: () => call("GET /api/disputes", async () => (await http("GET", "/api/disputes")).map(toDispute), async () => TeamMock.disputes()),

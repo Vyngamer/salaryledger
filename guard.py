@@ -4,12 +4,14 @@ Every /api route needs 'Authorization: Bearer <token>' (from sign-up, POST /api/
 POST /api/staff/login), except the public ones in PUBLIC. A route that is not listed in RULES
 is refused, so a new route stays closed until someone decides who may use it.
 
-Who sees what:
+Who sees what (staff.role in the database -> name in the app; see groups.py):
   worker      only their own record: shifts, payslips, cases, disputes. May confirm a
               co-worker's shift (same employer, never their own).
-  manager     shifts and disputes of workers at their own employer (staff.org == worker.employer);
-              confirms or reports shifts. Never sees payslips or cases.
-  director    as manager, and decides disputes; the team overview (team.py).
+  manager     the SITE SUPERVISOR: shifts and disputes of the workers in their own group only
+              (work_groups.supervisor_id); confirms or reports shifts, helps check out. Cannot add or
+              edit sites, give day passes or move workers. Never sees payslips or cases.
+  director    the SITE MANAGER: every worker of their own employer (staff.org == worker.employer);
+              sites, Site Supervisor accounts, groups, moving workers, deciding disputes, the overview.
   caseworker  only workers who shared a case with their NGO (cases.ngo == staff.org): those
               cases, and those workers' shifts and payslips. Moves the case status along.
 
@@ -22,6 +24,7 @@ that other people can reach).
 from flask import g, request
 
 import config
+import groups
 from auth import principal
 from common import fail
 
@@ -81,10 +84,13 @@ def is_staff(who, *roles):
 
 
 def employer_staff(conn, who, worker_id, *roles):
-    """Manager or director (or the roles given) of this worker's employer."""
+    """The Site Manager (director) of this worker's employer, or the Site Supervisor (manager) of the worker's
+    own group (or only the roles given)."""
     roles = roles or EMPLOYER_ROLES
-    return (is_staff(who, *roles) and worker_id is not None
-            and who["row"].get("org") is not None and employer_of(conn, worker_id) == who["row"]["org"])
+    if not (is_staff(who, *roles) and worker_id is not None
+            and who["row"].get("org") is not None and employer_of(conn, worker_id) == who["row"]["org"]):
+        return False
+    return who["row"]["role"] != "manager" or groups.supervises(conn, who["id"], worker_id)
 
 
 def caseworker_for(conn, who, worker_id):
@@ -175,10 +181,17 @@ RULES = {
     "team.worker": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
     "team.to_confirm": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
     "team.list_sites": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
-    "team.add_site": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
-    "team.edit_site": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
-    "team.day_pass": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    # only the Site Manager sets up sites and moves workers (a day pass sends a worker to another site)
+    "team.add_site": lambda c, w: is_staff(w, "director"),
+    "team.edit_site": lambda c, w: is_staff(w, "director"),
+    "team.day_pass": lambda c, w: is_staff(w, "director"),
     "team.overview": lambda c, w: is_staff(w, "director"),
+    # groups (groups.py): a Site Supervisor may read their own group; the Site Manager runs them all
+    "groups.list_groups": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "groups.add_group": lambda c, w: is_staff(w, "director"),
+    "groups.edit_group": lambda c, w: is_staff(w, "director"),
+    "groups.move_worker": lambda c, w: is_staff(w, "director"),
+    "groups.add_supervisor": lambda c, w: is_staff(w, "director"),
     # payslips: the worker, or their caseworker (read only)
     "payslip_check": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),
     "payslip_recheck": lambda c, w: is_worker(w) and owner_only(c, w, worker_of_payslip(c, view("payslip_id"))),

@@ -28,6 +28,7 @@ from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
 from auth import auth_bp, token_worker_id
 from common import ERROR_CODES, ApiError, body, fail, get_db, truthy
 from team import team_bp
+from groups import groups_bp, worker_group
 
 ALLOWED_UPLOADS = {
     "selfies": {".jpg", ".jpeg", ".png", ".webp", ".heic"},
@@ -41,6 +42,7 @@ app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB per request
 app.json.ensure_ascii = False  # Bengali/Tamil/Burmese text stays readable
 app.register_blueprint(auth_bp)
 app.register_blueprint(team_bp)
+app.register_blueprint(groups_bp)
 app.register_blueprint(proof.proof_bp)
 app.register_blueprint(salary.salary_bp)
 app.register_blueprint(rights.rights_bp)
@@ -227,6 +229,10 @@ def list_workers():
     if w and w["kind"] == "staff" and w["row"]["role"] == "caseworker":
         rows = conn.execute("SELECT * FROM workers WHERE id IN (SELECT worker_id FROM cases WHERE ngo=?) "
                             "ORDER BY id", (w["row"].get("org"),))
+    elif w and w["kind"] == "staff" and w["row"]["role"] == "manager":  # Site Supervisor: own group only
+        rows = conn.execute("SELECT * FROM workers WHERE employer=? AND id IN (SELECT w.id FROM workers w "
+                            "JOIN work_groups gr ON gr.id=w.group_id WHERE gr.supervisor_id=?) ORDER BY id",
+                            (w["row"].get("org"), w["id"]))
     elif w and w["kind"] == "staff":
         rows = conn.execute("SELECT * FROM workers WHERE employer=? ORDER BY id", (w["row"].get("org"),))
     else:
@@ -245,6 +251,7 @@ def worker_detail(worker_id):
     # The work site with its boundary (the app only lets the worker check in inside it), and today's day pass.
     w["site_info"] = sites.worker_site(conn, w)
     w["day_pass"] = sites.day_pass_site(conn, worker_id, db.now().date().isoformat())
+    w["group"] = worker_group(conn, w)  # {name, supervisor, site}: who the worker's Site Supervisor is
     return jsonify(db.public_worker(w))
 
 
@@ -453,9 +460,12 @@ def manager_shifts():
     sql = ("SELECT s.* FROM shifts s JOIN workers w ON w.id=s.worker_id "
            "WHERE substr(s.start,1,10)=?")
     args = [date]
-    if staff_org():  # a manager or director sees their own employer's workers only
+    if staff_org():  # a Site Manager sees their own employer's workers, a Site Supervisor their own group's
         sql += " AND w.employer=?"
         args.append(staff_org())
+    if staff_org("manager"):
+        sql += " AND w.id IN (SELECT w2.id FROM workers w2 JOIN work_groups gr ON gr.id=w2.group_id WHERE gr.supervisor_id=?)"
+        args.append(who()["id"])
     if request.args.get("status"):
         sql += " AND s.status=?"
         args.append(request.args["status"])
@@ -602,7 +612,10 @@ def dispute_out(conn, row):
     mgr = None
     if d.get("reported_by"):
         mgr = conn.execute("SELECT name FROM staff WHERE id=?", (d["reported_by"],)).fetchone()
-    if mgr is None:  # reports from before reported_by existed: the employer's manager
+    if mgr is None and worker.get("group_id"):  # reports from before reported_by existed: the group's Site Supervisor
+        mgr = conn.execute("SELECT s.name FROM staff s JOIN work_groups gr ON gr.supervisor_id=s.id WHERE gr.id=?",
+                           (worker["group_id"],)).fetchone()
+    if mgr is None:
         mgr = conn.execute("SELECT name FROM staff WHERE role='manager' AND org=? ORDER BY id LIMIT 1",
                            (worker.get("employer"),)).fetchone()
     d["manager_name"] = mgr["name"] if mgr else None
@@ -635,9 +648,12 @@ def list_disputes():
     if status:
         where.append("d.status=?")
         args.append(status)
-    if staff_org():  # a manager or director sees their own employer's disputes only
+    if staff_org():  # a Site Manager sees their own employer's disputes, a Site Supervisor their own group's
         where.append("w.employer=?")
         args.append(staff_org())
+    if staff_org("manager"):
+        where.append("w.id IN (SELECT w2.id FROM workers w2 JOIN work_groups gr ON gr.id=w2.group_id WHERE gr.supervisor_id=?)")
+        args.append(who()["id"])
     rows = conn.execute(sql + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY d.id DESC", args)
     return jsonify([dispute_out(conn, r) for r in rows])
 

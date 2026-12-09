@@ -137,7 +137,8 @@ def test_live(client, t):
     L = client.get("/api/team/live", headers=h(t["manager"])).get_json()
     assert L["now"] == "2026-12-09T21:05" and L["site"]["name"] == "Tuas Block C" and L["site"]["radius_m"] == 300
     by = {w["id"]: w for w in L["workers"]}
-    assert set(by) == {2, 3, 4, 5}  # Murugan works for another employer
+    assert set(by) == set(range(2, 12))  # Tan's group only: not the other groups, not Murugan (another employer)
+    assert {by[i]["state"] for i in range(6, 12)} == {"on_site"}  # the rest of Group A checked in this morning
     assert by[4]["state"] == "away" and by[4]["distance_km"] == 1.2
     assert by[4]["voice"] is None  # the app promises workers their manager never sees their voice notes
     assert by[4]["normal_end"] == "2026-12-09T17:05" and by[4]["shift_id"]
@@ -232,8 +233,14 @@ def test_report_then_boss_decides(client, t):
 def test_overview_is_for_the_director(client, t):
     assert client.get("/api/team/overview", headers=h(t["manager"])).status_code == 403
     O = client.get("/api/team/overview", headers=h(t["boss"])).get_json()
-    assert O["workers_total"] == 4 and O["on_site"] == 0 and O["disputes"] == 1 and O["ngo_cases"] is None
+    # 50 workers; not in today: Karim, Rahim, Hossain + 4 crew; Suresh is away
+    assert O["workers_total"] == 50 and O["on_site"] == 42 and O["disputes"] == 1 and O["ngo_cases"] is None
+    assert O["supervisors_total"] == 5 and O["ungrouped"] == 0
+    assert [g["workers"] for g in O["groups"]] == [10] * 5 and O["groups"][0]["name"] == "Group A"
+    assert O["groups"][0]["supervisor"]["name"] == "Tan Wei Ming" and O["groups"][0]["disputes"] == 1
+    assert O["groups"][0]["hours_month"] > 0 and O["hours_month"] >= sum(g["hours_month"] for g in O["groups"]) - 0.5
     assert O["managers"][0]["name"] == "Tan Wei Ming" and O["open_dispute"]["worker_name"] == "Rahim Uddin"
+    assert "basic_salary" not in str(O) and "owed" not in str(O)  # monthly totals are hours, never pay
 
 
 def test_team_routes_refuse_workers_and_caseworkers(client, t):
@@ -249,14 +256,23 @@ def test_team_routes_refuse_workers_and_caseworkers(client, t):
 
 def test_sites_and_day_pass(client, t):
     W = client.get("/api/team/sites", headers=h(t["manager"])).get_json()
-    assert W["today"] == "2026-12-09" and [s["name"] for s in W["sites"]] == ["Tuas Block C", "Punggol grass cutting"]
-    assert W["sites"][0]["workers"] == [2, 3, 4, 5] and {w["id"] for w in W["workers"]} == {2, 3, 4, 5}
+    assert W["today"] == "2026-12-09" and [s["name"] for s in W["sites"]] == [
+        "Tuas Block C", "Punggol grass cutting", "Tengah Block 5", "Changi depot"]
+    assert W["sites"][0]["workers"] == list(range(2, 12)) + list(range(12, 22))  # Groups A and B
+    assert {w["id"] for w in W["workers"]} == set(range(2, 12))  # a Site Supervisor's list: their own group
     punggol = W["sites"][1]["id"]
+    # Only the Site Manager adds or edits sites and gives day passes
+    ok = {"name": "Y", "lat": 1.35, "lng": 103.8, "shape": "circle", "radius_m": 150}
+    assert client.post("/api/team/sites", json=ok, headers=h(t["manager"])).status_code == 403
+    assert client.put(f"/api/team/sites/{punggol}", json=ok, headers=h(t["manager"])).status_code == 403
+    assert client.post(f"/api/team/sites/{punggol}/day-pass", json={"worker_id": 4, "date": "2026-12-09"},
+                       headers=h(t["manager"])).status_code == 403
+    t = dict(t, manager=t["boss"])  # the rest of this test is the Site Manager
     bad = {"name": "X", "lat": 51.5, "lng": -0.1, "shape": "circle", "radius_m": 150, "workers": []}
     assert client.post("/api/team/sites", json=bad, headers=h(t["manager"])).status_code == 400  # not Singapore
     assert client.post("/api/team/sites", json=dict(bad, lat=1.35, lng=103.8, workers=[1]),
                        headers=h(t["manager"])).status_code == 400  # Murugan is not theirs
-    poly = {"name": "Changi depot", "lat": 1.36, "lng": 103.99, "shape": "polygon", "radius_m": 150, "workers": [],
+    poly = {"name": "Changi annex", "lat": 1.36, "lng": 103.99, "shape": "polygon", "radius_m": 150, "workers": [],
             "boundary": [[1.359, 103.989], [1.359, 103.991], [1.361, 103.991], [1.361, 103.989]]}
     new = client.post("/api/team/sites", json=dict(poly, lot="MK31-01234A", area="Changi"), headers=h(t["manager"])).get_json()
     assert new["shape"] == "polygon" and len(new["boundary"]) == 4
@@ -281,7 +297,7 @@ def test_sites_and_day_pass(client, t):
     # moving Rahim to the new site also moves his site columns
     client.put(f"/api/team/sites/{new['id']}", json=dict(poly, workers=[3]), headers=h(t["manager"]))
     r = client.get("/api/workers/3", headers=h(t["rahim"])).get_json()
-    assert r["site"] == "Changi depot" and r["site_info"]["shape"] == "polygon"
+    assert r["site"] == "Changi annex" and r["site_info"]["shape"] == "polygon"
     assert r["site_info"]["lot"] is None and r["site_info"]["area"] is None  # the PUT left them out, so they are cleared
     r = client.get("/api/workers/2", headers=h(t["manager"])).get_json()
     assert r["site_info"]["address"] == "Tuas Avenue 11" and r["site_info"]["area"] == "Tuas"

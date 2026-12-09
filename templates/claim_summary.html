@@ -89,12 +89,12 @@
   <p>{{ case.statement }}</p>
 
   <h2>Evidence index</h2>
-  <p>Evidence strength: <strong>{{ case.evidence_strength }}%</strong> of logged shifts confirmed by a manager, a co-worker or a director's decision.</p>
+  <p>Evidence strength: <strong>{{ case.evidence_strength }}%</strong> of logged shifts confirmed by a Site Supervisor, a co-worker or a Site Manager's decision.</p>
   {% set b = case.evidence_basis %}
   {% if b %}
   <p class="muted">How this is worked out: {{ b.backed }} of {{ b.shifts }} sealed shifts are backed
-    ({{ b.manager_confirmed }} confirmed by the manager, {{ b.director_decided }} decided by the director,
-    {{ b.coworker_only }} confirmed only by a co-worker). Not backed: {{ b.not_backed.no_reply }} with no manager reply
+    ({{ b.manager_confirmed }} confirmed by the Site Supervisor, {{ b.director_decided }} decided by the Site Manager,
+    {{ b.coworker_only }} confirmed only by a co-worker). Not backed: {{ b.not_backed.no_reply }} with no Site Supervisor reply
     in 48 hours, {{ b.not_backed.disputed }} disputed, {{ b.not_backed.pending }} still waiting.
     {{ b.backed }} ÷ {{ b.shifts }} = {{ case.evidence_strength }}%. Unbacked shifts still count as the worker's own sealed record.</p>
   {% endif %}
@@ -109,7 +109,7 @@
     <tr><th>Date</th><th>Start</th><th>End</th><th class="n">Hours</th><th>Status</th><th>Seal</th></tr>
     {% for t in case.timeline %}
     <tr>
-      <td>{{ t.date }}</td><td>{{ t.start[11:16] }}{% if t.start_set_by == 'offline' %}<sup title="phone time, sent later">†</sup>{% endif %}</td><td>{{ t.end[11:16] if t.end else '' }}{% if t.end_set_by == 'worker' %}<sup title="added by the worker">*</sup>{% elif t.end_set_by == 'manager' %}<sup title="set by the manager">m</sup>{% endif %}</td>
+      <td>{{ t.date }}</td><td>{{ t.start[11:16] }}{% if t.start_set_by == 'offline' %}<sup title="phone time, sent later">†</sup>{% endif %}</td><td>{{ t.end[11:16] if t.end else '' }}{% if t.end_set_by == 'worker' %}<sup title="added by the worker">*</sup>{% elif t.end_set_by == 'manager' %}<sup title="set by the Site Supervisor">m</sup>{% endif %}</td>
       <td class="n">{{ t.hours }}</td><td>{{ t.status|replace('_', ' ') }}{% if t.coworker_confirms %} · {{ t.coworker_confirms }} co-worker{% endif %}</td>
       <td><code>{{ (t.hash or '')[:12] }}</code></td>
     </tr>
@@ -118,7 +118,7 @@
   </table>
   <p class="muted">Times are the server's clock when the check-in or check-out reached it. † = taken on the phone
     without signal and sent later (phone clock, checked: never in the future, never more than 7 days old, never inside another shift).
-    * = finish time added by the worker afterwards, with a reason. m = finish time set by the manager.
+    * = finish time added by the worker afterwards, with a reason. m = finish time set by the Site Supervisor.
     Voice notes are the worker's own account (allegations, not verified facts).</p>
   <p class="muted">Each shift is sealed at check-out with a SHA-256 hash chained to the previous shift, so later edits are detectable. Co-workers who confirmed shifts are not identified in this record.</p>
 </main>

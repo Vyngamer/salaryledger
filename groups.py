@@ -1,0 +1,279 @@
+"""Work groups, Site Supervisors and the Site Manager.
+
+Who is who on the company side (the database keeps its older role names):
+  Site Manager     staff.role 'director' (staff-list role 'boss'). One per company, at HQ. Creates and edits
+                   work sites, creates Site Supervisor accounts, puts every worker into a group of about 10,
+                   gives each group a Site Supervisor and a site, moves a worker from one group to another,
+                   decides disputed shifts, and sees every group's monthly hours.
+  Site Supervisor  staff.role 'manager' (staff-list role 'manager'). Runs one group on one site: today's
+                   check-ins, confirm or report shifts within 48 h, help a worker check out. A report goes to
+                   the Site Manager to decide. Sees ONLY the workers of their own group; cannot add sites or
+                   move workers.
+  Worker           belongs to one group (workers.group_id) and can see who their Site Supervisor is.
+
+Nobody on the company side ever sees pay, payslips, voice note contents or cases (see guard.py).
+
+    GET  /api/team/groups                 {groups, unassigned, supervisors, sites}  (a supervisor: own groups only)
+    POST /api/team/groups                 {name, supervisor_id, site_id}            Site Manager
+    PUT  /api/team/groups/<id>            {name?, supervisor_id?, site_id?}         Site Manager
+    POST /api/team/groups/<id>/workers    {worker_id}: move the worker into this group   Site Manager
+    POST /api/team/supervisors            {name, phone}: a new Site Supervisor account  Site Manager
+"""
+import re
+
+from flask import Blueprint, g, jsonify, request
+
+import config
+import db
+from common import body, fail, get_db
+
+groups_bp = Blueprint("groups", __name__)
+
+GROUP_SIZE = 10   # the usual group: one Site Supervisor for 10 workers (a move may leave 9 or 11 for a while)
+
+
+# --- who may see which workers ------------------------------------------------------------
+
+def supervised_ids(conn, staff_id):
+    """Worker ids in the groups this Site Supervisor runs."""
+    return {r[0] for r in conn.execute(
+        "SELECT w.id FROM workers w JOIN work_groups gr ON gr.id=w.group_id WHERE gr.supervisor_id=?", (staff_id,))}
+
+
+def supervises(conn, staff_id, worker_id):
+    return conn.execute("SELECT 1 FROM workers w JOIN work_groups gr ON gr.id=w.group_id "
+                        "WHERE w.id=? AND gr.supervisor_id=?", (worker_id, staff_id)).fetchone() is not None
+
+
+def group_filter(conn, org):
+    """?group=<id> on a team screen: that group's worker ids (the Site Manager looking at one group), or None."""
+    raw = request.args.get("group") if request else None
+    if not raw:
+        return None
+    try:
+        gid = int(raw)
+    except ValueError:
+        fail(400, "group must be a number")
+    row = conn.execute("SELECT id FROM work_groups WHERE id=? AND org=?", (gid, org)).fetchone()
+    if row is None:
+        fail(404, "group not found")
+    return {r[0] for r in conn.execute("SELECT id FROM workers WHERE group_id=?", (gid,))}
+
+
+def scope(conn, org):
+    """The worker ids the caller may see on the team screens, or None for every worker of the employer.
+    A Site Supervisor: their own group(s), always. The Site Manager (or sign-in switched off): everyone,
+    or one group with ?group=."""
+    who = g.get("who")
+    if who and who["kind"] == "staff" and who["row"].get("role") == "manager":
+        return supervised_ids(conn, who["id"])
+    return group_filter(conn, org)
+
+
+# --- groups ---------------------------------------------------------------------------------
+
+def caller_org():
+    who = g.get("who")
+    if who and who["kind"] == "staff":
+        return who["row"].get("org")
+    conn = get_db()
+    row = conn.execute("SELECT org FROM staff WHERE role IN ('manager','director') ORDER BY id LIMIT 1").fetchone()
+    return request.args.get("org") or (row["org"] if row else None)
+
+
+def get_group(conn, group_id, org):
+    row = conn.execute("SELECT * FROM work_groups WHERE id=? AND org=?", (group_id, org)).fetchone()
+    if row is None:
+        fail(404, "group not found")
+    return dict(row)
+
+
+def group_out(conn, gr):
+    sup = conn.execute("SELECT s.id, s.name, l.employee_no FROM staff s LEFT JOIN staff_list l ON l.staff_id=s.id "
+                       "WHERE s.id=?", (gr["supervisor_id"],)).fetchone() if gr["supervisor_id"] else None
+    site = conn.execute("SELECT id, name, address FROM sites WHERE id=?", (gr["site_id"],)).fetchone() \
+        if gr["site_id"] else None
+    workers = [{"id": r["id"], "name": r["name"], "employee_no": r["employee_no"], "trade": r["trade"]}
+               for r in conn.execute("SELECT id, name, employee_no, trade FROM workers WHERE group_id=? ORDER BY name",
+                                     (gr["id"],))]
+    return {"id": gr["id"], "name": gr["name"], "supervisor": dict(sup) if sup else None,
+            "site": dict(site) if site else None, "workers": workers, "size": len(workers)}
+
+
+def worker_group(conn, worker):
+    """{group, supervisor, site} for the worker's own app (who their Site Supervisor is), or None."""
+    if not worker.get("group_id"):
+        return None
+    gr = conn.execute("SELECT * FROM work_groups WHERE id=?", (worker["group_id"],)).fetchone()
+    if gr is None:
+        return None
+    sup = conn.execute("SELECT name FROM staff WHERE id=?", (gr["supervisor_id"],)).fetchone() if gr["supervisor_id"] else None
+    site = conn.execute("SELECT name FROM sites WHERE id=?", (gr["site_id"],)).fetchone() if gr["site_id"] else None
+    return {"id": gr["id"], "name": gr["name"], "supervisor": sup["name"] if sup else None,
+            "site": site["name"] if site else None}
+
+
+def put_on_site(conn, worker_id, site_id):
+    """The worker's permanent site is now this one (their own site columns follow, for older screens)."""
+    conn.execute("DELETE FROM site_workers WHERE worker_id=?", (worker_id,))
+    if site_id is None:
+        return
+    site = conn.execute("SELECT * FROM sites WHERE id=?", (site_id,)).fetchone()
+    conn.execute("INSERT INTO site_workers (site_id, worker_id) VALUES (?, ?)", (site_id, worker_id))
+    conn.execute("UPDATE workers SET site=?, site_lat=?, site_lng=? WHERE id=?",
+                 (site["name"], site["lat"], site["lng"], worker_id))
+
+
+def group_body(conn, org, partial=False):
+    b = body()
+    out = {}
+    if "name" in b or not partial:
+        name = str(b.get("name") or "").strip()
+        if not 1 <= len(name) <= 40:
+            fail(400, "name is required")
+        out["name"] = name
+    if "supervisor_id" in b or not partial:
+        sid = b.get("supervisor_id")
+        if sid in (None, ""):
+            out["supervisor_id"] = None
+        else:
+            try:
+                sid = int(sid)
+            except (TypeError, ValueError):
+                fail(400, "supervisor_id must be a number")
+            if conn.execute("SELECT 1 FROM staff WHERE id=? AND org=? AND role='manager'", (sid, org)).fetchone() is None:
+                fail(400, "supervisor_id must be one of your Site Supervisors")
+            out["supervisor_id"] = sid
+    if "site_id" in b or not partial:
+        site_id = b.get("site_id")
+        if site_id in (None, ""):
+            out["site_id"] = None
+        else:
+            try:
+                site_id = int(site_id)
+            except (TypeError, ValueError):
+                fail(400, "site_id must be a number")
+            if conn.execute("SELECT 1 FROM sites WHERE id=? AND org=?", (site_id, org)).fetchone() is None:
+                fail(400, "site_id must be one of your sites")
+            out["site_id"] = site_id
+    return out
+
+
+@groups_bp.get("/api/team/groups")
+def list_groups():
+    conn = get_db()
+    org = caller_org()
+    who = g.get("who")
+    supervisor = who and who["kind"] == "staff" and who["row"].get("role") == "manager"
+    sql, args = "SELECT * FROM work_groups WHERE org=?", [org]
+    if supervisor:
+        sql += " AND supervisor_id=?"
+        args.append(who["id"])
+    groups = [group_out(conn, dict(r)) for r in conn.execute(sql + " ORDER BY name, id", args)]
+    if supervisor:
+        return jsonify(groups=groups, unassigned=[], supervisors=[], sites=[], group_size=GROUP_SIZE)
+    unassigned = [{"id": r["id"], "name": r["name"], "employee_no": r["employee_no"], "trade": r["trade"]}
+                  for r in conn.execute("SELECT id, name, employee_no, trade FROM workers WHERE employer=? AND "
+                                        "(group_id IS NULL OR group_id NOT IN (SELECT id FROM work_groups)) "
+                                        "ORDER BY name", (org,))]
+    sups = []
+    for s in conn.execute("SELECT s.id, s.name, s.username, l.employee_no FROM staff s "
+                          "LEFT JOIN staff_list l ON l.staff_id=s.id WHERE s.org=? AND s.role='manager' ORDER BY s.id",
+                          (org,)):
+        sups.append({"id": s["id"], "name": s["name"], "employee_no": s["employee_no"], "username": s["username"],
+                     "groups": [r[0] for r in conn.execute("SELECT id FROM work_groups WHERE supervisor_id=?", (s["id"],))]})
+    sites = [{"id": r["id"], "name": r["name"]} for r in conn.execute("SELECT id, name FROM sites WHERE org=? ORDER BY id", (org,))]
+    return jsonify(groups=groups, unassigned=unassigned, supervisors=sups, sites=sites, group_size=GROUP_SIZE)
+
+
+@groups_bp.post("/api/team/groups")
+def add_group():
+    conn = get_db()
+    org = caller_org()
+    data = group_body(conn, org)
+    gid = conn.execute("INSERT INTO work_groups (org, name, supervisor_id, site_id) VALUES (?, ?, ?, ?)",
+                       (org, data["name"], data["supervisor_id"], data["site_id"])).lastrowid
+    return jsonify(group_out(conn, get_group(conn, gid, org))), 201
+
+
+@groups_bp.put("/api/team/groups/<int:group_id>")
+def edit_group(group_id):
+    conn = get_db()
+    org = caller_org()
+    gr = get_group(conn, group_id, org)
+    data = group_body(conn, org, partial=True)
+    if not data:
+        fail(400, "nothing to change")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        sets = ", ".join(f"{k}=?" for k in data)
+        conn.execute(f"UPDATE work_groups SET {sets} WHERE id=?", (*data.values(), group_id))
+        if "site_id" in data and data["site_id"] != gr["site_id"]:
+            # The whole group moves to the new site.
+            for (wid,) in conn.execute("SELECT id FROM workers WHERE group_id=?", (group_id,)).fetchall():
+                put_on_site(conn, wid, data["site_id"])
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+    return jsonify(group_out(conn, get_group(conn, group_id, org)))
+
+
+@groups_bp.post("/api/team/groups/<int:group_id>/workers")
+def move_worker(group_id):
+    """{worker_id}: the worker leaves their old group and joins this one (and this group's site)."""
+    conn = get_db()
+    org = caller_org()
+    gr = get_group(conn, group_id, org)
+    try:
+        wid = int(body().get("worker_id"))
+    except (TypeError, ValueError):
+        fail(400, "worker_id is required")
+    w = conn.execute("SELECT * FROM workers WHERE id=? AND employer=?", (wid, org)).fetchone()
+    if w is None:
+        fail(404, "worker not found")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("UPDATE workers SET group_id=? WHERE id=?", (group_id, wid))
+        if gr["site_id"]:
+            put_on_site(conn, wid, gr["site_id"])
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+    return jsonify(ok=True, worker_id=wid, from_group=w["group_id"], group=group_out(conn, get_group(conn, group_id, org)))
+
+
+@groups_bp.post("/api/team/supervisors")
+def add_supervisor():
+    """{name, phone}: a Site Supervisor account. They sign in with the company code and the employee number
+    this returns (SMS code to that phone), or with the username and the demo staff password."""
+    from auth import hash_pin, norm_phone
+    conn = get_db()
+    org = caller_org()
+    b = body()
+    name = str(b.get("name") or "").strip()
+    if not 2 <= len(name) <= 60:
+        fail(400, "name is required")
+    phone = norm_phone(b.get("phone"))
+    company = conn.execute("SELECT * FROM companies WHERE name=?", (org,)).fetchone()
+    if company is None:
+        fail(409, "your company has no company code yet", "conflict")
+    if conn.execute("SELECT 1 FROM staff_list WHERE phone=?", (phone,)).fetchone():
+        fail(409, "this phone number is already on the staff list", "conflict")
+    nums = [int(m.group(1)) for (e,) in conn.execute("SELECT employee_no FROM staff_list WHERE company_code=?",
+                                                       (company["code"],))
+            if (m := re.fullmatch(r"M(\d+)", e or ""))]
+    eno = f"M{(max(nums) if nums else 0) + 1:05d}"
+    username = eno.lower()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        sid = conn.execute("INSERT INTO staff (name, role, org, username, password_hash) VALUES (?, 'manager', ?, ?, ?)",
+                           (name, org, username, hash_pin(config.STAFF_DEMO_PASSWORD))).lastrowid
+        conn.execute("INSERT INTO staff_list (company_code, employee_no, role, name, phone, site, staff_id) "
+                     "VALUES (?, ?, 'manager', ?, ?, NULL, ?)", (company["code"], eno, name, phone, sid))
+        conn.execute("COMMIT")
+    finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+    return jsonify(id=sid, name=name, employee_no=eno, username=username, company_code=company["code"]), 201

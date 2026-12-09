@@ -201,6 +201,17 @@ CREATE TABLE IF NOT EXISTS site_workers (
     PRIMARY KEY (site_id, worker_id)
 );
 
+-- Work groups: the Site Manager (staff role 'director') puts every worker into a group of about 10, and gives
+-- each group one Site Supervisor (staff role 'manager') and one work site. A Site Supervisor sees only the
+-- workers of their own group(s). workers.group_id says which group a worker is in.
+CREATE TABLE IF NOT EXISTS work_groups (
+    id             INTEGER PRIMARY KEY,
+    org            TEXT NOT NULL,         -- employer
+    name           TEXT NOT NULL,
+    supervisor_id  INTEGER REFERENCES staff(id),
+    site_id        INTEGER REFERENCES sites(id)
+);
+
 CREATE TABLE IF NOT EXISTS day_passes (
     site_id    INTEGER NOT NULL REFERENCES sites(id),
     worker_id  INTEGER NOT NULL REFERENCES workers(id),
@@ -334,6 +345,7 @@ WORKER_COLUMNS = {
     "pin_hash": "TEXT",          # never returned by the API
     "employee_no": "TEXT",       # from the company's staff list
     "verified": "INTEGER",       # 1 = on the staff list; 0 = "Register anyway"
+    "group_id": "INTEGER",       # work_groups.id: the worker's group (and so their Site Supervisor)
 }
 
 # Check-out and dispute columns added with the team screens.
@@ -393,7 +405,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def drop_all(conn: sqlite3.Connection) -> None:
-    for t in ("salary_events", "case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "site_workers", "sites", "staff_list", "companies",
+    for t in ("salary_events", "case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "work_groups", "site_workers", "sites", "staff_list", "companies",
               "login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
         conn.execute(f"DROP TABLE IF EXISTS {t}")
 

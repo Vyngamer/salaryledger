@@ -535,6 +535,7 @@
     const isWorker = !p.role || p.role === "worker";
     sheet(`
       <h2>${esc(p.name || worker?.name || "")}</h2>
+      ${isWorker && worker?.group?.supervisor ? `<p class="small muted" id="mSup">👷 ${t("my_supervisor", { name: esc(worker.group.supervisor), group: esc(worker.group.name), site: esc(worker.group.site || worker.site?.name || "") })}</p>` : ""}
       ${isWorker ? `<button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>` : ""}
       ${isWorker ? `<a class="btn ghost" href="/rights?lang=${LANG}" id="mRights">📞 ${t("menu_rights")}</a>` : ""}
       ${installed() ? "" : `<button class="btn ghost" id="mInstall">📲 ${t("menu_install")}</button>`}
@@ -561,7 +562,7 @@
   // ---------- log out (workers, managers, directors) ----------
   // What this phone keeps about the person signed in. The language and the demo settings stay: they belong to
   // the phone, so the next person still sees the app in the language that was chosen.
-  const PERSONAL = ["profile", "token", "teamView", "teamMock", "openShift", "localShifts", "queue", "case", "payChecks", "pinFails"];
+  const PERSONAL = ["profile", "token", "teamView", "teamGroup", "teamGroupName", "teamMock", "openShift", "localShifts", "queue", "case", "payChecks", "pinFails"];
   function logOutSheet() {
     const p = store.get("profile", {}) || {};
     const waiting = state.queue.length;

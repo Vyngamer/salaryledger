@@ -171,8 +171,8 @@ def test_staff_login(client):
     me = client.get("/api/auth/me", headers=h(body["token"])).get_json()
     assert me["kind"] == "staff" and me["staff"]["username"] == "manager"
     staff_list = client.get("/api/staff", headers=h(body["token"])).get_json()
-    # only the manager's own employer: Tan (manager) and Lim (director), not the NGO caseworkers
-    assert {x["role"] for x in staff_list} == {"manager", "director"} and len(staff_list) == 2
+    # only the manager's own employer: 5 Site Supervisors (manager) and Lim (director), not the NGO caseworkers
+    assert {x["role"] for x in staff_list} == {"manager", "director"} and len(staff_list) == 6
     assert all(x["org"] == body["staff"]["org"] and "password_hash" not in x for x in staff_list)
 
     e = client.post("/api/staff/login", json={"username": "manager", "password": "nope"})
@@ -252,7 +252,8 @@ def test_coworker_confirm_same_employer_not_own(client, tokens):
 def test_manager_sees_own_employer_only(client, tokens):
     m = tokens["manager"]
     workers = client.get("/api/workers", headers=h(m)).get_json()
-    assert sorted(w["id"] for w in workers) == [2, 3, 4, 5]   # Karim, Rahim, Suresh, Hossain
+    # Tan's own group (Group A): Karim, Rahim, Suresh, Hossain and 6 more; not the other 40 at the same employer
+    assert sorted(w["id"] for w in workers) == list(range(2, 12))
     shifts = client.get("/api/shifts?date=2026-11-16", headers=h(m)).get_json()
     assert shifts and {s["worker_id"] for s in shifts} <= {2, 3}
     assert status(client, "GET", "/api/workers/3/shifts", m) == 200

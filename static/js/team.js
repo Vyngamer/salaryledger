@@ -1,5 +1,8 @@
-// Saksi team screens: manager (Today's check-ins, Alerts, Confirm hours, Work sites) and boss / project director
-// (Team overview, Alerts for all teams, Dispute review). Built from the "Dashboard v3 · phone" designs.
+// Saksi team screens. In the app the roles are called:
+//   Site Supervisor (profile role "manager", staff role manager): runs one group of about 10 workers on one site:
+//     Today's check-ins, Alerts, Confirm hours, My group (read only).
+//   Site Manager (profile role "boss", staff role director): sets up sites, Site Supervisors and groups, moves
+//     workers between groups, decides disputes: Overview (every group), Groups, Alerts, Disputes, Sites. Built from the "Dashboard v3 · phone" designs.
 // Uses the helpers app.js puts on window.Saksi; data comes from API.team* (mock: TeamMock below).
 window.Team = (function () {
   const S = () => window.Saksi;
@@ -22,6 +25,7 @@ window.Team = (function () {
     check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>`,
     pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>`,
     team: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M16 5.5a3 3 0 0 1 0 5.5M18 14c2 .6 3 2.3 3 5"/></svg>`,
+    grid: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>`,
     doc: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>`,
     bell: `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg>`,
     mic: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>`,
@@ -34,8 +38,9 @@ window.Team = (function () {
   const views = () => API.MOCK || profile().role === "boss" ? ["boss", "manager", "caseworker"] : ["manager"];
   const view = () => { const v = localStorage.getItem("saksi.teamView") || profile().role; return views().includes(v) ? v : views()[0]; };
   const TABS = {
-    manager: [["live", "tm_tab_live", ICON.live], ["alerts", "tm_tab_alerts", ICON.alert, true], ["confirm", "tm_tab_confirm", ICON.check], ["sites", "tm_tab_sites", ICON.pin]],
-    boss: [["team", "tm_tab_team", ICON.team], ["balerts", "tm_tab_alerts", ICON.alert, true], ["disputes", "tm_tab_disputes", ICON.doc], ["sites", "tm_tab_sites", ICON.pin]],
+    manager: [["live", "tm_tab_live", ICON.live], ["alerts", "tm_tab_alerts", ICON.alert, true], ["confirm", "tm_tab_confirm", ICON.check], ["group", "tm_tab_group", ICON.team]],
+    // Alerts for every group: the bell at the top (four tabs fit a phone's tab bar)
+    boss: [["team", "tm_tab_team", ICON.grid], ["groups", "tm_tab_groups", ICON.team], ["disputes", "tm_tab_disputes", ICON.doc], ["sites", "tm_tab_sites", ICON.pin]],
     caseworker: [],
   };
   const home = () => ({ manager: "#live", boss: "#team", caseworker: "#cw" }[view()]);
@@ -62,12 +67,15 @@ window.Team = (function () {
         <span class="spacer"></span>
         ${view() !== "caseworker" ? `<button class="tm-bell" data-go="${view() === "boss" ? "#balerts" : "#alerts"}" aria-label="${t("tm_tab_alerts")}">${ICON.bell}${data.alert_count ? `<i class="tm-badge">${data.alert_count}</i>` : ""}</button>` : ""}
       </div>
-      <p class="tiny tm-who">${ICON.team} ${esc(me.name)}${me.title ? ` · ${esc(me.title)}` : ""} · ${esc(nowTxt)}</p>
+      <p class="tiny tm-who">${ICON.team} ${esc(me.name)} · ${t(profile().role === "boss" ? "role_boss" : "role_manager")}${me.title ? ` · ${esc(me.title)}` : ""} · ${esc(nowTxt)}</p>
+      ${profile().role === "boss" && view() === "manager" ? `<p class="tiny tm-grp">${localStorage.getItem("saksi.teamGroupName") && localStorage.getItem("saksi.teamGroup") ? `${t("tm_viewing_group", { group: esc(localStorage.getItem("saksi.teamGroupName")) })} <button class="link-btn" id="allGroups">${t("tm_all_groups")}</button>` : t("tm_viewing_all")}</p>` : ""}
       <div class="tm-title"><div><h1>${title}</h1>${sub ? `<p class="small muted">${sub}</p>` : ""}</div><span id="tmAct"></span></div>`;
   }
   function bindHead() {
+    document.getElementById("allGroups")?.addEventListener("click", () => { localStorage.removeItem("saksi.teamGroup"); S().route(); });
     document.querySelectorAll(".tm-views button").forEach((b) => b.onclick = () => {
       localStorage.setItem("saksi.teamView", b.dataset.view);
+      localStorage.removeItem("saksi.teamGroup");
       if (location.hash === home()) S().route(); else location.hash = home();
     });
   }
@@ -256,7 +264,7 @@ window.Team = (function () {
     paint(`${h}
       ${sitesMap(W)}
       ${W.sites.map((s, i) => `<div class="card tm-site"><div class="row"><span class="tm-site-ic ${i ? "warm" : ""}">${ICON.pin}</span><div><b>${esc(s.name)}</b><div class="tiny">${esc(s.address)} · ${s.shape === "polygon" ? t("tm_boundary") : `${s.radius_m} m`}</div></div></div>
-        <p class="tiny">${s.workers.length ? esc(s.workers.map((id) => first(W.workers.find((w) => w.id === id)?.name)).join(", ")) : t("tm_no_perm")}</p>
+        <p class="tiny">${s.workers.length ? t(s.workers.length === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: s.workers.length }) : t("tm_no_perm")}</p>
         ${s.passes.map((p) => `<span class="tag-amber">${esc(first(W.workers.find((w) => w.id === p.worker_id)?.name))} · ${p.date === W.today ? t("tm_today_only") : esc(dayLbl(p.date))}</span>`).join(" ")}
         <div class="tm-two"><button class="btn white sm" data-edit="${s.id}">${t("tm_edit")}</button><button class="btn white sm" data-day="${s.id}">${t("tm_send_day")}</button></div></div>`).join("")}`);
     $("#tmAct").innerHTML = `<button class="btn primary sm" id="add">+ ${t("tm_add")}</button>`;
@@ -319,7 +327,7 @@ window.Team = (function () {
         <div class="row" id="llRow" style="gap:10px" ${real ? "hidden" : ""}><label style="flex:1">${t("tm_lat")}<input id="lat" inputmode="decimal" value="${s.lat}" placeholder="1.4103"></label>
           <label style="flex:1">${t("tm_lng")}<input id="lng" inputmode="decimal" value="${s.lng}" placeholder="103.9026"></label></div>
         <p class="tiny" id="noMap" ${real ? "hidden" : ""}>${t("tm_no_map")} <button type="button" class="link-btn" id="useRef">${t("tm_use_site", { site: esc(ref.name) })}</button></p>
-        <div><div class="lbl">${t("tm_assign")}</div><div class="tm-checks">${W.workers.map((w) => `<label><input type="checkbox" value="${w.id}" ${s.workers.includes(w.id) ? "checked" : ""}> ${esc(w.name)}</label>`).join("")}</div></div>
+        <p class="tiny muted">${t("tm_site_groups_note")}</p>
       </form>
       <div class="ob-foot sticky"><button class="btn primary" id="save">${t("tm_save_site")}</button></div>`;
     $(".tabbar").hidden = true; window.scrollTo(0, 0);
@@ -401,8 +409,7 @@ window.Team = (function () {
       $("#lat").classList.toggle("bad", !okLL); $("#lng").classList.toggle("bad", !okLL);
       if (!name || !okLL) return S().toast(t(!name ? "tm_need_name" : real ? "tm_need_tap" : "tm_need_sg"));
       if (s.shape === "polygon" && s.boundary.length < 3) return S().toast(t("tm_need_3"));
-      const data = { name, address: $("#addr").value.trim() || null, lot: s.lot || null, area: s.area || null, lat: c.la, lng: c.ln, shape: s.shape, radius_m: s.radius_m, boundary: s.shape === "polygon" ? s.boundary : null,
-        workers: [...document.querySelectorAll(".tm-checks input:checked")].map((i) => Number(i.value)) };
+      const data = { name, address: $("#addr").value.trim() || null, lot: s.lot || null, area: s.area || null, lat: c.la, lng: c.ln, shape: s.shape, radius_m: s.radius_m, boundary: s.shape === "polygon" ? s.boundary : null };
       $("#save").innerHTML = `<div class="spinner"></div>`;
       try { await API.teamSaveSite(site?.id, data); S().toast(t("tm_site_saved", { site: name })); S().route(); }
       catch (e) { S().toast(S().errText(e)); $("#save").textContent = t("tm_save_site"); }
@@ -430,25 +437,120 @@ window.Team = (function () {
     });
   }
 
-  // ---------- Boss · Team overview ----------
+  // ---------- Site Manager · Overview: every group, its Site Supervisor, site and this month's hours ----------
+  const hrs = (h) => `${Math.round(h || 0).toLocaleString()}h`;
   async function team() {
     const h = await head(t("tm_overview"), "", "team");
     const O = await API.teamOverview();
+    const groups = O.groups || O.managers.map((m) => ({ ...m, name: m.group || m.name, supervisor: { id: m.id, name: m.name } }));
     paint(`${h}
-      <p class="small muted tm-sub">${t("tm_counts", { m: O.managers.length, w: O.workers_total })}</p>
+      <p class="small muted tm-sub">${t("tm_counts", { m: O.supervisors_total ?? groups.length, g: groups.length, w: O.workers_total })}</p>
       <div class="tm-tiles two">
         <div class="tm-tile"><span class="tiny">${t("tm_on_site_now")}</span><b class="green">${O.on_site} ${t("tm_of")} ${O.workers_total}</b></div>
         <div class="tm-tile"><span class="tiny">${t("tm_red_alerts")}</span><b class="red">${O.red}</b></div>
         <div class="tm-tile"><span class="tiny">${t("tm_open_disputes")}</span><b class="amber">${O.disputes}</b></div>
-        <div class="tm-tile"><span class="tiny">${t("tm_ngo_cases")}</span><b>${O.ngo_cases ?? "—"}</b></div>
+        <div class="tm-tile"><span class="tiny">${t("tm_hours_month")}</span><b>${hrs(O.hours_month)}</b><span class="tiny">${t("tm_ot_of", { h: hrs(O.ot_month) })}</span></div>
       </div>
-      ${O.managers.map((m) => `<div class="card tm-mgr"><div class="row">${avatar(m)}<div style="flex:1"><b>${esc(m.name)}</b><div class="tiny">${esc(m.site)} · ${t(m.workers === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: m.workers })}</div></div><span class="muted">→</span></div>
+      ${O.open_dispute ? `<div class="card tm-need row"><span class="tm-site-ic warm">⚠</span><div style="flex:1"><b>${t("tm_dispute_needs")}</b><div class="tiny">${esc(O.open_dispute.worker_name)} · ${esc(dayLbl(O.open_dispute.date))}</div></div>
+        <button class="btn primary sm" data-go="#dispute?${O.open_dispute.id}">${t("tm_review")}</button></div>` : ""}
+      ${O.ungrouped ? `<div class="card tm-need row"><span class="tm-site-ic warm">!</span><div style="flex:1"><b>${t("tm_ungrouped", { n: O.ungrouped })}</b></div><button class="btn white sm" data-go="#groups">${t("tm_tab_groups")}</button></div>` : ""}
+      ${groups.map((m) => `<div class="card tm-mgr" data-g="${m.id}" data-gn="${esc(m.name)}"><div class="row">${avatar({ id: m.supervisor?.id || m.id, name: m.supervisor?.name || m.name })}<div style="flex:1"><b>${esc(m.name)} · ${esc(m.supervisor?.name || t("tm_no_supervisor"))}</b><div class="tiny">${esc(m.site || "—")} · ${t(m.workers === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: m.workers })}</div></div><span class="muted">→</span></div>
         <div class="row" style="gap:6px;margin:8px 0">${m.red || m.amber ? `${m.red ? `<span class="tag red">${t("tm_n_red", { n: m.red })}</span>` : ""}${m.amber ? `<span class="tag amber">${t("tm_n_amber", { n: m.amber })}</span>` : ""}` : `<span class="tag green">${t("tm_no_alerts_tag")}</span>`}</div>
         <div class="tm-stats">${[["on_site", "tm_st_on_site"], ["to_confirm", "tm_to_confirm"], ["no_reply", "tm_no_reply"], ["disputes", "tm_disputes"]].map(([k, l]) => `<div><b class="${k === "on_site" ? "green" : k === "to_confirm" && m[k] ? "amber" : k === "disputes" && m[k] ? "red" : ""}">${m[k]}</b><span class="tiny">${t(l)}</span></div>`).join("")}</div>
-      </div>`).join("")}
-      ${O.open_dispute ? `<div class="card tm-need row"><span class="tm-site-ic warm">⚠</span><div style="flex:1"><b>${t("tm_dispute_needs")}</b><div class="tiny">${esc(O.open_dispute.worker_name)} · ${esc(dayLbl(O.open_dispute.date))}</div></div>
-        <button class="btn primary sm" data-go="#dispute?${O.open_dispute.id}">${t("tm_review")}</button></div>` : ""}`);
-    document.querySelectorAll(".tm-mgr").forEach((c) => c.onclick = () => { localStorage.setItem("saksi.teamView", "manager"); location.hash = "#live"; });
+        ${m.hours_month != null ? `<p class="tiny muted" style="margin-top:6px">${t("tm_month_line", { h: hrs(m.hours_month), ot: hrs(m.ot_month) })}</p>` : ""}
+      </div>`).join("")}`);
+    // A group card opens that group's Today's check-ins (the Site Supervisor's screens, for this group only).
+    document.querySelectorAll(".tm-mgr").forEach((c) => c.onclick = () => {
+      localStorage.setItem("saksi.teamView", "manager");
+      localStorage.setItem("saksi.teamGroup", c.dataset.g); localStorage.setItem("saksi.teamGroupName", c.dataset.gn);
+      location.hash = "#live";
+    });
+  }
+
+  // ---------- Site Supervisor · My group (read only: only the Site Manager moves workers or changes sites) ----------
+  async function group() {
+    const h = await head(t("tm_my_group"), "", "group");
+    const G = await API.teamGroups();
+    paint(`${h}${G.groups.length ? G.groups.map((g) => `
+      <div class="card"><div class="row"><span class="tm-site-ic">${ICON.team}</span><div style="flex:1"><b>${esc(g.name)}</b><div class="tiny">${esc(g.site?.name || "—")}${g.site?.address ? ` · ${esc(g.site.address)}` : ""}</div></div><span class="tag green">${t(g.size === 1 ? "tm_n_workers_1" : "tm_n_workers", { n: g.size })}</span></div></div>
+      <div class="card tm-gl">${g.workers.map((w) => `<div class="tm-gw">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${esc(w.employee_no || "")}${w.trade ? ` · ${esc(w.trade)}` : ""}</div></div></div>`).join("")}</div>`).join("")
+      : `<div class="empty"><p class="muted">${t("tm_no_group")}</p></div>`}
+      <p class="tiny muted">${t("tm_group_note")}</p>`);
+  }
+
+  // ---------- Site Manager · Groups: who is in which group, its Site Supervisor and site; move a worker ----------
+  async function groups() {
+    const h = await head(t("tm_groups"), t("tm_groups_sub"), "groups");
+    const G = await API.teamGroups();
+    const size = G.group_size || 10;
+    const wcard = (w) => `<button class="tm-chip-w" data-mv="${w.id}">${esc(w.name)}</button>`;
+    paint(`${h}
+      ${G.unassigned.length ? `<div class="card tm-alert amber"><b>${t("tm_ungrouped", { n: G.unassigned.length })}</b><div class="tm-chips-w">${G.unassigned.map(wcard).join("")}</div></div>` : ""}
+      ${G.groups.map((g) => `<div class="card tm-grp-card">
+        <div class="row"><div style="flex:1"><b>${esc(g.name)}</b><div class="tiny">${t("role_manager")}: <b>${esc(g.supervisor?.name || t("tm_no_supervisor"))}</b>${g.supervisor?.employee_no ? ` (${esc(g.supervisor.employee_no)})` : ""}<br>${t("tm_site")}: ${esc(g.site?.name || "—")}</div></div>
+          <span class="tag ${g.size === size ? "green" : "amber"}">${g.size}/${size}</span></div>
+        <div class="tm-chips-w">${g.workers.map(wcard).join("") || `<span class="tiny muted">${t("tm_no_workers")}</span>`}</div>
+        <button class="btn white sm" data-eg="${g.id}">${t("tm_edit")}</button></div>`).join("")}
+      <div class="tm-two"><button class="btn white sm" id="addGroup">+ ${t("tm_add_group")}</button><button class="btn white sm" id="addSup">+ ${t("tm_add_supervisor")}</button></div>
+      <p class="tiny muted">${t("tm_move_hint")}</p>`);
+    $("#tmAct").innerHTML = "";
+    const all = [...G.unassigned, ...G.groups.flatMap((g) => g.workers.map((w) => ({ ...w, group: g })))];
+    document.querySelectorAll("[data-mv]").forEach((b) => b.onclick = () => moveSheet(all.find((w) => String(w.id) === b.dataset.mv), G));
+    document.querySelectorAll("[data-eg]").forEach((b) => b.onclick = () => groupSheet(G.groups.find((g) => String(g.id) === b.dataset.eg), G));
+    $("#addGroup").onclick = () => groupSheet(null, G);
+    $("#addSup").onclick = () => supervisorSheet();
+  }
+  function moveSheet(w, G) {
+    if (!w) return;
+    const size = G.group_size || 10;
+    S().sheet(`<h2>${t("tm_move_title", { name: esc(first(w.name)) })}</h2>
+      <p class="tiny">${esc(w.name)}${w.employee_no ? ` · ${esc(w.employee_no)}` : ""} · ${w.group ? t("tm_now_in", { group: esc(w.group.name) }) : t("tm_in_no_group")}</p>
+      <label class="small"><b>${t("tm_move_to")}</b><select id="mg" class="tm-in">${G.groups.filter((g) => g.id !== w.group?.id).map((g) => `<option value="${g.id}">${esc(g.name)} · ${esc(g.supervisor?.name || "—")} · ${esc(g.site?.name || "—")} (${g.size}/${size})</option>`).join("")}</select></label>
+      <div class="tm-amber">${t("tm_move_note")}</div>
+      <button class="btn primary" id="mvGo">${t("tm_move_btn")}</button>`, (el, close) => {
+      $("#mvGo", el).onclick = async () => {
+        const gid = Number($("#mg", el).value), g = G.groups.find((x) => x.id === gid);
+        $("#mvGo", el).innerHTML = `<div class="spinner"></div>`;
+        try { await API.teamMoveWorker(gid, w.id); close(); S().toast(t("tm_moved", { name: first(w.name), group: g.name })); groups(); }
+        catch (e) { S().toast(S().errText(e)); $("#mvGo", el).textContent = t("tm_move_btn"); }
+      };
+    });
+  }
+  function groupSheet(g, G) {
+    S().sheet(`<h2>${t(g ? "tm_edit_group" : "tm_add_group")}</h2>
+      <label class="small"><b>${t("tm_group_name")}</b><input id="gn" class="tm-in" maxlength="40" value="${esc(g?.name || "")}" placeholder="Group F"></label>
+      <label class="small"><b>${t("role_manager")}</b><select id="gs" class="tm-in"><option value="">—</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g?.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}${s.groups.length && !s.groups.includes(g?.id) ? ` · ${t("tm_has_group")}` : ""}</option>`).join("")}</select></label>
+      <label class="small"><b>${t("tm_site")}</b><select id="gsi" class="tm-in"><option value="">—</option>${G.sites.map((s) => `<option value="${s.id}" ${g?.site?.id === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select></label>
+      ${g ? `<p class="tiny muted">${t("tm_group_site_note")}</p>` : ""}
+      <button class="btn primary" id="gGo">${t("tm_save_group")}</button>`, (el, close) => {
+      $("#gGo", el).onclick = async () => {
+        const name = $("#gn", el).value.trim();
+        if (!name) { $("#gn", el).classList.add("bad"); return; }
+        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null, site_id: $("#gsi", el).value ? Number($("#gsi", el).value) : null };
+        try { await API.teamSaveGroup(g?.id, data); close(); S().toast(t("tm_group_saved", { group: name })); groups(); }
+        catch (e) { S().toast(S().errText(e)); }
+      };
+    });
+  }
+  function supervisorSheet() {
+    S().sheet(`<h2>${t("tm_add_supervisor")}</h2>
+      <label class="small"><b>${t("tm_full_name")}</b><input id="sn" class="tm-in" maxlength="60" autocomplete="off"></label>
+      <label class="small"><b>${t("tm_phone")}</b><input id="sp" class="tm-in" inputmode="tel" placeholder="8123 4567" autocomplete="off"></label>
+      <p class="tiny muted">${t("tm_sup_note")}</p>
+      <button class="btn primary" id="sGo">${t("tm_create_account")}</button>`, (el, close) => {
+      $("#sGo", el).onclick = async () => {
+        const name = $("#sn", el).value.trim(), phone = $("#sp", el).value.trim();
+        $("#sn", el).classList.toggle("bad", !name); $("#sp", el).classList.toggle("bad", !phone);
+        if (!name || !phone) return;
+        try {
+          const r = await API.teamAddSupervisor({ name, phone });
+          close();
+          S().sheet(`<h2>${t("tm_sup_made", { name: esc(r.name) })}</h2>
+            <div class="card sum"><div class="r"><span>${t("tm_company_code")}</span><b>${esc(r.company_code)}</b></div><div class="r"><span>${t("tm_employee_no")}</span><b>${esc(r.employee_no)}</b></div></div>
+            <p class="small">${t("tm_sup_signin")}</p><button class="btn primary" id="sOk">${t("ok_got_it")}</button>`, (el2, close2) => { $("#sOk", el2).onclick = () => { close2(); groups(); }; });
+        } catch (e) { S().toast(S().errText(e)); }
+      };
+    });
   }
 
   // ---------- Boss · Disputes list and review ----------
@@ -495,11 +597,11 @@ window.Team = (function () {
   }
 
   // Screens app.js routes to. A worker never sees these.
-  const screens = { live, alerts: () => alerts(false), confirm, sites, team, balerts: () => alerts(true), disputes, dispute, cw };
+  const screens = { live, alerts: () => alerts(false), confirm, sites, group, groups, team, balerts: () => alerts(true), disputes, dispute, cw };
   function route(name) {
     if (!isTeam()) { restoreWorkerTabs(); return false; }
     const fn = screens[name] || null;
-    const allowed = { manager: ["live", "alerts", "confirm", "sites"], boss: ["team", "balerts", "disputes", "dispute", "sites"], caseworker: ["cw"] }[view()];
+    const allowed = { manager: ["live", "alerts", "confirm", "group"], boss: ["team", "groups", "balerts", "disputes", "dispute", "sites"], caseworker: ["cw"] }[view()];
     if (!fn || !allowed.includes(name)) { if (location.hash === home()) screens[home().slice(1)](); else location.hash = home(); return true; }
     fn();
     return true;

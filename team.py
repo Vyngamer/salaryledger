@@ -24,6 +24,7 @@ from flask import Blueprint, g, jsonify, request
 
 import config
 import db
+import groups
 import rules
 import sites
 from common import body, fail, get_db
@@ -70,19 +71,31 @@ def first(name):
     return str(name or "").split(" ")[0]
 
 
-def org_workers(conn, employer):
-    return [dict(r) for r in conn.execute("SELECT * FROM workers WHERE employer=? ORDER BY id", (employer,))]
+def org_workers(conn, employer, scoped=True):
+    """The employer's workers the caller may see: a Site Supervisor only their own group (groups.scope)."""
+    rows = [dict(r) for r in conn.execute("SELECT * FROM workers WHERE employer=? ORDER BY id", (employer,))]
+    allowed = groups.scope(conn, employer) if scoped else None
+    return rows if allowed is None else [w for w in rows if w["id"] in allowed]
 
 
 def get_org_worker(conn, worker_id, employer):
     w = conn.execute("SELECT * FROM workers WHERE id=? AND employer=?", (worker_id, employer)).fetchone()
-    if w is None:
+    allowed = groups.scope(conn, employer) if w is not None else None
+    if w is None or (allowed is not None and worker_id not in allowed):
         fail(404, "worker not found")
     return dict(w)
 
 
-def main_site(conn, employer):
-    """The site most of the employer's workers belong to (the Live screen's map), or None."""
+def main_site(conn, employer, ids=None):
+    """The site most of these workers (default: all the employer's) belong to (the Live screen's title), or None."""
+    if ids is not None:
+        if not ids:
+            return None
+        marks = ",".join("?" * len(ids))
+        row = conn.execute(f"SELECT s.*, COUNT(sw.worker_id) AS n FROM sites s JOIN site_workers sw ON sw.site_id=s.id "
+                           f"WHERE s.org=? AND sw.worker_id IN ({marks}) GROUP BY s.id ORDER BY n DESC, s.id LIMIT 1",
+                           (employer, *ids)).fetchone()
+        return dict(row) if row else None
     row = conn.execute("SELECT s.*, COUNT(sw.worker_id) AS n FROM sites s LEFT JOIN site_workers sw ON sw.site_id=s.id "
                        "WHERE s.org=? GROUP BY s.id ORDER BY n DESC, s.id LIMIT 1", (employer,)).fetchone()
     return dict(row) if row else None
@@ -152,11 +165,14 @@ def to_confirm_rows(conn, employer, now):
     """Sealed shifts waiting for the manager, soonest deadline first; then reported ones; then lapsed ones."""
     db.apply_confirm_rule(conn)
     out = []
+    allowed = groups.scope(conn, employer)
     rows = conn.execute(
         "SELECT s.*, w.name FROM shifts s JOIN workers w ON w.id=s.worker_id "
         "WHERE w.employer=? AND s.hash IS NOT NULL AND s.status IN ('pending','no_reply','disputed') ORDER BY s.end",
         (employer,)).fetchall()
     for r in rows:
+        if allowed is not None and r["worker_id"] not in allowed:
+            continue
         end = db.parse_time(r["end"])
         mins = (end - db.parse_time(r["start"])).total_seconds() / 60 - (r["break_min"] or 0)
         item = {"shift_id": r["id"], "worker_id": r["worker_id"], "name": r["name"], "start": r["start"],
@@ -197,6 +213,7 @@ def build_alerts(conn, employer, boss, now):
     month = today[:7]
     cap = config.OT_MONTHLY_CAP
     out = []
+    allowed = groups.scope(conn, employer)
     for w in org_workers(conn, employer):
         name = first(w["name"])
         L = live_worker(conn, w, now)
@@ -261,6 +278,8 @@ def build_alerts(conn, employer, boss, now):
                 "SELECT d.*, s.start, w.id AS wid, w.name FROM disputes d JOIN shifts s ON s.id=d.shift_id "
                 "JOIN workers w ON w.id=s.worker_id WHERE w.employer=? AND d.status='open' ORDER BY d.id",
                 (employer,)).fetchall():
+            if allowed is not None and d["wid"] not in allowed:
+                continue
             n = conn.execute("SELECT COUNT(*) FROM confirmations WHERE shift_id=? AND kind='coworker' "
                              "AND decision IN ('confirmed','confirmed_end')", (d["shift_id"],)).fetchone()[0]
             mgr = conn.execute("SELECT name FROM staff WHERE id=?", (d["reported_by"],)).fetchone() if d["reported_by"] else None
@@ -277,6 +296,8 @@ def build_alerts(conn, employer, boss, now):
         for r in conn.execute("SELECT r.*, w.name FROM raises r JOIN workers w ON w.id=r.worker_id "
                               "WHERE w.employer=? AND r.to_whom='director' AND r.status='waiting' ORDER BY r.id",
                               (employer,)).fetchall():
+            if allowed is not None and r["worker_id"] not in allowed:
+                continue
             owed = f"${r['owed']:,.2f}" if r["owed"] is not None else "money"
             out.append(alert("pay", "red", {"id": r["worker_id"], "name": r["name"]},
                              f"{first(r['name'])} says {r['month']} pay is short by {owed}",
@@ -308,6 +329,10 @@ def summary():
                            (org(), "director" if as_boss() else "manager")).fetchone()
         name = row["name"] if row else ""
     me = {"name": name, "title": ""}
+    if w and w["kind"] == "staff" and w["row"].get("role") == "manager":  # Site Supervisor: their group(s)
+        me["groups"] = [r[0] for r in conn.execute("SELECT name FROM work_groups WHERE supervisor_id=? ORDER BY name",
+                                                   (w["id"],))]
+        me["title"] = ", ".join(me["groups"])
     return jsonify(now=db.iso(db.now()), me=me, alert_count=len(build_alerts(conn, org(), as_boss(), db.now())))
 
 
@@ -315,8 +340,10 @@ def summary():
 def live():
     conn = get_db()
     employer, now = org(), db.now()
-    site = main_site(conn, employer)
-    workers = [live_worker(conn, w, now) for w in org_workers(conn, employer)]
+    mine = org_workers(conn, employer)
+    allowed = groups.scope(conn, employer)
+    site = main_site(conn, employer, None if allowed is None else [w["id"] for w in mine])
+    workers = [live_worker(conn, w, now) for w in mine]
     order = {"away": 0, "on_site": 1, "not_in": 2, "out": 3}
     workers.sort(key=lambda x: (order[x["state"]], x["name"]))
     out = {"id": None, "name": workers[0]["site"] if workers else None, "radius_m": config.SITE_RADIUS_M,
@@ -392,15 +419,17 @@ def site_body(conn, employer):
             fail(400, "boundary must be a list of [lat, lng] corners")
         if len(boundary) < 3 or len(boundary) > 50:
             fail(400, "a boundary needs 3 to 50 corners")
-    ids = b.get("workers") or []
-    if not isinstance(ids, list):
+    ids = b.get("workers")
+    if ids is None:  # the Site Manager's site editor: groups decide who works here (groups.py)
+        ids = None
+    elif not isinstance(ids, list):
         fail(400, "workers must be a list of worker ids")
-    mine = {w["id"] for w in org_workers(conn, employer)}
+    mine = {w["id"] for w in org_workers(conn, employer, scoped=False)}
     try:
-        ids = sorted({int(i) for i in ids})
+        ids = None if ids is None else sorted({int(i) for i in ids})
     except (TypeError, ValueError):
         fail(400, "workers must be a list of worker ids")
-    if any(i not in mine for i in ids):
+    if ids and any(i not in mine for i in ids):
         fail(400, "workers must be your own workers")
     address = str(b.get("address") or "").strip() or f"{lat:.4f}, {lng:.4f}"
     lot = str(b.get("lot") or "").strip()[:40] or None
@@ -411,7 +440,10 @@ def site_body(conn, employer):
 
 
 def assign(conn, site, ids):
-    """These workers' permanent site is now this one (their own site columns follow, for older screens)."""
+    """These workers' permanent site is now this one (their own site columns follow, for older screens).
+    ids None: leave the site's workers as they are."""
+    if ids is None:
+        return
     conn.execute("DELETE FROM site_workers WHERE site_id=?", (site["id"],))
     for wid in ids:
         conn.execute("DELETE FROM site_workers WHERE worker_id=?", (wid,))
@@ -433,7 +465,8 @@ def list_sites():
     employer, today = org(), db.now().date().isoformat()
     rows = conn.execute("SELECT * FROM sites WHERE org=? ORDER BY id", (employer,)).fetchall()
     return jsonify(today=today, sites=[sites.site_out(conn, r, today) for r in rows],
-                   workers=[{"id": w["id"], "name": w["name"]} for w in org_workers(conn, employer)])
+                   workers=[{"id": w["id"], "name": w["name"], "group_id": w.get("group_id")}
+                            for w in org_workers(conn, employer)])
 
 
 @team_bp.post("/api/team/sites")
@@ -502,36 +535,63 @@ def day_pass(site_id):
     return jsonify(ok=True, site_id=site_id, worker_id=wid, date=day.isoformat()), 201
 
 
-# --- project director -------------------------------------------------------------------------
+# --- Site Manager (staff role 'director') ------------------------------------------------------
+
+def month_totals(conn, worker_ids, month):
+    """Hours worked and overtime hours this month, added up over these workers (times only, never pay)."""
+    hours = ot = 0.0
+    for wid in worker_ids:
+        shifts = db.worker_shifts(conn, wid, month)
+        hours += sum(rules.net_hours(x) for x in shifts if x.get("end"))
+        ot += rules.logged(shifts, before=db.week_before(conn, wid, month))["ot_hours"]
+    return round(hours, 1), round(ot, 1)
+
 
 @team_bp.get("/api/team/overview")
 def overview():
-    """Every manager's team at a glance. NGO cases are not counted here: whether a worker went to an NGO
-    is the worker's private business (ngo_cases is null on purpose)."""
+    """Every group at a glance: its Site Supervisor, site, who is on site, alerts, shifts to confirm and this
+    month's hours. NGO cases are not counted here: whether a worker went to an NGO is the worker's private
+    business (ngo_cases is null on purpose)."""
     conn = get_db()
     employer, now = org(), db.now()
-    workers = [live_worker(conn, w, now) for w in org_workers(conn, employer)]
-    manager_alerts = build_alerts(conn, employer, False, now)
+    month = now.strftime("%Y-%m")
+    everyone = org_workers(conn, employer)
+    live = {w["id"]: live_worker(conn, w, now) for w in everyone}
+    all_alerts = build_alerts(conn, employer, False, now)
     confirm_list = to_confirm_rows(conn, employer, now)
     open_disputes = conn.execute(
-        "SELECT d.id, d.shift_id, s.start, w.name FROM disputes d JOIN shifts s ON s.id=d.shift_id "
+        "SELECT d.id, d.shift_id, s.start, w.name, w.id AS wid FROM disputes d JOIN shifts s ON s.id=d.shift_id "
         "JOIN workers w ON w.id=s.worker_id WHERE w.employer=? AND d.status='open' ORDER BY d.id", (employer,)).fetchall()
-    site = main_site(conn, employer)
-    managers = []
-    # One team per employer for now: every manager of the employer sees all its workers.
-    for m in conn.execute("SELECT id, name FROM staff WHERE role='manager' AND org=? ORDER BY id", (employer,)):
-        managers.append({
-            "id": m["id"], "name": m["name"], "site": site["name"] if site else None, "workers": len(workers),
-            "red": sum(1 for a in manager_alerts if a["level"] == "red"),
-            "amber": sum(1 for a in manager_alerts if a["level"] == "amber"),
-            "on_site": sum(1 for w in workers if w["state"] == "on_site"),
-            "to_confirm": sum(1 for c in confirm_list if not c["lapsed"] and not c["reported"]),
-            "no_reply": sum(1 for c in confirm_list if c["lapsed"]),
-            "disputes": len(open_disputes)})
+    out_groups = []
+    for gr in conn.execute("SELECT * FROM work_groups WHERE org=? ORDER BY name, id", (employer,)).fetchall():
+        ids = {w["id"] for w in everyone if w.get("group_id") == gr["id"]}
+        sup = conn.execute("SELECT id, name FROM staff WHERE id=?", (gr["supervisor_id"],)).fetchone() if gr["supervisor_id"] else None
+        site = conn.execute("SELECT name FROM sites WHERE id=?", (gr["site_id"],)).fetchone() if gr["site_id"] else None
+        hours, ot = month_totals(conn, ids, month)
+        out_groups.append({
+            "id": gr["id"], "name": gr["name"], "supervisor": dict(sup) if sup else None,
+            "site": site["name"] if site else None, "workers": len(ids),
+            "red": sum(1 for a in all_alerts if a["level"] == "red" and a["worker_id"] in ids),
+            "amber": sum(1 for a in all_alerts if a["level"] == "amber" and a["worker_id"] in ids),
+            "on_site": sum(1 for i in ids if live[i]["state"] == "on_site"),
+            "to_confirm": sum(1 for c in confirm_list if c["worker_id"] in ids and not c["lapsed"] and not c["reported"]),
+            "no_reply": sum(1 for c in confirm_list if c["worker_id"] in ids and c["lapsed"]),
+            "disputes": sum(1 for d in open_disputes if d["wid"] in ids),
+            "hours_month": hours, "ot_month": ot})
+    # Older screens read "managers": one card per Site Supervisor's group.
+    managers = [{"id": x["supervisor"]["id"] if x["supervisor"] else 0, "name": x["supervisor"]["name"] if x["supervisor"] else x["name"],
+                 "group_id": x["id"], "group": x["name"], **{k: x[k] for k in ("site", "workers", "red", "amber", "on_site",
+                                                                                "to_confirm", "no_reply", "disputes")}}
+                for x in out_groups]
     first_open = open_disputes[0] if open_disputes else None
+    ungrouped = sum(1 for w in everyone if not w.get("group_id"))
     return jsonify(
-        managers=managers, workers_total=len(workers), on_site=sum(1 for w in workers if w["state"] == "on_site"),
+        groups=out_groups, managers=managers, workers_total=len(everyone), ungrouped=ungrouped,
+        supervisors_total=conn.execute("SELECT COUNT(*) FROM staff WHERE org=? AND role='manager'", (employer,)).fetchone()[0],
+        on_site=sum(1 for w in live.values() if w["state"] == "on_site"),
         red=sum(1 for a in build_alerts(conn, employer, True, now) if a["level"] == "red"),
-        disputes=len(open_disputes), ngo_cases=None,
+        disputes=len(open_disputes), ngo_cases=None, month=month,
+        hours_month=round(sum(x["hours_month"] for x in out_groups), 1),
+        ot_month=round(sum(x["ot_month"] for x in out_groups), 1),
         open_dispute={"id": first_open["id"], "worker_name": first_open["name"], "date": first_open["start"][:10]}
         if first_open else None)

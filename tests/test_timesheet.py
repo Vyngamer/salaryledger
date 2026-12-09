@@ -40,9 +40,9 @@ def test_csv_matches_the_record(client, tokens):
     assert float(total[6]) == round(logged["ot_hours"], 2) and int(total[7]) == len(logged["rest_days"])
     # what the manager did with each shift, in words; the 48-hour rule is applied before export
     managers = {r[10] for r in body}
-    assert "Confirmed by the manager" in managers
-    assert "No manager reply within 48 hours: the worker's record stands" in managers
-    assert "Manager disputed it: waiting for the director" in managers
+    assert "Confirmed by the Site Supervisor" in managers
+    assert "No Site Supervisor reply within 48 hours: the worker's record stands" in managers
+    assert "Site Supervisor disputed it: waiting for the Site Manager" in managers
     assert all(len(r[12]) == 12 for r in body)  # each row's seal
     assert next(r for r in rows if r and r[0] == "record check")[1] == "unchanged since saved"
 

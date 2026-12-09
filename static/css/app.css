@@ -723,6 +723,16 @@ b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red)
 .tm-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 .tm-stats div { display: flex; flex-direction: column; }
 .tm-stats b { font-family: var(--head); font-size: 18px; }
+/* Groups (Site Manager): each group's workers as chips; tap one to move it to another group */
+.tm-grp-card { padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.tm-chips-w { display: flex; flex-wrap: wrap; gap: 6px; }
+.tm-chip-w { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.tm-chip-w:active { background: var(--line); }
+.tm-grp { margin: -4px 0 8px; }
+.tm-grp-card > .btn { align-self: flex-start; border: 1px solid var(--line); }
+.tm-gl { padding: 4px 14px; }
+.tm-gw { display: flex; align-items: center; gap: 12px; padding: 10px 0; text-align: left; }
+.tm-gw + .tm-gw { border-top: 1px solid var(--line); }
 .tm-need { gap: 12px; align-items: center; background: #FFF6F1; }
 .tm-say { padding: 14px; }
 .tm-say.worker { background: #FFF6F1; }

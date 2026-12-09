@@ -509,12 +509,16 @@
     sheet(`
       <h2>${esc(p.name || worker?.name || "")}</h2>
       ${isWorker ? `<button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>` : ""}
+      ${isWorker ? `<a class="btn ghost" href="/rights?lang=${LANG}" id="mRights">📞 ${t("menu_rights")}</a>` : ""}
       ${installed() ? "" : `<button class="btn ghost" id="mInstall">📲 ${t("menu_install")}</button>`}
       <button class="btn ghost" id="mLang">🌐 ${t("menu_language")} · <span lang="${LANG}">${LANG_NATIVE[LANG] || "English"}</span></button>
       ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
       ${p.pin_hash && !p.bio_id ? `<button class="btn ghost" id="mBio" hidden>👆 ${t("ob_bio_turn_on", { m: Onboarding.bio.name() })}</button>` : ""}
       <button class="btn ghost" id="mSet">⚙ ${t("menu_settings")}</button>
-      <button class="btn ghost danger" id="mOut">↩ ${t("menu_logout")}</button>`, (el, close) => {
+      <button class="btn ghost danger" id="mOut">↩ ${t("menu_logout")}</button>
+      ${isWorker ? `<button class="btn ghost danger" id="mExit">⚡ ${t("menu_exit")}</button>` : ""}`, (el, close) => {
+      // Quick exit: lock the app and leave to a neutral page (Back does not come back here).
+      $("#mExit", el)?.addEventListener("click", () => { sessionStorage.removeItem("saksi.unlocked"); location.replace("https://www.google.com/"); });
       $("#mHelp", el)?.addEventListener("click", close);
       $("#mLang", el).onclick = () => { close(); Onboarding.langSheet(route); };
       $("#mLock", el)?.addEventListener("click", () => { close(); sessionStorage.removeItem("saksi.unlocked"); route(); });

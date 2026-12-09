@@ -29,7 +29,8 @@ PUBLIC = {
     "health", "index", "service_worker", "manifest", "static", "uploads",
     "auth.sms_send", "auth.sms_call", "auth.sms_verify", "auth.register", "auth.pin_reset",
     "auth.worker_login", "auth.staff_login", "auth.staff_lookup",
-    "proof.verify_form", "proof.verify_page", "proof.verify_api", "proof.verify_timestamp",   # public: anyone with the printed code
+    "proof.verify_form", "proof.verify_page", "proof.verify_api", "proof.verify_timestamp",
+    "rights.rights",                                                 # rights + help numbers, no sign-in   # public: anyone with the printed code
 }
 EMPLOYER_ROLES = ("manager", "director")
 

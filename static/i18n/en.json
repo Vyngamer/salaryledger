@@ -802,5 +802,7 @@
   "sal_logged_none": "not paid",
   "sal_logged_got": "got {amount} on {date}",
   "sal_late": "{n} days late",
-  "sal_save": "Save"
+  "sal_save": "Save",
+  "menu_rights": "Your rights and help numbers",
+  "menu_exit": "Quick exit"
 }

@@ -802,5 +802,7 @@
   "sal_logged_none": "দেওয়া হয়নি",
   "sal_logged_got": "{date} তারিখে {amount} পেয়েছেন",
   "sal_late": "{n} দিন দেরি",
-  "sal_save": "সংরক্ষণ করুন"
+  "sal_save": "সংরক্ষণ করুন",
+  "menu_rights": "আপনার অধিকার ও সাহায্যের নম্বর",
+  "menu_exit": "দ্রুত বের হন"
 }

@@ -19,6 +19,7 @@ import case_builder
 import db
 import guard
 import proof
+import rights
 import salary
 import rules
 import sites
@@ -42,6 +43,7 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(team_bp)
 app.register_blueprint(proof.proof_bp)
 app.register_blueprint(salary.salary_bp)
+app.register_blueprint(rights.rights_bp)
 
 
 # --- plumbing ----------------------------------------------------------------

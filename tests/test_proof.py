@@ -115,3 +115,10 @@ def test_daily_fingerprint_gets_a_timestamp_when_configured(client, t, monkeypat
     assert any("timestamped by tsa.test" in c["label"] for c in j["checks"])
     r = client.get(f"/verify/{code}/timestamp.tsr")
     assert r.status_code == 200 and r.data == b"\x00\x01\x02"
+
+
+def test_rights_page_is_public_in_five_languages(client):
+    for lang, word in (("en", "6536 2692"), ("bn", "অধিকার"), ("ta", "உரிமை"), ("my", "အခွင့်အရေး"), ("zh", "权利")):
+        page = client.get(f"/rights?lang={lang}").get_data(as_text=True)
+        assert word in page and "tel:+6565362692" in page, lang
+    assert "7 days" in client.get("/rights?lang=xx").get_data(as_text=True)   # unknown language: English

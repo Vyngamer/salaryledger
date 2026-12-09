@@ -802,5 +802,7 @@
   "sal_logged_none": "没有发",
   "sal_logged_got": "{date}收到{amount}",
   "sal_late": "迟了{n}天",
-  "sal_save": "保存"
+  "sal_save": "保存",
+  "menu_rights": "你的权利和求助电话",
+  "menu_exit": "快速退出"
 }

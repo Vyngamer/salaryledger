@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{ t.title }}</title>
+<style>
+  body { font-family: Inter, system-ui, sans-serif; color: #0F1A17; background: #F3F4F3; margin: 0; }
+  main { max-width: 560px; margin: 0 auto; padding: 16px 16px 96px; }
+  h1 { font-size: 24px; margin: 8px 0 6px; } h2 { font-size: 18px; margin: 22px 0 8px; }
+  .muted { color: #5D6B66; font-size: 13px; }
+  .langs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .langs a { padding: 6px 10px; border-radius: 16px; background: #fff; color: #0F1A17; text-decoration: none; font-size: 14px; border: 1px solid #E3E6E4; }
+  .langs a.on { background: #0F1A17; color: #fff; }
+  ol { padding-left: 22px; } ol li { background: #fff; border-radius: 10px; padding: 10px 12px; margin: 8px 0; line-height: 1.45; }
+  .c { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #fff; border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
+  .c b { display: block; } .c a.call { white-space: nowrap; background: #F0743E; color: #fff; padding: 10px 14px; border-radius: 10px; text-decoration: none; font-weight: 700; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; padding: 10px 16px; background: #fff; border-top: 1px solid #E3E6E4; max-width: 560px; margin: 0 auto; }
+  .bar a, .bar button { flex: 1; text-align: center; font: inherit; font-weight: 700; padding: 12px; border-radius: 10px; border: 0; text-decoration: none; }
+  .back { background: #F3F4F3; color: #0F1A17; } .exit { background: #C62828; color: #fff; }
+</style>
+</head>
+<body>
+<main>
+  <div class="langs">{% for code, name in langs %}<a href="/rights?lang={{ code }}" class="{{ 'on' if code == lang else '' }}" lang="{{ code }}">{{ name }}</a>{% endfor %}</div>
+  <h1>{{ t.title }}</h1>
+  <p class="muted">{{ t.intro }}</p>
+  <ol>{% for r in t.rules %}<li>{{ r }}</li>{% endfor %}</ol>
+  <h2>{{ t.help }}</h2>
+  {% for c in contacts %}
+  <div class="c"><div><b>{{ c.name }}</b><span class="muted">{{ t[c.key] }}</span></div>
+    {% if c.tel %}<a class="call" href="tel:{{ c.tel }}">{{ c.show }}</a>
+    {% elif c.wa %}<a class="call" href="https://wa.me/{{ c.wa }}">{{ c.show }}</a>
+    {% else %}<a class="call" href="{{ c.web }}" rel="noopener">{{ c.show }}</a>{% endif %}</div>
+  {% endfor %}
+  <p class="muted">{{ t.src }} {{ t.ai_note }}</p>
+</main>
+<div class="bar">
+  <a class="back" href="/">{{ t.back }}</a>
+  <button class="exit" id="exit">{{ t.exit }}</button>
+</div>
+<script>
+  // Quick exit: lock Saksi and leave to a neutral page; Back does not return here.
+  document.getElementById("exit").onclick = () => {
+    try { sessionStorage.removeItem("saksi.unlocked"); } catch (e) {}
+    location.replace("https://www.google.com/");
+  };
+</script>
+</body>
+</html>

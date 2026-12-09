@@ -802,5 +802,7 @@
   "sal_logged_none": "கொடுக்கப்படவில்லை",
   "sal_logged_got": "{date} அன்று {amount} கிடைத்தது",
   "sal_late": "{n} நாள் தாமதம்",
-  "sal_save": "சேமி"
+  "sal_save": "சேமி",
+  "menu_rights": "உங்கள் உரிமைகளும் உதவி எண்களும்",
+  "menu_exit": "உடனே வெளியேறு"
 }

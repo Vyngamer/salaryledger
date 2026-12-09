@@ -31,6 +31,7 @@ from auth import auth_bp, token_worker_id
 from common import ERROR_CODES, ApiError, body, fail, get_db, truthy, word
 from team import team_bp
 from groups import groups_bp, worker_group
+import cloud
 
 ALLOWED_UPLOADS = {
     "selfies": {".jpg", ".jpeg", ".png", ".webp", ".heic"},
@@ -48,6 +49,7 @@ app.register_blueprint(groups_bp)
 app.register_blueprint(proof.proof_bp)
 app.register_blueprint(salary.salary_bp)
 app.register_blueprint(rights.rights_bp)
+cloud.keep_awake()  # free cloud host only: see cloud.py
 
 
 # --- plumbing ----------------------------------------------------------------

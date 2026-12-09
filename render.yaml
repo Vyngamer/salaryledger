@@ -1,0 +1,30 @@
+# Free 24/7 copy of Saksi on Render (see docs/deploy.md). Secrets are set in Render's dashboard, never here.
+services:
+  - type: web
+    name: saksi
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt gunicorn
+    # Fresh demo data on every start (the free disk is wiped on restart), then one worker so SQLite is safe.
+    startCommand: python seed.py && gunicorn app:app -w 1 --threads 8 -t 120 -b 0.0.0.0:$PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.14"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: AI_BACKEND
+        value: gemini
+      - key: MAC_OCR
+        value: "false"
+      - key: DEMO_FALLBACK
+        value: "true"
+      - key: SMS_DEMO_CODE
+        value: "123456"
+      - key: STAFF_DEMO_PASSWORD
+        value: saksi-demo
+      - key: AI_TIMEOUT
+        value: "35"
+      - key: AI_BUDGET
+        value: "60"

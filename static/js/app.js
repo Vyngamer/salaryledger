@@ -497,11 +497,15 @@
       ${isWorker ? `<button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>` : ""}
       <button class="btn ghost" id="mLang">🌐 ${t("menu_language")} · <span lang="${LANG}">${LANG_NATIVE[LANG] || "English"}</span></button>
       ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
+      ${p.pin_hash && !p.bio_id ? `<button class="btn ghost" id="mBio" hidden>👆 ${t("ob_bio_turn_on", { m: Onboarding.bio.name() })}</button>` : ""}
       <button class="btn ghost" id="mSet">⚙ ${t("menu_settings")}</button>
       <button class="btn ghost danger" id="mOut">↩ ${t("menu_logout")}</button>`, (el, close) => {
       $("#mHelp", el)?.addEventListener("click", close);
       $("#mLang", el).onclick = () => { close(); Onboarding.langSheet(route); };
       $("#mLock", el)?.addEventListener("click", () => { close(); sessionStorage.removeItem("saksi.unlocked"); route(); });
+      // Only where this phone has a fingerprint or face unlock the app can use.
+      if ($("#mBio", el)) Onboarding.bio.available().then((ok) => { const b = $("#mBio", el); if (ok && b) b.hidden = false; });
+      $("#mBio", el)?.addEventListener("click", async () => { close(); await Onboarding.bio.turnOn(); });
       $("#mSet", el).onclick = () => { close(); demoPanel(); };
       $("#mOut", el).onclick = () => { close(); logOutSheet(); };
     });
@@ -1662,6 +1666,19 @@
     window.scrollTo(0, 0);
   }
   window.addEventListener("hashchange", route);
+  // An installed app is rarely closed, only put away: after 5 minutes away it asks for the PIN (or fingerprint /
+  // face) again, as a banking app does. A quick trip to the camera for a selfie or a payslip is under that.
+  const AUTO_LOCK_MS = 5 * 60 * 1000;
+  let hiddenAt = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    const p = store.get("profile", {}) || {};
+    if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && p.pin_hash && sessionStorage.getItem("saksi.unlocked")) {
+      sessionStorage.removeItem("saksi.unlocked");
+      route();
+    }
+    hiddenAt = 0;
+  });
 
   // After `python seed.py` the server is back at the demo start: forget what this phone remembers about
   // shifts and cases, and the sign-up too if this worker no longer exists on the server.

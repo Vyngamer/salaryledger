@@ -39,9 +39,29 @@ window.Onboarding = (function () {
   // ----- fingerprint / face unlock (WebAuthn, the phone's own screen lock). Only unlocks this phone, like the PIN. -----
   const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
   const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  // Whether the phone can unlock with its own fingerprint or face: WebAuthn's platform authenticator, which needs
+  // HTTPS and a screen lock with a fingerprint, face or passcode set up on the phone. False on a plain-HTTP link,
+  // in most in-app browsers and on phones without one.
   async function bioAvailable() {
-    try { return !!window.PublicKeyCredential && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; }
+    try { return !!window.PublicKeyCredential && window.isSecureContext && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; }
   }
+  // Which one the phone has. WebAuthn says only THAT the phone can check its owner, never HOW, so the name comes from
+  // the device: iPhones with a Home button (SE, 8 and older: screens up to 736 points tall, also with Display Zoom)
+  // have Touch ID and later iPhones Face ID; an iPad or Mac may have either (Touch ID on Macs); Android lets the
+  // owner use whichever they set up (fingerprint, face or both), so it is named as "fingerprint or face unlock".
+  function bioKind() {
+    const ua = navigator.userAgent || "";
+    if (/iPhone|iPod/.test(ua)) return Math.max(screen.width, screen.height) <= 736 ? "touch" : "face";
+    if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "apple";
+    if (/Macintosh/.test(ua)) return "touch";
+    if (/Windows/.test(ua)) return "hello";
+    return "any";
+  }
+  function bioName() {
+    const k = bioKind();
+    return k === "hello" ? "Windows Hello" : S().t("bio_" + k);
+  }
+  const bioIcon = () => (bioKind() === "face" ? "🙂" : "👆");
   async function bioEnrol(name) {
     try {
       const cred = await navigator.credentials.create({ publicKey: {
@@ -448,7 +468,7 @@ window.Onboarding = (function () {
     frame(`
       <p class="muted">${t("ob_pin_intro")}</p>
       <div class="pin-dots" id="dots">${"<span></span>".repeat(4)}</div>
-      ${mode !== "reset" ? `<label class="card tight bio-row" id="bioRow"><span class="bi-ic">✓</span><span style="flex:1"><b>${t("ob_bio")}</b><span class="tiny" id="bioSub">${t("ob_bio_sub")}</span></span>
+      ${mode !== "reset" ? `<label class="card tight bio-row" id="bioRow"><span class="bi-ic">✓</span><span style="flex:1"><b>${t("ob_bio", { m: bioName() })}</b><span class="tiny" id="bioSub">${t("ob_bio_sub")}</span></span>
         <input type="checkbox" id="bio" class="switch" ${draft.get().bio !== false ? "checked" : ""}></label>` : ""}`,
       { back: () => (mode === "reset" ? lock() : details()), titleKey: "ob_pin_title" });
     // Fingerprint / face unlock uses the phone's own lock (WebAuthn). Off where the phone or browser has none.
@@ -514,7 +534,7 @@ window.Onboarding = (function () {
     if (d.bio !== false && await bioAvailable()) {
       const id = await bioEnrol(d.me?.name || d.name || "Saksi");
       draft.set({ bio_id: id });
-      if (!id) toast(S().t("ob_bio_failed"), 3500);
+      if (!id) toast(S().t("ob_bio_failed", { m: bioName() }), 3500);
     }
     if (mode === "login") return finish(pin);
     before(pin);
@@ -592,10 +612,10 @@ window.Onboarding = (function () {
       <div><h1>${t("ob_hello", { name: S().esc(p.name.split(" ")[0]) })}</h1><p class="muted">${bi("ob_unlock")}</p></div>
       <div class="pin-dots" id="dots">${"<span></span>".repeat(4)}</div>
       <div id="msg"></div>
-      ${p.bio_id ? `<button class="btn white" id="bioGo">👆 ${t("ob_bio_unlock")}</button>` : ""}
+      ${p.bio_id ? `<button class="btn white" id="bioGo">${bioIcon()} ${t("ob_bio_unlock", { m: bioName() })}</button>` : ""}
       <button class="link-btn u center" id="forgot">${t("ob_forgot_pin")}</button>`);
     const unlock = () => { store.set("pinFails", 0); sessionStorage.setItem("saksi.unlocked", "1"); S().route(); };
-    $("#bioGo")?.addEventListener("click", async () => { if (await bioCheck(p.bio_id)) unlock(); else S().toast(t("ob_bio_failed"), 3000); });
+    $("#bioGo")?.addEventListener("click", async () => { if (await bioCheck(p.bio_id)) unlock(); else S().toast(t("ob_bio_failed", { m: bioName() }), 3000); });
     const pad = keypad(async (k) => {
       if ($("#dots .bad")) { pin = ""; $("#msg").innerHTML = ""; }
       if (k === "del") pin = pin.slice(0, -1); else if (pin.length < 4) pin += k;
@@ -635,5 +655,17 @@ window.Onboarding = (function () {
     welcome();
   }
 
-  return { start, lock, langSheet };
+  // Turn on fingerprint / face unlock later, from the menu (skipped at sign-up, or a new phone).
+  async function bioTurnOn() {
+    const { store, toast, t } = S();
+    const p = store.get("profile");
+    if (!p?.pin_hash || !(await bioAvailable())) return false;
+    const id = await bioEnrol(p.name || "Saksi");
+    if (!id) { toast(t("ob_bio_failed", { m: bioName() }), 3500); return false; }
+    store.set("profile", { ...store.get("profile"), bio_id: id });
+    toast(t("ob_bio_done", { m: bioName() }), 3500);
+    return true;
+  }
+
+  return { start, lock, langSheet, bio: { available: bioAvailable, kind: bioKind, name: bioName, turnOn: bioTurnOn } };
 })();

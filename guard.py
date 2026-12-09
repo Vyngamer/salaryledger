@@ -224,6 +224,9 @@ RULES = {
     "worker_payslips": lambda c, w: private_reader(c, w, view("worker_id")),
     # cases: the worker and the NGO they shared it with; never the employer
     "case_summary": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
+    # the TADM claim deadline and "I have left this job": the worker only
+    "claim_deadline": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
+    "left_job": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
     # the timesheet carries the pay check, so only the worker exports it (employers never see pay)
     "worker_timesheet": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
     "create_case": lambda c, w: is_worker(w) and owner_only(c, w, body_worker_id()),

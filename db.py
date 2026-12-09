@@ -362,6 +362,7 @@ WORKER_COLUMNS = {
     "employee_no": "TEXT",       # from the company's staff list
     "verified": "INTEGER",       # 1 = on the staff list; 0 = "Register anyway"
     "group_id": "INTEGER",       # work_groups.id: the worker's group (and so their Site Supervisor)
+    "left_on": "TEXT",           # YYYY-MM-DD: the worker's own statement of their last day (deadline.py)
 }
 
 # Check-out and dispute columns added with the team screens.

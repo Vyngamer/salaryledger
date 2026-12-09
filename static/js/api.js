@@ -413,6 +413,12 @@
       return r.blob();
     },
 
+    // ----- claim deadline (deadline.py) -----
+    // GET /api/workers/{id}/claim-deadline -> {deadline, months_left, days_left, unit, month, rule, passed, passed_month, warn, left_on, source_checked}
+    claimDeadline: (workerId) => call("GET /api/workers/{id}/claim-deadline", () => http("GET", `/api/workers/${workerId}/claim-deadline`), async () => ({ deadline: null })),
+    // POST /api/workers/{id}/left-job {left_on: "YYYY-MM-DD" | null} -> {left_on, deadline}
+    leftJob: (workerId, leftOn) => call("POST /api/workers/{id}/left-job", () => http("POST", `/api/workers/${workerId}/left-job`, { left_on: leftOn }), async () => ({ left_on: leftOn, deadline: null })),
+
     // ----- safety lessons (safety.py) -----
     // GET /api/safety?lang= -> {lessons: [{id, icon, title, summary, points, quiz: [{q, options}], for_you}], courses: [{name, who}], records_url, report_url}
     safetyLessons: (lang) => call("GET /api/safety", () => http("GET", `/api/safety?lang=${lang || "en"}`), async () => ({ lessons: [], courses: [] })),

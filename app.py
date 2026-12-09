@@ -10,7 +10,7 @@ import json
 import math
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from flask import Flask, Response, g, jsonify, render_template, request, send_from_directory
@@ -19,6 +19,7 @@ from werkzeug.exceptions import HTTPException
 import config  # first: loads .env into the environment that ai/ai.py reads
 import case_builder
 import db
+import deadline
 import guard
 import proof
 import laws
@@ -1122,7 +1123,52 @@ def case_summary(worker_id):
         shifts_logged=sum(1 for s in shifts if s["end"]),
         payslips=len(checks),
         voice_notes=sum(1 for s in shifts if s["note_text"]),
+        deadline=worker_deadline(conn, worker),
     )
+
+
+def owed_months(conn, worker_id):
+    return [c["month"] for c in latest_checks(conn, worker_id)
+            if c.get("month") and (c.get("owed_total", c.get("owed")) or 0) > 0]
+
+
+def worker_deadline(conn, worker):
+    """deadline.claim_deadline for this worker today (SGT), or None when nothing is owed."""
+    return deadline.claim_deadline(owed_months(conn, worker["id"]), db.now().date(), worker.get("left_on"))
+
+
+@app.get("/api/workers/<int:worker_id>/claim-deadline")
+def claim_deadline(worker_id):
+    """Time left to file a salary claim at TADM for the oldest money owed (deadline.py)."""
+    conn = get_db()
+    worker = get_worker(conn, worker_id)
+    d = worker_deadline(conn, worker)
+    return jsonify(d or {"deadline": None, "left_on": worker.get("left_on"), "source_checked": deadline.SOURCE_CHECKED})
+
+
+@app.post("/api/workers/<int:worker_id>/left-job")
+def left_job(worker_id):
+    """{left_on: "YYYY-MM-DD" | null}: the worker's last day at this employer (their own statement), or null
+    to say they still work there. Not in the future, not before their first shift."""
+    conn = get_db()
+    worker = get_worker(conn, worker_id)
+    raw = body().get("left_on")
+    left_on = None
+    if raw not in (None, ""):
+        try:
+            left_on = datetime.strptime(str(raw), "%Y-%m-%d").date() if isinstance(raw, str) else None
+        except ValueError:
+            left_on = None
+        if left_on is None:
+            fail(400, "left_on must be YYYY-MM-DD")
+        if left_on > db.now().date():
+            fail(400, "your last day cannot be in the future", "left_on_in_future")
+        first = conn.execute("SELECT MIN(start) FROM shifts WHERE worker_id=?", (worker_id,)).fetchone()[0]
+        if first and left_on.isoformat() < first[:10]:
+            fail(400, "your last day cannot be before your first shift", "left_on_too_early")
+    conn.execute("UPDATE workers SET left_on=? WHERE id=?", (left_on.isoformat() if left_on else None, worker_id))
+    worker["left_on"] = left_on.isoformat() if left_on else None
+    return jsonify(left_on=worker["left_on"], deadline=worker_deadline(conn, worker))
 
 
 @app.post("/api/cases")

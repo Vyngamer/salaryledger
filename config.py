@@ -72,6 +72,12 @@ CHECK_BUFFER_MIN = float(_get("CHECK_BUFFER_MIN", "15"))
 WORK_START = _get("WORK_START", "08:00").strip() or "08:00"
 WORK_END = _get("WORK_END", "17:00").strip() or "17:00"
 WORK_END_SAT = _get("WORK_END_SAT", "").strip()  # empty = the same as weekdays
+# TADM salary claim limits (deadline.py, MOM and TADM pages checked 9 Dec 2026): within 12 months of the salary
+# being due while still employed; within 6 months of the last day after leaving. The Help card turns amber
+# under CLAIM_WARN_DAYS.
+CLAIM_EMPLOYED_MONTHS = int(_get("CLAIM_EMPLOYED_MONTHS", "12"))
+CLAIM_LEFT_MONTHS = int(_get("CLAIM_LEFT_MONTHS", "6"))
+CLAIM_WARN_DAYS = int(_get("CLAIM_WARN_DAYS", "60"))
 # Overtime grace (rules.py): a day's overtime counts only when the check-out is MORE than this many minutes
 # after the designated end. An anti-abuse company policy, NOT the law (the Employment Act pays all overtime):
 # the minutes left out are still shown and sealed for a caseworker to claim. 0 = off. Default: CHECK_BUFFER_MIN.

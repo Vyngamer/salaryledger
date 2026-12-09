@@ -952,5 +952,16 @@
   "tm_hours_end": "结束时间",
   "tm_hours_end_sat": "星期六结束时间",
   "tm_hours_help": "工人在开始时间后 {n} 分钟内打卡上班不算迟到，在结束时间前后 {n} 分钟内打卡下班都可以。只有超过结束时间 {n} 分钟后才算加班。",
-  "tm_hours_default": "留空 = 公司默认时间（{start} 到 {end}）"
+  "tm_hours_default": "留空 = 公司默认时间（{start} 到 {end}）",
+  "dl_title": "提出工资索赔的剩余时间",
+  "dl_left": "你还有 {n} 个月可以向 TADM 提出索赔",
+  "dl_left_days": "你还有 {n} 天可以向 TADM 提出索赔",
+  "dl_for_month": "这是你 {month} 的工资，最早的欠款。最后一天：{date}。",
+  "dl_passed": "索赔你 {month} 工资的时间已经过了。较新的月份还可以索赔：现在就联系 MWC 或 TWC2。",
+  "dl_left_rule": "你已经离开这份工作：要在最后工作日起 6 个月内提出（{date}）。",
+  "dl_left_q": "你已经离开这份工作了吗？",
+  "dl_left_yes": "是的，我的最后一天是",
+  "dl_left_no": "没有，我还在这里工作",
+  "dl_none": "还没有发现欠款，所以没有截止日期。",
+  "dl_src": "规定来自人力部和 TADM，{date} 查看。Saksi 不是律师：请问 MWC 或 TWC2。"
 }

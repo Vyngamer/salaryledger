@@ -1786,6 +1786,39 @@
       <div class="ob-foot sticky"><button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button></div>`;
   }
 
+  // Time left to file a salary claim at TADM (deadline.py): the oldest month still owed counts. Amber when
+  // close (CLAIM_WARN_DAYS), red when passed.
+  const dayLong = (iso) => fmtDate(d(iso + "T12:00"), { day: "numeric", month: "long", year: "numeric" });
+  function deadlineCard(dl) {
+    if (!dl || !dl.deadline) return `<div class="card small"><b>${t("dl_title")}</b><p class="tiny muted">${t("dl_none")}</p></div>`;
+    const cls = dl.passed ? "bad" : dl.warn ? "warn" : "ok";
+    const big = dl.passed ? t("dl_passed", { month: esc(monthLabel(dl.month)) })
+      : dl.unit === "days" ? t("dl_left_days", { n: dl.days_left }) : t("dl_left", { n: dl.months_left });
+    return `
+      <div class="status-banner ${cls}" id="dlCard"><div class="icon">⏳</div><div style="flex:1">
+        <div class="tiny"><b>${t("dl_title")}</b></div>
+        <h2 style="margin:4px 0">${big}</h2>
+        ${dl.passed ? "" : `<p class="small">${t("dl_for_month", { month: esc(monthLabel(dl.month)), date: esc(dayLong(dl.deadline)) })}</p>`}
+        ${!dl.passed && dl.passed_month ? `<p class="small">${t("dl_passed", { month: esc(monthLabel(dl.passed_month)) })}</p>` : ""}
+        ${dl.rule === "left_6m" && dl.left_on ? `<p class="small">${t("dl_left_rule", { date: esc(dayLong(dl.deadline)) })}</p>` : ""}
+        <button class="link-btn" id="dlLeft">${t("dl_left_q")}</button>
+        <p class="tiny muted">${t("dl_src", { date: esc(dayLong(dl.source_checked || "2026-12-09")) })}</p>
+      </div></div>`;
+  }
+  function leftJobSheet(dl) {
+    sheet(`<h2>${t("dl_left_q")}</h2>
+      <label class="small">${t("dl_left_yes")}<input id="dlDate" type="date" class="time-in" style="display:block;width:100%;margin:6px 0 12px" max="${API.today()}" value="${esc(dl?.left_on || "")}"></label>
+      <button class="btn primary" id="dlYes">${t("dl_left_yes")}</button>
+      <button class="btn white" id="dlNo">${t("dl_left_no")}</button>`, (el, close) => {
+      const save = async (v) => {
+        try { await API.leftJob(WORKER_ID, v); close(); route(); }
+        catch (e) { toast(errText(e)); }
+      };
+      $("#dlYes", el).onclick = () => { const v = $("#dlDate", el).value; if (!v) { $("#dlDate", el).classList.add("bad"); return; } save(v); };
+      $("#dlNo", el).onclick = () => save(null);
+    });
+  }
+
   screens.share = async () => {
     setTop({ title: t("share_case") }); setTab("share");
     const existing = store.get("case", null);
@@ -1810,6 +1843,7 @@
     if (!still()) return;
     let ngo = null;
     main.innerHTML = `
+      ${deadlineCard(sum.deadline)}
       <div class="card stack">
         <div class="tiny">${t("your_case", { months: esc(caseMonths(sum)) })}</div>
         <div class="big-num" style="color:var(--red)">${money(sum.total_owed)}</div>
@@ -1825,6 +1859,7 @@
         <p class="tiny" style="margin-top:6px">🔒 ${t("employer_never")}</p>
       </div>
       <button class="btn primary" id="send" disabled>${t("choose_first")}</button>`;
+    $("#dlLeft")?.addEventListener("click", () => leftJobSheet(sum.deadline));
     document.querySelectorAll(".choice").forEach((c) => c.addEventListener("click", () => {
       ngo = c.dataset.ngo;
       document.querySelectorAll(".choice").forEach((x) => x.classList.toggle("on", x === c));

@@ -735,6 +735,27 @@ APP_TO_AI_KEY = {app_key: ai_key for ai_key, app_key, _, _ in PAYSLIP_FIELDS}
 APP_TO_AI_KEY.update(net_pay="net", rest_days_worked="rest_days_worked")  # older names still accepted
 
 
+# A pay line that is not on the payslip (or could not be read) counts as $0 paid: most payslips leave out
+# lines that were not paid, such as rest-day pay. The worker sees $0.00 on "Is this right?" and can still
+# say it is wrong and retake the photo. Basic pay and the total are never set to $0: a missing basic would
+# claim the whole salary, so it stays "not shown" and the check says so.
+# Overtime hours missing while overtime pay was read: the hours are worked out from the pay (rules.py), so
+# they are not set to 0 (that would claim overtime the payslip shows as paid).
+ZERO_IF_MISSING = ("ot_pay", "rest_day_pay", "deductions")
+
+
+def zero_missing_lines(figures):
+    zeroed = [k for k in ZERO_IF_MISSING if figures.get(k) is None]
+    if figures.get("ot_hours") is None and figures.get("ot_pay") is None:
+        zeroed.append("ot_hours")
+    for k in zeroed:
+        figures[k] = 0
+    if zeroed:
+        figures["zeroed"] = sorted(set(figures.get("zeroed") or []) | set(zeroed))
+    figures["missing"] = [k for k in (figures.get("missing") or []) if figures.get(k) is None]
+    return figures
+
+
 def payslip_json(row, conn=None):
     """A payslip as the worker app reads it: `figures` is the labelled list
     [{key, label, value, confidence, unit}], `missing` lists the app keys that could not be read.
@@ -795,6 +816,7 @@ def payslip_check():
         figures = read_payslip(upload_abspath(photo))
         if not isinstance(figures, dict) or all(figures.get(k) is None for k in PAYSLIP_FIGURES):
             fail(422, "The payslip could not be read. Take the photo again in good light.", "photo_unreadable")
+        zero_missing_lines(figures)
     else:
         if not b.get("month"):
             fail(400, "send a payslip photo, or month and payment_method when there is no payslip")
@@ -852,9 +874,10 @@ def payslip_recheck(payslip_id):
     changed = sorted(k for k, v in edits.items() if figures.get(k) != v)
     figures.update(edits)
     figures["edited_by_worker"] = sorted(set(figures.get("edited_by_worker") or []) | set(changed))
-    # A line the worker marked "not shown" is missing now (never counted as $0).
+    # A line the worker marked "not shown" is missing now; pay lines then count as $0 (basic and total stay missing).
     figures["missing"] = sorted({k for k in (figures.get("missing") or []) if figures.get(k) is None}
                                 | {k for k, v in edits.items() if v is None})
+    zero_missing_lines(figures)
 
     worker = get_worker(conn, row["worker_id"])
     shifts = db.worker_shifts(conn, worker["id"], row["month"])

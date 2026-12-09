@@ -455,6 +455,7 @@
   "ps_yes": "Yes, it's correct",
   "ps_no": "No, something is wrong",
   "ps_fill_missing": "Some lines are missing",
+  "ps_not_on_slip": "not on payslip, counted as $0",
   "ps_fix_title": "Something wrong or missing?",
   "ps_fix_intro": "Tap a line to change it, or take the photo again.",
   "ps_hours": "hours",

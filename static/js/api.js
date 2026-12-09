@@ -134,6 +134,7 @@
   // The API already returns the payslip figures as the screen's list (payslip_id, figures, missing).
   function toPayslip(p) {
     return { payslip_id: p.payslip_id, month: p.month, employer: p.employer || null, figures: p.figures, missing: p.missing,
+      zeroed: (p.figures_raw?.zeroed || []).map((k) => ({ net: "total_paid", basic: "basic_pay" }[k] || k)),
       check: toCheck(p.check, p.month) };
   }
   // GET /api/workers/{id}/payslips lists every payslip; "Past checks" wants the newest check per month.

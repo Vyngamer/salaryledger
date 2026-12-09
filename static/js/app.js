@@ -1435,7 +1435,13 @@
     if (pay.isPdf) { window.open(URL.createObjectURL(pay.file), "_blank"); return; }
     sheet(`<img src="${pay.preview}" alt="" style="width:100%;border-radius:12px"><button class="btn white" id="x">${t("close")}</button>`, (el, close) => { $("#x", el).onclick = close; });
   }
-  const unreadKeys = () => new Set([...(pay.res.missing || []), ...pay.figs.filter((f) => f.value == null).map((f) => f.key)]);
+  // Lines still unread after the server counted missing pay lines as $0 (only basic pay or the total can be).
+  // Overtime hours read as missing while overtime pay was read are worked out from the pay: not unread.
+  const unreadKeys = () => {
+    const keys = new Set([...(pay.res.missing || []), ...pay.figs.filter((f) => f.value == null).map((f) => f.key)]);
+    if (figVal("ot_pay") != null) keys.delete("ot_hours");
+    return keys;
+  };
 
   // P4: Is this right?
   function confirmScreen() {
@@ -1450,11 +1456,11 @@
       <div class="card sum">
         <div class="r"><span>${t("ps_employer")}</span><b>${esc(pay.res.employer || "—")}</b></div>
         <div class="r"><span>${t("ps_pay_month")}</span><b>${esc(monthLabel(pay.month))}</b></div>
-        ${pay.figs.map((f) => `<div class="r"><span>${esc(figLabel(f))}</span><b class="${f.value == null ? "amber" : ""}">${fmtFig(f)}</b></div>`).join("")}
+        ${pay.figs.map((f) => `<div class="r"><span>${esc(figLabel(f))}${(pay.res.zeroed || []).includes(f.key) ? `<span class="tiny muted"> · ${t("ps_not_on_slip")}</span>` : ""}</span><b class="${f.value == null && unreadKeys().has(f.key) ? "amber" : ""}">${fmtFig(f)}</b></div>`).join("")}
       </div>
       <p class="tiny">✨ ${t("read_by_ai")}</p>
       <div class="ob-foot sticky">
-        ${unread ? `<button class="btn primary" id="no">${PI.camera} ${t("ps_fill_missing")}</button>` : `<button class="btn primary" id="yes">✓ ${t("ps_yes")}</button><button class="btn white" id="no">${t("ps_no")}</button>`}
+        <button class="btn primary" id="yes">✓ ${t("ps_yes")}</button><button class="btn white" id="no">${t("ps_no")}</button>
       </div>`;
     $("#view").onclick = viewPayslip;
     $("#no").onclick = fixScreen;
@@ -1463,8 +1469,8 @@
 
   // P4b: Something is wrong or missing. Workers don't type figures in: every number must come from the
   // payslip itself, so the employer can't say the worker made it up. They retake the photo or upload the
-  // file again; lines the AI couldn't read stay empty, and the pay check counts them as "not shown"
-  // (never as $0), so the worker can still go on with what was read.
+  // file again. A pay line not on the payslip already counts as $0 (server: zero_missing_lines); only basic
+  // pay or the total can still be unread, and the worker can go on without it.
   function fixScreen() {
     window.scrollTo(0, 0);
     setTop({ title: t("ps_fix_title"), back: confirmScreen, sub: l2("ps_fix_title") });

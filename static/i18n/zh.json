@@ -455,6 +455,7 @@
   "ps_yes": "是的，是正确的",
   "ps_no": "不，出了点问题",
   "ps_fill_missing": "有些行漏掉了",
+  "ps_not_on_slip": "工资单上没有，按 $0 计算",
   "ps_fix_title": "有错或漏掉吗？",
   "ps_fix_intro": "点击某一行进行修改，或者重新拍照。",
   "ps_hours": "小时",

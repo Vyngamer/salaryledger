@@ -227,9 +227,9 @@ window.Onboarding = (function () {
     frame(`
       <p class="muted small">${t("ob_find_both")}</p>
       <form class="card stack ob-form" id="f" novalidate>
-        <label>${t("ob_company_code")}<input id="cc" autocapitalize="characters" autocomplete="off" maxlength="4" placeholder="SBPL" value="${esc(d.company_code || "")}">
+        <label>${t("ob_company_code")}<input id="cc" autocapitalize="characters" autocomplete="off" maxlength="4" placeholder="ABCD" value="${esc(d.company_code || "")}">
           <span class="hint">${t("ob_4_letters")}</span></label>
-        <label>${t("ob_employee_no")}<input id="eno" autocapitalize="characters" autocomplete="off" maxlength="10" placeholder="${role === "manager" ? "M00012" : "E10427"}" value="${esc(d.employee_no || "")}"></label>
+        <label>${t("ob_employee_no")}<input id="eno" autocapitalize="characters" autocomplete="off" maxlength="10" placeholder="${role === "manager" ? "M12345" : "E12345"}" value="${esc(d.employee_no || "")}"></label>
       </form>
       <div id="found"></div>
       <div class="ob-foot"><p class="tiny" style="text-align:center">${t("ob_text_on_file")}</p>
@@ -293,7 +293,7 @@ window.Onboarding = (function () {
       <form class="card stack ob-form" id="f" novalidate>
         ${v ? "" : `<label>${bi("ob_name")}<input id="name" autocomplete="name" value="${S().esc(d.name || "")}"></label>
         <label>${bi("ob_phone")}
-          <div class="prefix-input"><span>🇸🇬 +65</span><input id="phone" inputmode="numeric" autocomplete="tel-national" maxlength="9" placeholder="8123 4567" value="${d.phone ? d.phone.slice(0, 4) + " " + d.phone.slice(4) : ""}"></div>
+          <div class="prefix-input"><span>🇸🇬 +65</span><input id="phone" inputmode="numeric" autocomplete="tel-national" maxlength="9" placeholder="9876 5432" value="${d.phone ? d.phone.slice(0, 4) + " " + d.phone.slice(4) : ""}"></div>
           <span class="hint">${t("ob_phone_hint")}</span></label>`}
         <label>${bi("ob_basic")}
           <div class="prefix-input"><span>S$</span><input id="basic" inputmode="decimal" placeholder="1,000" value="${d.basic_monthly ?? ""}"></div>

@@ -814,7 +814,7 @@ window.Team = (function () {
   function supervisorSheet() {
     S().sheet(`<h2>${t("tm_add_supervisor")}</h2>
       <label class="small"><b>${t("tm_full_name")}</b><input id="sn" class="tm-in" maxlength="60" autocomplete="off"></label>
-      <label class="small"><b>${t("tm_phone")}</b><input id="sp" class="tm-in" inputmode="tel" placeholder="8123 4567" autocomplete="off"></label>
+      <label class="small"><b>${t("tm_phone")}</b><input id="sp" class="tm-in" inputmode="tel" placeholder="9876 5432" autocomplete="off"></label>
       <p class="tiny muted">${t("tm_sup_note")}</p>
       <button class="btn primary" id="sGo">${t("tm_create_account")}</button>`, (el, close) => {
       $("#sGo", el).onclick = async () => {

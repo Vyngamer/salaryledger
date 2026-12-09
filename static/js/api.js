@@ -11,8 +11,15 @@
   if (qs.has("source")) localStorage.setItem("saksi.source", qs.get("source"));
   if (qs.has("mock")) localStorage.setItem("saksi.source", qs.get("mock") === "0" ? "live" : "mock"); // old switch
   if (qs.has("api")) localStorage.setItem("saksi.apiBase", qs.get("api").replace(/\/$/, ""));
-  const SOURCE = ["mock", "live", "mixed"].includes(localStorage.getItem("saksi.source")) ? localStorage.getItem("saksi.source") : "live";
-  const BASE = localStorage.getItem("saksi.apiBase") || "";
+  // Developer tools (data source, API address, reset) are hidden: open the app once with ?dev=1 to turn them on
+  // on this phone, ?dev=0 to turn them off. Everyone else always uses the live server the app came from.
+  const devQ = new URLSearchParams(location.search).get("dev");
+  if (devQ === "1") localStorage.setItem("saksi.dev", "1");
+  if (devQ === "0") localStorage.removeItem("saksi.dev");
+  const DEV = localStorage.getItem("saksi.dev") === "1";
+  const stored = localStorage.getItem("saksi.source");
+  const SOURCE = DEV && ["mock", "live", "mixed"].includes(stored) ? stored : "live";
+  const BASE = (DEV && localStorage.getItem("saksi.apiBase")) || "";
   // Routes that fell back to mock in mixed mode (kept for this browser tab).
   const fallbacks = new Set(JSON.parse(sessionStorage.getItem("saksi.fallbacks") || "[]"));
 
@@ -241,7 +248,7 @@
       () => http("POST", "/api/auth/pin-reset", { verify_token: verifyToken, pin }),
       async () => { await sleep(500); return { ok: true }; }),
 
-    SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, now, today, sampleEmpty, demo,
+    DEV, SOURCE, BASE, MOCK: SOURCE === "mock", fallbacks, distanceM, nowLocal, now, today, sampleEmpty, demo,
 
     // ----- team screens (manager / project director). All GUESSES, see docs/worker-app-api.md -----
     // GET /api/team/summary?as=manager|boss -> {now, me: {name, title}, alert_count}

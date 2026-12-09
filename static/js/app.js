@@ -524,12 +524,7 @@
 
   // The developer Settings (data source, API address, reset) are hidden from workers. Open the app once with
   // ?dev=1 to show them on this phone (?dev=0 hides them again); mock or mixed data shows them too.
-  function devMode() {
-    const q = new URLSearchParams(location.search).get("dev");
-    if (q === "1") localStorage.setItem("saksi.dev", "1");
-    if (q === "0") localStorage.removeItem("saksi.dev");
-    return localStorage.getItem("saksi.dev") === "1" || API.SOURCE !== "live";
-  }
+  const devMode = () => API.DEV; // ?dev=1 (api.js)
   function menuSheet() {
     const p = store.get("profile", {}) || {};
     const isWorker = !p.role || p.role === "worker";
@@ -1826,18 +1821,18 @@
   };
 
   // ---------- app bar ----------
-  // Menu, data source pill and EN / own-language switch, kept at the top of every screen after sign-up.
+  // Menu, data source pill (developers only, ?dev=1) and EN / own-language switch, kept at the top of every screen after sign-up.
   function renderAppbar() {
     const bar = $("#appbar"), toggle = LANG !== "en" && LANG_NATIVE[LANG];
     bar.hidden = false;
     bar.innerHTML = `
       <button class="icon-btn" id="menu" aria-label="${t("menu")}">☰</button>
-      <button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>
+      ${devMode() ? `<button class="pill-mock ${API.SOURCE}" id="demoBtn">${API.SOURCE === "mock" ? t("mock_data") : API.SOURCE === "live" ? "Live" : "Live + mock"}</button>` : ""}
       <span class="spacer"></span>
       ${toggle ? `<button class="lang-toggle" id="langT" aria-label="${t("lang_toggle")}"><span class="${showL2() ? "" : "on"}">EN</span> / <span class="${showL2() ? "on" : ""}">${LANG_NATIVE[LANG]}</span></button>` : ""}`;
     document.querySelectorAll("[data-t]").forEach((el) => (el.textContent = t(el.dataset.t))); // tab bar, offline bar
     $("#menu", bar).onclick = menuSheet;
-    $("#demoBtn", bar).onclick = demoPanel;
+    $("#demoBtn", bar)?.addEventListener("click", demoPanel);
     $("#langT", bar)?.addEventListener("click", () => { store.set("showL2", !showL2()); route(); });
   }
 

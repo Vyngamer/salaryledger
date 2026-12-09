@@ -70,6 +70,20 @@
     <tr><th colspan="2">Total</th><td class="n total">${{ "{:,.2f}".format(case.total_owed or 0) }}</td></tr>
   </table>
 
+  {% if case.pay_events %}
+  <h2>Salary paid late or not paid <span class="tag">worker's statement</span></h2>
+  <p class="muted">Logged by the worker in the app on the day shown (server time). MOM: salary is due within 7 days after the
+    end of the salary period, overtime pay within 14 days; non-payment of salary is an offence.</p>
+  <table>
+    <tr><th>Salary month</th><th>What the worker logged</th><th>Due by</th><th>Logged on</th></tr>
+    {% for e in case.pay_events %}
+    <tr><td>{{ e.month }}</td>
+      <td>{% if e.kind == 'not_paid' %}<strong>Not paid</strong>{% if e.late_days %} ({{ e.late_days }} days after it was due){% endif %}{% else %}Received ${{ "{:,.2f}".format(e.amount or 0) }} on {{ e.received_on }}{% if e.late_days %} ({{ e.late_days }} days late){% endif %}{% endif %}{% if e.photo_sha256 %} · photo kept (SHA-256 {{ e.photo_sha256[:12] }}){% endif %}</td>
+      <td>{{ e.due_by }}</td><td>{{ (e.logged_at or '')[:16]|replace('T', ' ') }}</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
   <h2>Statement</h2>
   <p>{{ case.statement }}</p>
 

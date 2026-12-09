@@ -418,5 +418,17 @@
     // POST /api/cases/{id}/withdraw -> the worker stops sharing the case with the NGO
     withdrawCase: (c) => (SOURCE === "mock" || c.id == null ? Promise.resolve({ ...c, status: "withdrawn" })
       : http("POST", `/api/cases/${c.id}/withdraw`, {}).then(toCase)),
+
+    // Salary not paid / received (the worker's own log): GET and POST /api/workers/{id}/salary
+    salaryList: (workerId) => (SOURCE === "mock" ? Promise.resolve([]) : http("GET", `/api/workers/${workerId}/salary`)),
+    salaryLog: (workerId, month, kind, amount, date, photo) => {
+      if (SOURCE === "mock") return Promise.resolve({ month, kind, amount, received_on: date, late_days: 0 });
+      const f = new FormData();
+      f.append("month", month); f.append("kind", kind);
+      if (amount != null) f.append("amount", amount);
+      if (date) f.append("date", date);
+      if (photo) f.append("photo", photo, photo.name || "photo.jpg");
+      return http("POST", `/api/workers/${workerId}/salary`, f, 30000);
+    },
   };
 })();

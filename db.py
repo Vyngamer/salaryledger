@@ -242,6 +242,19 @@ CREATE TABLE IF NOT EXISTS cases (
     created_at  TEXT NOT NULL
 );
 
+-- salary.py: the worker's own log of salary not paid / received (statements, with server time logged).
+CREATE TABLE IF NOT EXISTS salary_events (
+    id            INTEGER PRIMARY KEY,
+    worker_id     INTEGER NOT NULL REFERENCES workers(id),
+    month         TEXT NOT NULL,     -- the salary month, YYYY-MM
+    kind          TEXT NOT NULL CHECK (kind IN ('not_paid','received')),
+    amount        REAL,
+    received_on   TEXT,
+    photo_path    TEXT,
+    photo_sha256  TEXT,
+    logged_at     TEXT NOT NULL
+);
+
 -- proof.py: case seals (verify page), daily anchors of every chain head, case access log.
 CREATE TABLE IF NOT EXISTS case_seals (
     case_id      INTEGER PRIMARY KEY REFERENCES cases(id),
@@ -374,7 +387,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def drop_all(conn: sqlite3.Connection) -> None:
-    for t in ("case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "site_workers", "sites", "staff_list", "companies",
+    for t in ("salary_events", "case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "site_workers", "sites", "staff_list", "companies",
               "login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
         conn.execute(f"DROP TABLE IF EXISTS {t}")
 

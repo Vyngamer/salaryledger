@@ -19,6 +19,7 @@ import case_builder
 import db
 import guard
 import proof
+import salary
 import rules
 import sites
 import timesheet
@@ -40,6 +41,7 @@ app.json.ensure_ascii = False  # Bengali/Tamil/Burmese text stays readable
 app.register_blueprint(auth_bp)
 app.register_blueprint(team_bp)
 app.register_blueprint(proof.proof_bp)
+app.register_blueprint(salary.salary_bp)
 
 
 # --- plumbing ----------------------------------------------------------------
@@ -1056,7 +1058,8 @@ def make_case(conn, worker, ngo, months, shared, use_ai=True):
     if "voice_notes" not in shared:
         shifts = [dict(s, note_text=None, note_facts=None) for s in shifts]
     checks = latest_checks(conn, worker["id"], months) if "pay_check" in shared else []
-    case = case_builder.build(worker, shifts, checks)
+    pay_events = salary.events(conn, worker["id"], months) if "pay_check" in shared else []
+    case = case_builder.build(worker, shifts, checks, pay_events)
     case["shared"] = [x for x in SHAREABLE if x in shared]
     # Saksi Reader drafts the caseworker statement; it may only repeat amounts that are in the case.
     statement = None

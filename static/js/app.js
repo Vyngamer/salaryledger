@@ -1272,8 +1272,42 @@
     main.innerHTML = `
       <div class="status-banner warn"><div class="icon">💵</div><div><h2>${t("nopay_title")}</h2><p>${t("nopay_body")}</p></div></div>
       <div class="card stack small"><b>${t("nopay_what")}</b><div>• ${t("nopay_1")}</div><div>• ${t("nopay_2")}</div><div>• ${t("nopay_3")}</div></div>
+      <div class="card stack" id="salLog"><b>${t("sal_title", { month: monthOnly(payMonth()) })}</b>
+        <div class="tiny">${t("sal_due", { date: dayMon(salaryDue(payMonth())) })}</div>
+        <button class="btn ghost" id="salNo">${t("sal_not_paid", { month: monthOnly(payMonth()) })}</button>
+        <button class="btn ghost" id="salGot">${t("sal_got")}</button>
+        <div id="salList"></div></div>
       <button class="btn primary" data-go="#share">${t("get_help")}</button>
       <button class="btn link" data-go="#payslip">${t("back")}</button>`;
+    salaryLog();
+  }
+
+  // Salary not paid / received: the worker's own log, shared with the NGO in the case (salary.py).
+  function salaryDue(ym) { const [y, m] = ym.split("-").map(Number); return new Date(y, m, 7); }  // 7 days after month end
+  function salaryLog() {
+    const month = payMonth(), list = $("#salList");
+    const show = (rows) => { if (list) list.innerHTML = rows.map((e) => `<div class="small">${esc(monthOnly(e.month))}: ${e.kind === "not_paid"
+      ? t("sal_logged_none") : t("sal_logged_got", { amount: money(e.amount), date: dayMon(d(e.received_on + "T00:00")) })}${e.late_days ? ` · <span class="muted">${t("sal_late", { n: e.late_days })}</span>` : ""}</div>`).join(""); };
+    API.salaryList(WORKER_ID).then(show).catch(() => {});
+    const save = async (kind, amount, date, photo) => {
+      try { await API.salaryLog(WORKER_ID, month, kind, amount, date, photo); toast(t("sal_saved")); show(await API.salaryList(WORKER_ID)); }
+      catch (e) { toast(e.code === "not_due_yet" ? t("sal_not_due", { date: dayMon(salaryDue(month)) }) : e.code === "already_received" ? t("sal_saved") : errText(e)); }
+    };
+    $("#salNo").onclick = () => save("not_paid");
+    $("#salGot").onclick = () => sheet(`
+      <h2>${t("sal_got")}</h2>
+      <label class="small">${t("sal_amount")}<input id="salAmt" type="number" inputmode="decimal" min="1" step="0.01" class="time-in" style="display:block;width:100%;margin:6px 0 12px"></label>
+      <label class="small">${t("sal_date")}<input id="salDate" type="date" class="time-in" style="display:block;width:100%;margin:6px 0 12px" value="${API.today()}" max="${API.today()}"></label>
+      <label class="small">${t("sal_photo")}<input id="salPic" type="file" accept="image/*,application/pdf" style="display:block;margin:6px 0 12px"></label>
+      <button class="btn primary" id="salOk">${t("sal_save")}</button>
+      <button class="btn link" id="salX">${t("cancel")}</button>`, (el, close) => {
+      $("#salX", el).onclick = close;
+      $("#salOk", el).onclick = async () => {
+        const amt = Number($("#salAmt", el).value);
+        if (!(amt > 0)) return toast(t("sal_amount"));
+        close(); await save("received", amt, $("#salDate", el).value, $("#salPic", el).files[0]);
+      };
+    });
   }
 
   // Show what was read: an image in a sheet, a PDF in a new tab.

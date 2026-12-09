@@ -194,6 +194,9 @@ RULES = {
     "case_export": lambda c, w: case_reader(c, w, view("case_id")),
     "case_status": lambda c, w: case_reader(c, w, view("case_id"), write=True),
     "case_withdraw": lambda c, w: is_worker(w) and case_reader(c, w, view("case_id")),
+    # salary not paid / received: the worker logs it; their caseworker may read it
+    "salary.log_salary": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
+    "salary.list_salary": lambda c, w: private_reader(c, w, view("worker_id")),
     "case_access": lambda c, w: is_worker(w) and case_reader(c, w, view("case_id")),
 }
 

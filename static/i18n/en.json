@@ -789,5 +789,18 @@
   "acc_downloaded": "downloaded the summary",
   "acc_verified": "checked it on the verify page",
   "acc_public": "Someone with the verify code",
-  "case_verify": "Verify code"
+  "case_verify": "Verify code",
+  "sal_title": "Your {month} salary",
+  "sal_due": "By law it must be paid by {date}.",
+  "sal_not_paid": "My {month} salary has not come",
+  "sal_got": "I got my salary",
+  "sal_amount": "How much did you get? ($)",
+  "sal_date": "Which day did it come?",
+  "sal_photo": "Photo of the bank message or cash envelope (optional)",
+  "sal_saved": "Saved in your record",
+  "sal_not_due": "It is not late yet. You can log it after {date}.",
+  "sal_logged_none": "not paid",
+  "sal_logged_got": "got {amount} on {date}",
+  "sal_late": "{n} days late",
+  "sal_save": "Save"
 }

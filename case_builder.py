@@ -44,7 +44,7 @@ def _month_name(m):
     return "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[int(mo) - 1] + " " + y
 
 
-def build(worker, shifts, checks):
+def build(worker, shifts, checks, pay_events=None):
     checks = sorted((c for c in checks if c), key=lambda c: c.get("month") or "")
     by_month = []
     for c in checks:
@@ -144,6 +144,9 @@ def build(worker, shifts, checks):
                            "payslips_checked": len(checks),
                            "coworker_confirmations": sum(s.get("coworker_confirms", 0) or 0 for s in sealed)},
         "timeline": timeline,
+        # Salary not paid / received, as the worker logged it (their statement, with the day they logged it).
+        "pay_events": [{k: e.get(k) for k in ("month", "kind", "amount", "received_on", "logged_at", "due_by",
+                                               "late_days", "photo_sha256")} for e in (pay_events or [])],
         "statement": statement,
         "disclaimer": DISCLAIMER,
         "estimate_note": ESTIMATE_NOTE,

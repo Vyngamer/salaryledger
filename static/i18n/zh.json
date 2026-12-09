@@ -789,5 +789,18 @@
   "acc_downloaded": "下载了摘要",
   "acc_verified": "在核实页面上核对了",
   "acc_public": "持有核实码的人",
-  "case_verify": "核实码"
+  "case_verify": "核实码",
+  "sal_title": "你{month}的工资",
+  "sal_due": "按法律必须在{date}前支付。",
+  "sal_not_paid": "我{month}的工资还没发",
+  "sal_got": "我收到工资了",
+  "sal_amount": "你收到了多少？($)",
+  "sal_date": "哪一天收到的？",
+  "sal_photo": "银行短信或现金信封的照片（可选）",
+  "sal_saved": "已保存到你的记录",
+  "sal_not_due": "还没有迟发。{date}之后可以记录。",
+  "sal_logged_none": "没有发",
+  "sal_logged_got": "{date}收到{amount}",
+  "sal_late": "迟了{n}天",
+  "sal_save": "保存"
 }

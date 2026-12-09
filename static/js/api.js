@@ -413,6 +413,10 @@
       return r.blob();
     },
 
+    // POST /api/workers/{id}/evidence-pack {months?} -> {pack_id, code, fingerprint, url}
+    evidencePack: (workerId, months) => call("POST /api/workers/{id}/evidence-pack", () => http("POST", `/api/workers/${workerId}/evidence-pack`, months ? { months } : {}),
+      async () => { throw apiError("mock_only", "The evidence pack comes from the server's sealed record."); }),
+
     // ----- claim deadline (deadline.py) -----
     // GET /api/workers/{id}/claim-deadline -> {deadline, months_left, days_left, unit, month, rule, passed, passed_month, warn, left_on, source_checked}
     claimDeadline: (workerId) => call("GET /api/workers/{id}/claim-deadline", () => http("GET", `/api/workers/${workerId}/claim-deadline`), async () => ({ deadline: null })),

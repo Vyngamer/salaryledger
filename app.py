@@ -20,6 +20,7 @@ import config  # first: loads .env into the environment that ai/ai.py reads
 import case_builder
 import db
 import deadline
+import evidence_pack
 import guard
 import proof
 import laws
@@ -55,6 +56,7 @@ app.register_blueprint(salary.salary_bp)
 app.register_blueprint(rights.rights_bp)
 app.register_blueprint(laws.laws_bp)
 app.register_blueprint(safety.safety_bp)
+app.register_blueprint(evidence_pack.pack_bp)
 cloud.keep_awake()  # free cloud host only: see cloud.py
 
 
@@ -1201,8 +1203,9 @@ def create_case():
     return jsonify(get_case(conn, case_id)), 201
 
 
-def make_case(conn, worker, ngo, months, shared, use_ai=True):
-    """Builds the case from only what the worker ticked and stores it; returns the case id."""
+def make_case(conn, worker, ngo, months, shared, use_ai=True, extra=None, status="shared"):
+    """Builds the case from only what the worker ticked and stores it; returns the case id.
+    extra: more sections stored (and so sealed) with the case, e.g. the evidence pack's (evidence_pack.py)."""
     shifts = db.worker_shifts(conn, worker["id"])
     if months:
         shifts = [s for s in shifts if s["start"][:7] in months]
@@ -1223,8 +1226,10 @@ def make_case(conn, worker, ngo, months, shared, use_ai=True):
             app.logger.exception("ai.summarise_case failed")
     if isinstance(statement, str) and statement.strip():
         case["statement"] = statement.strip()
-    cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, 'shared', ?, ?)",
-                       (worker["id"], ngo, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
+    if extra:
+        case.update(extra)
+    cur = conn.execute("INSERT INTO cases (worker_id, ngo, status, summary, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (worker["id"], ngo, status, json.dumps(case, ensure_ascii=False), db.iso(db.now())))
     proof.seal_case(conn, cur.lastrowid)  # verify code + fingerprint printed on the claim summary
     return cur.lastrowid
 
@@ -1235,8 +1240,9 @@ def list_cases():
     sql, args = ("SELECT c.*, w.name AS worker_name, w.language AS worker_language FROM cases c "
                  "JOIN workers w ON w.id=c.worker_id"), []
     ngo = staff_org("caseworker") or request.args.get("ngo")  # a caseworker sees their NGO's cases only
+    sql += " WHERE c.status<>'pack'"   # evidence packs are the worker's own, never in an NGO inbox
     if ngo:
-        sql += " WHERE c.ngo=? AND c.status<>'withdrawn'"   # the worker stopped sharing it
+        sql += " AND c.ngo=? AND c.status<>'withdrawn'"   # the worker stopped sharing it
         args.append(ngo)
     sql += " ORDER BY c.created_at DESC, c.id DESC"
     return jsonify([db.case_out(r, full=False) for r in conn.execute(sql, args)])
@@ -1329,6 +1335,11 @@ def service_worker():
 @app.get("/manifest.webmanifest")
 def manifest():
     return send_from_directory(app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json")
+
+
+# evidence_pack.py builds on the case code above (it cannot import app: app imports it).
+evidence_pack.HOOKS.update(make_case=make_case, shareable=SHAREABLE, deadline=worker_deadline,
+                           get_worker=get_worker, month_span=month_span)
 
 
 def ensure_db():

@@ -1270,6 +1270,29 @@
       };
     });
   }
+  // One tap: seal everything into an evidence pack (evidence_pack.py) and open it ready to print as a PDF.
+  const packButton = () => API.MOCK ? "" : `<button class="btn white ep-btn" data-ep="1"><b>📄 ${t("ep_button")}</b><span class="tiny" style="display:block">${t("ep_button_sub")}</span></button>`;
+  function bindPack(root = main) {
+    root.querySelectorAll("[data-ep]").forEach((b) => b.onclick = () => makePack(b));
+  }
+  async function makePack(btn) {
+    const win = window.open("", "_blank"); // now, while the tap still counts, or the phone blocks the tab
+    if (win) win.document.write(`<p style="font-family:sans-serif;padding:20px">${esc(t("ep_making"))}</p>`);
+    const label = btn.innerHTML; btn.innerHTML = `<div class="spinner dark"></div>`;
+    try {
+      const p = await API.evidencePack(WORKER_ID);
+      const token = JSON.parse(localStorage.getItem("saksi.token") || "null");
+      const url = `${p.url}?print=1&lang=${encodeURIComponent(LANG)}&token=${encodeURIComponent(token || "")}`;
+      if (win) win.location.href = url; else window.open(url, "_blank");
+      sheet(`<h2>${t("ep_ready")}</h2><p class="small">${t("ep_ready_body")}</p>
+        <div class="card" style="text-align:center"><b style="font-size:24px;letter-spacing:2px;font-family:monospace">${esc(p.code)}</b></div>
+        <button class="btn primary" id="epOk">${t("ok_got_it")}</button>`, (el, close) => { $("#epOk", el).onclick = close; });
+    } catch (e) {
+      win?.close();
+      toast(e.code === "nothing_to_pack" ? t("ep_none") : e.code === "offline" ? t("ob_need_internet") : t("ep_error"));
+    }
+    btn.innerHTML = label;
+  }
   function saveFile(blob, name) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = name;
@@ -1687,12 +1710,14 @@
       <div class="ps-note">${otDiff ? t("ps_ot_note", { h: r.ot_hours, n: r.shifts, rate: money(r.ot_rate), pay: money(r.ot_pay) }) : t("ps_gen_note", { n: r.shifts })}</div>
       ${flagsCard(c)}
       <div class="row between ps-links"><button class="link-btn u" id="seeShifts">${t("ps_see_shifts", { month: monthOnly(pay.month) })}</button><button class="link-btn u" id="wrong">${t("ps_details_wrong")}</button></div>
+      ${packButton()}
       ${API.MOCK ? "" : `<button class="btn white" id="exportTs">${t("ts_export_proof")}</button>`}
       <div class="ob-foot sticky"><button class="btn primary" id="raise">${withL2(t("ps_raise"), "ps_raise")}</button></div>`;
     $("#seeShifts").onclick = () => { shiftsMonth = pay.month; location.hash = "#shifts"; };
     $("#wrong").onclick = fixScreen;
     $("#raise").onclick = () => raiseScreen();
     $("#exportTs")?.addEventListener("click", () => exportTimesheet(pay.month));
+    bindPack();
   }
 
   // P6: Raise this. GUESS: the server knows who the project director is and delivers the message.
@@ -1849,6 +1874,7 @@
         <div class="big-num" style="color:var(--red)">${money(sum.total_owed)}</div>
         <div class="small muted">${t("case_breakdown", { h: sum.ot_unpaid_hours, ot: money(sum.ot_unpaid_amount), d: sum.rest_days_unpaid, rd: money(sum.rest_days_amount) })}${sum.ph_days_unpaid ? `<br>${t("case_breakdown_ph", { d: sum.ph_days_unpaid, amt: money(sum.ph_amount) })}` : ""}</div>
       </div>
+      ${packButton()}
       <h3>${t("choose_ngo")}</h3>
       <label class="choice" data-ngo="TWC2"><input type="radio" name="ngo" value="TWC2"><div class="logo">TWC2</div><div><b>Transient Workers Count Too</b><div class="small muted">${t("twc2_sub")}</div></div></label>
       <label class="choice" data-ngo="MWC"><input type="radio" name="ngo" value="MWC"><div class="logo">MWC</div><div><b>Migrant Workers' Centre</b><div class="small muted">${t("mwc_sub")}</div></div></label>
@@ -1860,6 +1886,7 @@
       </div>
       <button class="btn primary" id="send" disabled>${t("choose_first")}</button>`;
     $("#dlLeft")?.addEventListener("click", () => leftJobSheet(sum.deadline));
+    bindPack();
     document.querySelectorAll(".choice").forEach((c) => c.addEventListener("click", () => {
       ngo = c.dataset.ngo;
       document.querySelectorAll(".choice").forEach((x) => x.classList.toggle("on", x === c));

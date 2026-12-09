@@ -963,5 +963,12 @@
   "dl_left_yes": "是的，我的最后一天是",
   "dl_left_no": "没有，我还在这里工作",
   "dl_none": "还没有发现欠款，所以没有截止日期。",
-  "dl_src": "规定来自人力部和 TADM，{date} 查看。Saksi 不是律师：请问 MWC 或 TWC2。"
+  "dl_src": "规定来自人力部和 TADM，{date} 查看。Saksi 不是律师：请问 MWC 或 TWC2。",
+  "ep_button": "证据文件（PDF）",
+  "ep_button_sub": "一份给人力部、TADM、TWC2 或 MWC 的密封文件",
+  "ep_making": "正在制作你的证据文件…",
+  "ep_ready": "你的证据文件已准备好",
+  "ep_ready_body": "点 Print，然后选 Save as PDF 或 Share。任何人都可以用这个验证码检查文件没有被改动：",
+  "ep_none": "还没有可以放进文件的内容。请先上班打卡，并检查一张工资单。",
+  "ep_error": "无法制作证据文件。请再试一次。"
 }

@@ -239,6 +239,9 @@ RULES = {
     "salary.log_salary": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
     "salary.list_salary": lambda c, w: private_reader(c, w, view("worker_id"), "pay_check"),
     "case_access": lambda c, w: is_worker(w) and case_reader(c, w, view("case_id")),
+    # the evidence pack (evidence_pack.py): the worker's own sealed file; staff and caseworkers never open it here
+    "pack.make_pack": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
+    "pack.pack_page": lambda c, w: is_worker(w) and case_reader(c, w, view("pack_id")),
     # safety lessons (safety.py): the lessons are for anyone signed in; a worker's progress is theirs, their
     # Site Manager's and their own group's Site Supervisor's; only the worker answers the quiz
     "safety.lessons": lambda c, w: True,
@@ -257,7 +260,7 @@ def check(conn):
     if endpoint is None or endpoint in PUBLIC:
         return  # unknown paths 404 by themselves
     token = None
-    if endpoint == "case_export":
+    if endpoint in ("case_export", "pack.pack_page"):  # opened in a browser tab, which cannot send a header
         token = request.args.get("token")
     who = principal(conn, token)
     if who is None:

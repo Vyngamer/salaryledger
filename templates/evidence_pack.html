@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{ t.title }} · {{ (case.pack_worker or {}).name }} · {{ seal.code }}</title>
+<link rel="icon" href="/static/icons/icon.svg">
+<link rel="stylesheet" href="/static/fonts/fonts.css">
+<style>
+  body { font-family: Inter, "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Myanmar", "Noto Sans SC", system-ui, sans-serif; color: #0F1A17; margin: 0; background: #F3F4F3; }
+  main { max-width: 900px; margin: 0 auto; padding: 18px; background: #fff; }
+  h1 { font-size: 26px; margin: 4px 0; } h2 { font-size: 17px; margin: 22px 0 8px; border-bottom: 2px solid #0B6B50; padding-bottom: 4px; }
+  .en { display: block; font-size: 11px; color: #5D6B66; font-weight: 400; }
+  h2 .en { display: inline; margin-left: 6px; }
+  .muted { color: #5D6B66; font-size: 12px; }
+  .langs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .langs a { padding: 4px 9px; border-radius: 14px; border: 1px solid #E3E6E4; text-decoration: none; color: #0F1A17; font-size: 13px; }
+  .langs a.on { background: #0F1A17; color: #fff; }
+  .cover { display: flex; gap: 18px; justify-content: space-between; align-items: flex-start; border: 2px solid #0B6B50; border-radius: 12px; padding: 14px; }
+  .code { font-family: ui-monospace, monospace; font-size: 26px; font-weight: 700; letter-spacing: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border-bottom: 1px solid #E3E6E4; padding: 5px 6px; text-align: left; vertical-align: top; }
+  th { background: #F3F4F3; } td.n, th.n { text-align: right; white-space: nowrap; }
+  .kv th { width: 34%; background: none; }
+  .total { font-size: 22px; font-weight: 700; color: #C2362B; }
+  code { font-size: 11px; }
+  .note { background: #FDF3DC; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin: 6px 0; }
+  ol li { margin: 4px 0; }
+  .bar { position: sticky; top: 0; background: #fff; padding: 8px 0; display: flex; gap: 8px; }
+  .bar button { font: inherit; font-weight: 700; padding: 10px 14px; border-radius: 10px; border: 0; background: #FF6A2B; color: #fff; }
+  #qr:empty { display: none; }
+  @media print { .bar, .langs { display: none; } body { background: #fff; } main { padding: 0; } h2 { break-after: avoid; } tr { break-inside: avoid; } }
+</style>
+</head>
+<body>
+{% macro L(key) -%}{{ t[key] }}{% if lang != 'en' %}<span class="en">{{ en[key] }}</span>{% endif %}{%- endmacro %}
+{% set w = case.pack_worker or {} %}
+<main>
+  <div class="bar"><button id="printBtn">{{ t.print }}</button></div>
+  <div class="langs">{% for code, name in langs %}<a href="?lang={{ code }}{% if token %}&token={{ token }}{% endif %}" class="{{ 'on' if code == lang else '' }}" lang="{{ code }}">{{ name }}</a>{% endfor %}</div>
+
+  <div class="cover">
+    <div>
+      <div class="muted">{{ L('sealed') }}</div>
+      <h1>{{ L('title') }}</h1>
+      <table class="kv">
+        <tr><th>{{ L('worker') }}</th><td>{{ w.name }}</td></tr>
+        <tr><th>{{ L('employer') }}</th><td>{{ w.employer or "—" }}</td></tr>
+        <tr><th>{{ L('employee_no') }}</th><td>{{ w.employee_no or "—" }}</td></tr>
+        <tr><th>{{ L('site') }}</th><td>{{ w.site or "—" }}</td></tr>
+        <tr><th>{{ L('trade') }}</th><td>{{ w.trade or "—" }}</td></tr>
+        <tr><th>{{ L('basic') }}</th><td>{{ money(w.basic_salary) }}</td></tr>
+        <tr><th>{{ L('period') }}</th><td>{{ case.pack_period or "—" }}</td></tr>
+        <tr><th>{{ L('made_on') }}</th><td>{{ c.created_at|replace("T", " ") }} SGT</td></tr>
+      </table>
+    </div>
+    <div style="text-align:right">
+      <div class="muted">{{ L('code') }}</div>
+      <div class="code" id="code">{{ seal.code }}</div>
+      <div id="qr" aria-label="QR code" style="display:inline-block;margin:8px 0"></div>
+      <div class="muted">{{ L('fingerprint') }}<br><code>{{ fingerprint }}</code></div>
+      {% if seal.anchor %}<div class="muted">{{ L('anchor') }} ({{ seal.anchor.day }})<br><code>{{ seal.anchor.root[:32] }}</code></div>{% endif %}
+    </div>
+  </div>
+  <p class="muted">{{ t.check_at.replace('{url}', verify_url) }}{% if lang != 'en' %}<span class="en">{{ en.check_at.replace('{url}', verify_url) }}</span>{% endif %}</p>
+
+  <h2>{{ L('owed_total') }}</h2>
+  <div class="total">{{ money(case.total_owed) }}</div>
+  <p class="muted">{{ t.estimate }}{% if lang != 'en' %}<span class="en">{{ estimate_en }}</span>{% endif %}</p>
+  {% set tt = case.totals_by_type or {} %}
+  <table class="kv">
+    <tr><th>{{ L('ot') }}</th><td>{{ case.unpaid_ot_hours or 0 }} h</td><td class="n">{{ money(tt.ot_underpaid) }}</td></tr>
+    <tr><th>{{ L('rest') }}</th><td>{{ case.unpaid_rest_days or 0 }}</td><td class="n">{{ money(tt.rest_day_unpaid) }}</td></tr>
+    <tr><th>{{ L('ph') }}</th><td>{{ case.unpaid_public_holidays or 0 }}</td><td class="n">{{ money(tt.ph_unpaid) }}</td></tr>
+    <tr><th>{{ L('basic_short') }}</th><td></td><td class="n">{{ money(tt.basic_underpaid) }}</td></tr>
+  </table>
+
+  <h2>{{ L('by_month') }}</h2>
+  <table>
+    <tr><th>{{ L('col_month') }}</th><th class="n">{{ L('col_payslip') }}</th><th class="n">{{ L('col_record') }}</th><th class="n">{{ L('col_owed') }}</th></tr>
+    {% for p in case.pack_checks or [] %}
+    <tr><td>{{ p.month }}</td><td class="n">{{ money(p.paid) if p.paid is not none else "—" }}</td><td class="n">{{ money(p.due) if p.due is not none else "—" }}</td><td class="n">{{ money(p.owed) }}</td></tr>
+    {% endfor %}
+  </table>
+
+  {% if grace %}
+  <h2>{{ L('grace_title') }}</h2>
+  {% for f in grace %}<div class="note">{{ t.grace_line.replace('{minutes}', f.minutes|string).replace('{amount}', money(f.amount)).replace('{month}', f.month).replace('{grace}', f.grace|string) }}{% if lang != 'en' %}<span class="en">{{ en.grace_line.replace('{minutes}', f.minutes|string).replace('{amount}', money(f.amount)).replace('{month}', f.month).replace('{grace}', f.grace|string) }}</span>{% endif %}</div>{% endfor %}
+  {% endif %}
+
+  <h2>{{ L('deadline_title') }}</h2>
+  {% set dl = case.pack_deadline %}
+  {% if dl and dl.deadline %}<p>{{ t.deadline_line.replace('{month}', dl.month).replace('{date}', dl.deadline) }}{% if lang != 'en' %}<span class="en">{{ en.deadline_line.replace('{month}', dl.month).replace('{date}', dl.deadline) }}</span>{% endif %}</p>
+  {% else %}<p class="muted">{{ L('deadline_none') }}</p>{% endif %}
+
+  <h2>{{ L('claims_title') }}</h2>
+  {% if case.pack_claims %}
+  <table>{% for r in case.pack_claims %}<tr><td>{{ r.month }}</td><td class="n">{{ money(r.owed) }}</td><td>{{ r.to }}</td><td>{{ (r.sent_at or "")|replace("T", " ") }}</td><td>{{ r.stage or r.status }}{% if r.pay_by %} · pay by {{ r.pay_by }}{% endif %}{% if r.decision_note %} · {{ r.decision_note }}{% endif %}</td></tr>{% endfor %}</table>
+  {% else %}<p class="muted">{{ L('claims_none') }}</p>{% endif %}
+
+  <h2>{{ L('contacts_title') }}</h2>
+  <table>{% for x in case.pack_contacts or [] %}<tr><td>{{ x.name }}</td><td>{{ x.show }}</td></tr>{% endfor %}</table>
+
+  <h2>{{ L('shifts_title') }} ({{ (case.pack_shifts or [])|length }})</h2>
+  <table>
+    <tr><th>{{ L('col_date') }}</th><th>{{ L('col_sched') }}</th><th>{{ L('col_in') }}</th><th>{{ L('col_out') }}</th><th class="n">{{ L('col_break') }}</th><th class="n">{{ L('col_hours') }}</th><th class="n">{{ L('col_ot') }}</th><th>{{ L('col_place') }}</th><th>{{ L('col_set_by') }}</th><th>{{ L('col_status') }}</th><th class="n">{{ L('col_coworkers') }}</th><th>{{ L('col_seal') }}</th></tr>
+    {% for r in case.pack_shifts or [] %}
+    <tr><td>{{ r.day }} {{ r.date }}</td><td>{{ r.scheduled or "" }}</td><td>{{ r.start }}</td><td>{{ r.end }}</td><td class="n">{{ r.break_min }}</td>
+      <td class="n">{{ "%.2f"|format(r.hours) }}</td><td class="n">{{ "%.2f"|format(r.ot_hours) if r.ot_hours else "" }}{% if r.grace_min %}<div class="muted">{{ r.grace_min }} min*</div>{% endif %}</td>
+      <td>{{ r.location }}</td><td>{{ r.set_by }}</td><td>{{ r.manager }}</td><td class="n">{{ r.coworkers }}</td><td><code>{{ r.seal }}</code></td></tr>
+    {% endfor %}
+  </table>
+
+  <h2>{{ L('salary_title') }}</h2>
+  {% if case.pay_events %}
+  <table>{% for e in case.pay_events %}<tr><td>{{ e.month }}</td><td>{{ e.kind|replace('_', ' ') }}</td><td class="n">{{ money(e.amount) if e.amount is not none else "" }}</td><td>{{ e.received_on or "" }}</td><td>{{ e.due_by or "" }}</td></tr>{% endfor %}</table>
+  {% else %}<p class="muted">{{ L('salary_none') }}</p>{% endif %}
+
+  <h2>{{ L('how_title') }}</h2>
+  <ol>{% for s in t.how_steps %}<li>{{ s }}{% if lang != 'en' %}<span class="en">{{ en.how_steps[loop.index0] }}</span>{% endif %}</li>{% endfor %}</ol>
+  <p class="muted">{{ disclaimer }} {{ t.ai_note }}</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+  if (window.QRCode) new QRCode(document.getElementById("qr"), {text: {{ verify_url|tojson }}, width: 112, height: 112});
+  document.getElementById("printBtn").onclick = () => window.print();
+  {% if print_now %}(document.fonts ? document.fonts.ready : Promise.resolve()).then(() => setTimeout(() => window.print(), 300));{% endif %}
+</script>
+</body>
+</html>

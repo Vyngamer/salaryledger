@@ -963,5 +963,12 @@
   "dl_left_yes": "Yes, my last day was",
   "dl_left_no": "No, I still work here",
   "dl_none": "No money owed found yet, so there is no deadline.",
-  "dl_src": "Rules from MOM and TADM, checked {date}. Saksi is not a lawyer: ask MWC or TWC2."
+  "dl_src": "Rules from MOM and TADM, checked {date}. Saksi is not a lawyer: ask MWC or TWC2.",
+  "ep_button": "Evidence pack (PDF)",
+  "ep_button_sub": "One sealed file for MOM, TADM, TWC2 or MWC",
+  "ep_making": "Making your evidence pack…",
+  "ep_ready": "Your evidence pack is ready",
+  "ep_ready_body": "Tap Print, then Save as PDF or Share. Anyone can check it has not been changed with this code:",
+  "ep_none": "Nothing to put in a pack yet. Check in for your shifts and check a payslip first.",
+  "ep_error": "Could not make the evidence pack. Try again."
 }

@@ -782,5 +782,12 @@
   "stop_sharing_q": "停止与 {ngo} 分享？",
   "stop_sharing_body": "{ngo} 将不能再打开你的案件或记录。他们已经保存的副本仍在他们那里。以后你可以再次分享。",
   "stop_sharing_done": "{ngo} 已不能再打开你的案件",
-  "case_withdrawn": "未分享"
+  "case_withdrawn": "未分享",
+  "case_seen_title": "谁打开了你的案件",
+  "case_seen_none": "还没有人打开。",
+  "acc_opened": "打开了案件",
+  "acc_downloaded": "下载了摘要",
+  "acc_verified": "在核实页面上核对了",
+  "acc_public": "持有核实码的人",
+  "case_verify": "核实码"
 }

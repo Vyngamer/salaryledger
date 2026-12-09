@@ -1555,7 +1555,11 @@
         <div class="row between"><span class="muted">${t("case_id")}</span><b>${esc(c.case_id)}</b></div>
         <div class="row between"><span class="muted">${t("status")}</span><span class="badge pending">${t("case_" + c.status)}</span></div>
         <div class="row between"><span class="muted">${t("sent_on")}</span><span>${esc(dayLabel(c.created))}, ${time(c.created)}</span></div>
+        ${c.verify_code ? `<div class="row between"><span class="muted">${t("case_verify")}</span><b>${esc(c.verify_code)}</b></div>` : ""}
       </div>
+      ${c.access ? `<div class="card stack"><h3>${t("case_seen_title")}</h3>
+        ${c.access.length ? c.access.slice(0, 8).map((a) => `<div class="small">${esc(a.staff ? a.who : t("acc_public"))} ${t({ opened: "acc_opened", verified: "acc_verified" }[a.action] || "acc_downloaded")}<div class="tiny muted">${esc(dayLabel(a.at))}, ${time(a.at)}</div></div>`).join("")
+          : `<div class="small muted">${t("case_seen_none")}</div>`}</div>` : ""}
       <p class="tiny">${t("sent_note")}</p>
       <button class="btn primary" data-go="#home">${t("done")}</button>
       ${c.id != null ? `<button class="btn link" id="stopShare">${t("stop_sharing")}</button>` : ""}`;

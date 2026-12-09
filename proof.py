@@ -260,7 +260,7 @@ def log_access(conn, case_id, who, action):
 
 def access_log(conn, case_id):
     return [db.row_dict(r) for r in conn.execute(
-        "SELECT who, action, at FROM case_access WHERE case_id=? ORDER BY id DESC LIMIT 200", (case_id,))]
+        "SELECT who, action, at, staff_id IS NOT NULL AS staff FROM case_access WHERE case_id=? ORDER BY id DESC LIMIT 200", (case_id,))]
 
 
 # --- routes (public) --------------------------------------------------------------------

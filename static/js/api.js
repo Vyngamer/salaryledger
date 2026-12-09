@@ -141,7 +141,8 @@
   // Case number shown to the worker, e.g. SK-2026-0004 (the API's case id is a plain number).
   function toCase(c) {
     return { id: c.id, case_id: `SK-${(c.created_at || "").slice(0, 4) || new Date().getFullYear()}-${String(c.id).padStart(4, "0")}`,
-      ngo: c.ngo, status: c.status, created: c.created_at, shared: c.case?.shared || [] };
+      ngo: c.ngo, status: c.status, created: c.created_at, shared: c.case?.shared || [],
+      verify_code: c.verify?.code || null, access: c.access_log || null };
   }
   // A dispute as the boss's review screen reads it (the API keeps full times; the screen shows HH:MM).
   function toDispute(x) {

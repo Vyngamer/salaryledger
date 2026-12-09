@@ -782,5 +782,12 @@
   "stop_sharing_q": "Stop sharing with {ngo}?",
   "stop_sharing_body": "{ngo} will no longer be able to open your case or your record. A copy they already saved stays with them. You can share again later.",
   "stop_sharing_done": "{ngo} can no longer open your case",
-  "case_withdrawn": "Not shared"
+  "case_withdrawn": "Not shared",
+  "case_seen_title": "Who opened your case",
+  "case_seen_none": "No one has opened it yet.",
+  "acc_opened": "opened it",
+  "acc_downloaded": "downloaded the summary",
+  "acc_verified": "checked it on the verify page",
+  "acc_public": "Someone with the verify code",
+  "case_verify": "Verify code"
 }

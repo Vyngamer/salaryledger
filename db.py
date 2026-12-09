@@ -15,6 +15,7 @@ row is caught by verify_chain().
 """
 import hashlib
 import json
+import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -39,7 +40,10 @@ SEALED_FIELDS = (
 SEALED_IF_SET = ("end_selfie_path", "end_reason", "end_note", "start_source", "selfie_sha256",
                  "end_selfie_sha256",
                  # A voice note recorded instead of a selfie (camera broken): its file and SHA-256, sealed too.
-                 "start_voice_path", "start_voice_sha256", "end_voice_path", "end_voice_sha256")
+                 "start_voice_path", "start_voice_sha256", "end_voice_path", "end_voice_sha256",
+                 # The work hours that applied at check-in (groups.schedule_for): sealed so they cannot be
+                 # moved later to erase overtime. Shifts from before work hours existed keep their hash.
+                 "sched_start", "sched_end")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workers (
@@ -372,6 +376,14 @@ SHIFT_COLUMNS = {
     "start_voice_sha256": "TEXT",
     "end_voice_path": "TEXT",    # voice note recorded at check-out as proof instead of a selfie
     "end_voice_sha256": "TEXT",
+    "sched_start": "TEXT",       # HH:MM work start that applied at check-in (sealed when set)
+    "sched_end": "TEXT",         # HH:MM work end that applied at check-in (sealed when set)
+}
+# Work hours per group (the Site Manager sets them; empty = the company default in config.py).
+GROUP_COLUMNS = {
+    "work_start": "TEXT",        # HH:MM, 24 h
+    "work_end": "TEXT",
+    "work_end_sat": "TEXT",      # Saturday end, when different
 }
 CONFIRMATION_COLUMNS = {
     "voter": "TEXT",             # keyed hash of (co-worker, shift): one answer each, but no identity stored
@@ -409,7 +421,7 @@ def migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE staff ADD COLUMN {col} {kind}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_staff_username ON staff(username)")
     for table, cols in (("shifts", SHIFT_COLUMNS), ("disputes", DISPUTE_COLUMNS), ("sites", SITE_COLUMNS),
-                        ("confirmations", CONFIRMATION_COLUMNS)):
+                        ("confirmations", CONFIRMATION_COLUMNS), ("work_groups", GROUP_COLUMNS)):
         have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         for col, kind in cols.items():
             if col not in have:
@@ -616,6 +628,36 @@ def public_staff(s) -> dict:
     return s
 
 
+def _hhmm_on(day, hhmm):
+    try:
+        return datetime.fromisoformat(f"{day.isoformat()}T{hhmm}")
+    except (TypeError, ValueError):
+        return None
+
+
+def schedule_marks(s) -> dict:
+    """late_min / early_min of a shift against the work hours sealed on it, with CHECK_BUFFER_MIN of leeway:
+    a check-in up to sched_start + buffer is on time (8:30 start: until 8:45); later counts from the start
+    time (8:47 = 17 min late). A check-out from sched_end - buffer is not early; earlier counts to the end
+    time. Labels only: pay is never docked, and hours always count from the real check-in."""
+    buf = float(getattr(config, "CHECK_BUFFER_MIN", 15)) * 60
+    late = early = 0
+    start = parse_time(s["start"])
+    ss = _hhmm_on(start.date(), s.get("sched_start")) if s.get("sched_start") else None
+    if ss is not None:
+        diff = (start - ss).total_seconds()
+        if diff > buf:
+            late = math.ceil(diff / 60)
+    se = _hhmm_on(start.date(), s.get("sched_end")) if s.get("sched_end") and s.get("end") else None
+    if se is not None:
+        if se <= (ss or start):
+            se += timedelta(days=1)  # a night shift ends the next day
+        diff = (se - parse_time(s["end"])).total_seconds()
+        if diff > buf:
+            early = math.ceil(diff / 60)
+    return {"late_min": late, "early_min": early}
+
+
 def shift_out(conn, row) -> dict:
     s = row_dict(row)
     w = conn.execute("SELECT site FROM workers WHERE id=?", (s["worker_id"],)).fetchone()
@@ -651,6 +693,8 @@ def shift_out(conn, row) -> dict:
         "selfie_reused": selfie_reused(conn, s),
         "location_reused": location_reused(conn, s),
         "rest_day": parse_time(s["start"]).weekday() == 6,  # Sunday
+        # Work hours sealed at check-in, and how late / early the worker was (worked out here, never stored).
+        "sched_start": s.get("sched_start"), "sched_end": s.get("sched_end"), **schedule_marks(s),
         "manager_end": dispute["manager_end"] if dispute else None,
         "manager_report": dispute["report"] if dispute else None,
         "coworker_confirms": co,

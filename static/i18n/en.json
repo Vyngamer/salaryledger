@@ -939,5 +939,18 @@
   "tm_safety_note": "Safety lessons in the Saksi app, not official courses. Check official certificates (CSOC, rigger, forklift) as usual.",
   "flag_ot_within_grace": "{days} days with overtime of {grace} minutes or less were not counted ({minutes} min, about ${amount}). The law says all overtime must be paid: ask MWC or TWC2.",
   "ts_grace_note": "Within the {grace}-minute grace: not counted",
-  "sh_grace_tag": "Short overtime, not counted"
+  "sh_grace_tag": "Short overtime, not counted",
+  "home_start_window": "Work starts {start}. You can check in until {until} without being late.",
+  "home_checked_late": "You checked in {min} min after {start}.",
+  "tm_on_time": "On time",
+  "tm_late_min": "Late {min} min",
+  "tm_left_early": "Left {min} min early",
+  "tm_al_late": "{name} checked in {min} min late",
+  "tm_al_late_sub": "Starts {time} · checked in {in}",
+  "tm_hours_title": "Work hours",
+  "tm_hours_start": "Start time",
+  "tm_hours_end": "End time",
+  "tm_hours_end_sat": "Saturday end time",
+  "tm_hours_help": "Workers can check in up to {n} minutes after the start time without being late, and check out up to {n} minutes either side of the end time. Overtime counts only past {n} minutes after the end time.",
+  "tm_hours_default": "Empty = company default ({start} to {end})"
 }

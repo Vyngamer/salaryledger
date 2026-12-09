@@ -939,5 +939,18 @@
   "tm_safety_note": "这是 Saksi 应用程序里的安全课程，不是官方课程。请照常检查官方证书（CSOC、绑扎工、叉车）。",
   "flag_ot_within_grace": "有 {days} 天的加班在 {grace} 分钟或以内，没有计算（{minutes} 分钟，约 ${amount}）。法律规定所有加班都必须付钱：请问 MWC 或 TWC2。",
   "ts_grace_note": "在 {grace} 分钟宽限内：不计算",
-  "sh_grace_tag": "短时间加班，不计算"
+  "sh_grace_tag": "短时间加班，不计算",
+  "home_start_window": "工作 {start} 开始。{until} 之前打卡上班都不算迟到。",
+  "home_checked_late": "你在 {start} 之后 {min} 分钟才打卡上班。",
+  "tm_on_time": "准时",
+  "tm_late_min": "迟到 {min} 分钟",
+  "tm_left_early": "早退 {min} 分钟",
+  "tm_al_late": "{name} 迟到 {min} 分钟打卡",
+  "tm_al_late_sub": "开始 {time} · 打卡 {in}",
+  "tm_hours_title": "工作时间",
+  "tm_hours_start": "开始时间",
+  "tm_hours_end": "结束时间",
+  "tm_hours_end_sat": "星期六结束时间",
+  "tm_hours_help": "工人在开始时间后 {n} 分钟内打卡上班不算迟到，在结束时间前后 {n} 分钟内打卡下班都可以。只有超过结束时间 {n} 分钟后才算加班。",
+  "tm_hours_default": "留空 = 公司默认时间（{start} 到 {end}）"
 }

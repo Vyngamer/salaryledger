@@ -32,6 +32,7 @@ from ai import ai  # Haaris's Saksi Reader module (ai/ai.py)
 from auth import auth_bp, token_worker_id
 from common import ERROR_CODES, ApiError, body, fail, get_db, truthy, word
 from team import team_bp
+import groups
 from groups import groups_bp, worker_group
 import cloud
 
@@ -299,6 +300,7 @@ def worker_detail(worker_id):
     w["site_info"] = sites.worker_site(conn, w)
     w["day_pass"] = sites.day_pass_site(conn, worker_id, db.now().date().isoformat())
     w["group"] = worker_group(conn, w)  # {name, supervisor, site}: who the worker's Site Supervisor is
+    w["schedule"] = groups.schedule_out(conn, w, db.now().date())  # today's work hours and the 15-minute buffer
     return jsonify(db.public_worker(w))
 
 
@@ -352,10 +354,15 @@ def checkin():
             fail(400, "this check-in time is before the end of your last shift", "checkin_overlaps")
         selfie = save_upload("selfie", "selfies")
         audio = save_upload("audio", "voice")  # a voice note instead of the selfie (camera not working)
+        # The work hours that applied at check-in are saved (and sealed) on the shift, so a later change to the
+        # group's hours cannot move this shift's end time and erase overtime. None on Sundays and public holidays.
+        sch = groups.schedule_for(conn, worker, db.parse_time(start).date()) or {}
         cur = conn.execute(
             "INSERT INTO shifts (worker_id, start, break_min, lat, lng, selfie_path, selfie_sha256, start_source, "
-            "start_voice_path, start_voice_sha256, status) VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 'pending')",
-            (worker["id"], start, lat, lng, selfie, upload_sha(selfie), start_source, audio, upload_sha(audio)))
+            "start_voice_path, start_voice_sha256, sched_start, sched_end, status) "
+            "VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')",
+            (worker["id"], start, lat, lng, selfie, upload_sha(selfie), start_source, audio, upload_sha(audio),
+             sch.get("start"), sch.get("end")))
         conn.execute("COMMIT")
     except Exception:
         if conn.in_transaction:

@@ -68,6 +68,10 @@ PAY_TOLERANCE = float(_get("PAY_TOLERANCE", "0.01"))  # smaller differences are 
 PART4_BASIC_LIMIT = float(_get("PART4_BASIC_LIMIT", "4500"))
 # Minutes around the start and end of the work day that count as on time (groups.schedule_for, team.py).
 CHECK_BUFFER_MIN = float(_get("CHECK_BUFFER_MIN", "15"))
+# Company default work hours (HH:MM, 24 h) for a group without its own (groups.schedule_for). 8 h + 1 h lunch.
+WORK_START = _get("WORK_START", "08:00").strip() or "08:00"
+WORK_END = _get("WORK_END", "17:00").strip() or "17:00"
+WORK_END_SAT = _get("WORK_END_SAT", "").strip()  # empty = the same as weekdays
 # Overtime grace (rules.py): a day's overtime counts only when the check-out is MORE than this many minutes
 # after the designated end. An anti-abuse company policy, NOT the law (the Employment Act pays all overtime):
 # the minutes left out are still shown and sealed for a caseworker to claim. 0 = off. Default: CHECK_BUFFER_MIN.

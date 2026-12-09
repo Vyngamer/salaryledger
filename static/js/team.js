@@ -111,12 +111,20 @@ window.Team = (function () {
   // (camera not working). The manager is told a voice note exists, never what it says.
   const proofBadge = (w) => w.proof === "voice" ? `<span class="tm-voice" title="${t("tm_proof_voice")}" aria-label="${t("tm_proof_voice")}">${ICON.mic}</span>`
     : w.selfie ? `<span class="tm-selfie"></span>` : "";
+  // Against the work hours sealed at check-in, with the buffer (team.py / db.schedule_marks). Labels only:
+  // Saksi never docks pay for being late.
+  function timeChips(w) {
+    if (!w.start || !w.sched_start) return "";
+    const late = w.late_min ? `<span class="tag amber">${t("tm_late_min", { min: w.late_min })}</span>` : `<span class="tag grey">${t("tm_on_time")}</span>`;
+    return late + (w.end && w.early_min ? ` <span class="tag amber">${t("tm_left_early", { min: w.early_min })}</span>` : "");
+  }
   function workerCard(w) {
     const open = w.state === "on_site" || w.state === "away";
     const stTag = { on_site: "green", away: "red", out: "grey", not_in: "amber" }[w.state];
     const line = w.state === "not_in" ? t("tm_not_in_line") : w.state === "out" ? `${t("tm_in")} ${hhmm(w.start)} · ${t("tm_out")} ${hhmm(w.end)}` : `${t("tm_in")} ${hhmm(w.start)} · ${dur(minsBetween(w.start, w.now))}`;
     return `<div class="card tm-w ${w.state === "away" ? "alert" : ""}" data-w="${w.id}">
       <div class="row">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${line}</div></div>${proofBadge(w)}</div>
+      ${timeChips(w) ? `<div class="row" style="gap:6px;margin:6px 0 0">${timeChips(w)}</div>` : ""}
       <div class="row between tm-w-st"><span><span class="tag ${stTag}">${t(w.day_pass ? "tm_st_daypass" : "tm_st_" + w.state, { site: esc(w.day_pass || "") })}</span>
         <span class="tiny">${w.state === "away" ? t("tm_from_site", { km: w.distance_km }) : w.state === "on_site" ? t("tm_from_centre", { m: w.distance_m }) : w.state === "out" ? dur(w.worked_min) : t("tm_no_checkin")}${w.end_set_by === "manager" ? " · " + t("tm_by_you") : ""}</span></span>
         ${open ? `<button class="btn sm ${w.state === "away" ? "primary" : "white"}" data-help="${w.id}">${t("tm_help_out")}</button>` : ""}</div>
@@ -135,6 +143,7 @@ window.Team = (function () {
     S().sheet(`<div class="row">${avatar(w)}<div style="flex:1"><h2>${esc(w.name)}</h2><p class="tiny">${esc(rec.site || "")}</p></div></div>
       <div class="card sum">
         <div class="r"><span>${t("tm_today")}</span><b>${w.start ? `${hhmm(w.start)} – ${w.end ? hhmm(w.end) : t("now")}` : t("tm_no_checkin")}</b></div>
+        ${timeChips(w) ? `<div class="r"><span>${t("tm_hours_title")}${w.sched_start ? ` · ${esc(w.sched_start)}–${esc(w.sched_end || "")}` : ""}</span><span>${timeChips(w)}</span></div>` : ""}
         <div class="r"><span>${t("location")}</span><b>${w.state === "away" ? t("tm_from_site", { km: w.distance_km }) : w.state === "on_site" ? t("tm_st_on_site") : "—"}</b></div>
         <div class="r"><span>${t("tm_ot_month")}</span><b class="${rec.ot_month >= 64 ? "amber" : ""}">${rec.ot_month}h / 72h</b></div>
         <div class="r"><span>${t("tm_to_confirm")}</span><b>${rec.to_confirm}</b></div>
@@ -664,11 +673,19 @@ window.Team = (function () {
       <label class="small"><b>${t("tm_group_name")}</b><input id="gn" class="tm-in" maxlength="40" value="${esc(g?.name || "")}" placeholder="Group F"></label>
       <label class="small"><b>${t("role_manager")}</b><select id="gs" class="tm-in"><option value="">—</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g?.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}${s.groups.length && !s.groups.includes(g?.id) ? ` · ${t("tm_has_group")}` : ""}</option>`).join("")}</select></label>
       <p class="tiny muted">${t("tm_site")}: <b>${esc(g?.site?.name || "—")}</b>. ${t("tm_group_site_note")}</p>
+      <div><div class="small"><b>${t("tm_hours_title")}</b></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <label class="small" style="flex:1">${t("tm_hours_start")}<input type="time" id="hs" class="tm-in" value="${esc(g?.work_start || "")}"></label>
+          <label class="small" style="flex:1">${t("tm_hours_end")}<input type="time" id="he" class="tm-in" value="${esc(g?.work_end || "")}"></label>
+          <label class="small" style="flex:1">${t("tm_hours_end_sat")}<input type="time" id="hsat" class="tm-in" value="${esc(g?.work_end_sat || "")}"></label>
+        </div>
+        <p class="tiny muted">${t("tm_hours_default", { start: esc(G.defaults?.start || "08:00"), end: esc(G.defaults?.end || "17:00") })}<br>${t("tm_hours_help", { n: G.defaults?.buffer_min ?? 15 })}</p></div>
       <button class="btn primary" id="gGo">${t("tm_save_group")}</button>`, (el, close) => {
       $("#gGo", el).onclick = async () => {
         const name = $("#gn", el).value.trim();
         if (!name) { $("#gn", el).classList.add("bad"); return; }
-        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null };
+        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null,
+          work_start: $("#hs", el).value || null, work_end: $("#he", el).value || null, work_end_sat: $("#hsat", el).value || null };
         try { await API.teamSaveGroup(g?.id, data); close(); S().toast(t("tm_group_saved", { group: name })); groups(); }
         catch (e) { S().toast(S().errText(e)); }
       };

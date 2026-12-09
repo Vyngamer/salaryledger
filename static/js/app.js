@@ -395,6 +395,7 @@
     return `
       <div class="ci-dark">
         <div class="row between"><span class="site">${ICON.pin} ${esc(worker.site?.name || "")}</span><span class="pill">${t("not_checked_in")}</span></div>
+        ${worker.schedule?.start ? `<p class="tiny dimw" id="startWin">${t("home_start_window", { start: time(API.today() + "T" + worker.schedule.start), until: time(API.today() + "T" + worker.schedule.until) })}</p>` : ""}
         <button class="btn primary" data-go="#checkin">${ICON.clock} ${withL2(t("check_in"), "check_in")}</button>
       </div>`;
   }
@@ -1132,8 +1133,12 @@
 
   // Checked-in dashboard card (5): timer, bar to the end of normal hours, Check out
   function onShiftCard(open) {
-    const p = profile(), normal = (p.hours_per_day || 8) * 60 + 60; // normal hours + 1h lunch (GUESS)
-    const m = elapsedMin(open.start), endNormal = new Date(d(open.start).getTime() + normal * 60000);
+    const p = profile();
+    // The work hours sealed on the shift at check-in (sched_end), else normal hours + 1h lunch.
+    let endNormal = new Date(d(open.start).getTime() + ((p.hours_per_day || 8) * 60 + 60) * 60000);
+    if (open.sched_end) { endNormal = d(open.start.slice(0, 10) + "T" + open.sched_end); if (endNormal <= d(open.start)) endNormal = new Date(endNormal.getTime() + 864e5); }
+    const normal = Math.max(1, (endNormal - d(open.start)) / 60000);
+    const m = elapsedMin(open.start);
     return `
       <div class="ci-dark">
         <div class="row between"><span class="site">${ICON.pin} ${esc(open.site || site().name || "")}</span><span class="pill on">● ${t("checked_in_pill", { time: time(open.start) })}</span></div>
@@ -1145,6 +1150,7 @@
       <div class="card proof">
         <h3>${t("todays_proof")}</h3>
         <div class="r"><span>${t("checkin_time")}</span><b>${time(open.start)}</b></div>
+        ${open.late_min && open.sched_start ? `<p class="tiny" style="color:var(--amber)">${t("home_checked_late", { min: open.late_min, start: time(open.start.slice(0, 10) + "T" + open.sched_start) })}</p>` : ""}
         ${(open.proof_in || (open.selfie_ok === false ? null : "selfie")) === "voice"
           ? `<div class="r"><span>${t("proof_voice_row")}</span><b class="ok">${t("saved_tick")}</b></div>`
           : `<div class="r"><span>${t("selfie")}</span><b class="${open.selfie_ok === false ? "" : "ok"}">${open.selfie_ok === false ? "—" : t("saved_tick")}</b></div>`}

@@ -642,6 +642,10 @@ html:not([lang=en]) h1, html:not([lang=en]) h2, html:not([lang=en]) h3 { letter-
 .tm-tiles.two { grid-template-columns: 1fr 1fr; }
 .tm-tile { background: var(--card); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 1px 2px rgba(15,26,23,.06); }
 .tm-tile b { font-family: var(--head); font-size: 22px; }
+.tm-tile { position: relative; }
+.tm-info { position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1.5px solid var(--ink-2); background: transparent; color: var(--ink-2); font: 700 11px/1 Georgia, serif; font-style: italic; cursor: pointer; }
+.tm-info::after { content: ""; position: absolute; inset: -8px; }
+.tm-tile > .tiny { padding-right: 18px; }
 b.green, .green-txt { color: var(--green); } b.red, .red-txt { color: var(--red); } b.amber { color: #B7791F; }
 .tm-seg { display: inline-flex; align-self: flex-start; gap: 4px; background: #E4E7E5; border-radius: 12px; padding: 3px; }
 .tm-seg button { border: 0; background: none; border-radius: 9px; padding: 7px 14px; font-weight: 600; font-size: 13px; cursor: pointer; color: var(--ink-2); }

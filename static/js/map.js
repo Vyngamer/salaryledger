@@ -192,7 +192,15 @@ window.SaksiMap = (function () {
       else if (how === "tap" && map.getZoom() < 15) map.setView(bounds.getCenter(), 16);
       else if (!map.getBounds().contains(bounds)) map.fitBounds(bounds, { paddingTopLeft: [30, 46], paddingBottomRight: [30, 24], maxZoom: map.getZoom() });
     }
-    return { draw };
+    // "Use my location": move the map to where the manager stands and mark it (a polygon with no corners
+    // yet has nothing else to zoom to, so draw() alone did nothing in "Draw boundary").
+    const here = L.layerGroup().addTo(map);
+    function goTo(lat, lng) {
+      here.clearLayers();
+      dot([lat, lng], "#1F6FA8").addTo(here);
+      map.setView([lat, lng], Math.max(map.getZoom(), 17));
+    }
+    return { draw, goTo };
   }
 
   function drop(id) { maps.get(id)?.remove(); maps.delete(id); }

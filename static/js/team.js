@@ -85,8 +85,15 @@ window.Team = (function () {
     L.workers.forEach((w) => c[w.state]++);
     paint(`${h}
       <p class="small muted tm-sub">${esc(L.site.name)} · ${t("tm_updates", { s: 20 })}<br>📍 ${t("tm_loc_only")}</p>
-      <div class="tm-tiles four">${["on_site", "away", "out", "not_in"].map((k) => `<div class="tm-tile"><span class="tiny">${t("tm_st_" + k)}</span><b class="${k === "on_site" ? "green" : k === "away" ? "red" : k === "not_in" ? "amber" : ""}">${c[k]}</b></div>`).join("")}</div>
+      <div class="tm-tiles four">${["on_site", "away", "out", "not_in"].map((k) => `<div class="tm-tile"><button class="tm-info" data-info="${k}" aria-label="${t("tm_info_label", { what: t("tm_st_" + k) })}">i</button><span class="tiny">${t("tm_st_" + k)}</span><b class="${k === "on_site" ? "green" : k === "away" ? "red" : k === "not_in" ? "amber" : ""}">${c[k]}</b></div>`).join("")}</div>
       <div id="liveBody">${L.workers.map(workerCard).join("")}</div>`);
+    // ⓘ on each count: what that card means (closes with ✕, OK, a tap outside or Back).
+    document.querySelectorAll(".tm-info").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const k = b.dataset.info;
+      S().sheet(`<h2>${t("tm_st_" + k)}</h2><p>${t("tm_info_" + k)}</p><button class="btn primary" id="infoOk">${t("ok_got_it")}</button>`,
+        (el, close) => { el.querySelector("#infoOk").onclick = close; });
+    });
     bindWorkerCards(L);
     stopLive();
     liveTimer = setInterval(() => { if (location.hash === "#live" && !document.querySelector(".sheet-bg")) live(); else stopLive(); }, 20000);
@@ -335,9 +342,18 @@ window.Team = (function () {
         } });
         if (!live) return toDrawn();
         $("#here").onclick = () => {
-          if (!navigator.geolocation) return S().toast(t("tm_no_location"));
-          navigator.geolocation.getCurrentPosition((p) => { setCentre(+p.coords.latitude.toFixed(6), +p.coords.longitude.toFixed(6)); drawMap("fit"); },
-            () => S().toast(t("tm_no_location")), { enableHighAccuracy: true, timeout: 10000 });
+          const btn = $("#here");
+          // Blocked or unsupported (often an app's built-in browser, or location turned off): say so, with what to do.
+          const fail = (code) => { btn.disabled = false; btn.textContent = t("tm_my_location");
+            S().toast(t(code === 1 ? "tm_loc_blocked" : !window.isSecureContext || !navigator.geolocation ? "tm_loc_unsupported" : "tm_no_location"), 6000); };
+          if (!navigator.geolocation || !window.isSecureContext) return fail(0);
+          btn.disabled = true; btn.textContent = t("tm_loc_finding");
+          navigator.geolocation.getCurrentPosition((p) => {
+            btn.disabled = false; btn.textContent = t("tm_my_location");
+            const la = +p.coords.latitude.toFixed(6), ln = +p.coords.longitude.toFixed(6);
+            if (s.shape === "polygon") { live.goTo(la, ln); S().toast(t("tm_loc_draw_here")); } // corners come from taps
+            else { setCentre(la, ln); drawMap("fit"); live.goTo(la, ln); }
+          }, (err) => fail(err.code), { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
         };
         how = "fit";
       }

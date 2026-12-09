@@ -13,6 +13,7 @@ Rahim's numbers match the handover: 160 h unpaid overtime ($1,258.74) and 6 unpa
 rest days ($461.52) over Jul-Nov 2026, total $1,720.26; November alone is $360.14.
 """
 import json
+import os
 import random
 import shutil
 import sys
@@ -474,6 +475,43 @@ def seed_safety(conn, karim, rahim, suresh):
                          (wid, lesson, f"2026-11-{10 + i:02d}T20:{15 + i:02d}"))
 
 
+def seed_unsuccessful_claim(conn, rahim, staff_ids):
+    """For the stage demo (48 h + 120 h cannot be shown live): Rahim's October pay claim already went to his Site
+    Supervisor, then the Site Manager, and was not approved. It opens from Payslip > Past checks (timeline, then
+    What to do next). The answer is marked seen, so no red banner covers the November demo on the Today screen.
+    No money figure changes: claims never feed the pay check or the case."""
+    import claims
+    import notify
+    w = dict(conn.execute("SELECT * FROM workers WHERE id=?", (rahim["id"],)).fetchone())
+    p = conn.execute("SELECT id, check_json FROM payslips WHERE worker_id=? AND month='2026-10' ORDER BY id DESC LIMIT 1",
+                     (w["id"],)).fetchone()
+    owed = round(float(json.loads(p["check_json"]).get("owed_total") or 0), 2) if p else 0
+    if not p or owed <= 0:
+        return None
+    now = db.now()
+    sent, escalated, decided = now - timedelta(days=8), now - timedelta(days=6), now - timedelta(days=4)
+    rid = claims.start(conn, payslip_id=p["id"], worker=w, to="supervisor", month="2026-10", owed=owed,
+                       message="October pay is short\nMy overtime and rest days in October were not paid in full.",
+                       attachments=["payslip", "shifts", "breakdown"], voice=None, lang=w.get("language") or "en",
+                       share_photo=True)
+    conn.execute("UPDATE raises SET sent_at=?, supervisor_due=?, escalated_at=?, manager_due=?, decision_note=?, "
+                 "stage='manager', reply_due=? WHERE id=?",
+                 (db.iso(sent), db.iso(sent + timedelta(hours=config.CLAIM_SUPERVISOR_HOURS)), db.iso(escalated),
+                  db.iso(escalated + timedelta(hours=config.CLAIM_MANAGER_HOURS)), "Overtime was paid as per company records.",
+                  (escalated + timedelta(hours=config.CLAIM_MANAGER_HOURS)).date().isoformat(), rid))
+    conn.execute("UPDATE raises SET stage='unsuccessful', status='unsuccessful', decided_at=?, decided_by=?, "
+                 "decision_note=?, reason='rejected' WHERE id=?",
+                 (db.iso(decided), staff_ids.get("director"), "Company records show overtime was paid correctly.", rid))
+    old_push = notify.push_on
+    notify.push_on = lambda: False  # never push from the seed
+    try:
+        nid = notify.send(conn, w["id"], "claim_unsuccessful", rid)
+    finally:
+        notify.push_on = old_push
+    conn.execute("UPDATE notifications SET created_at=?, read_at=? WHERE id=?", (db.iso(decided), db.iso(decided), nid))
+    return rid
+
+
 def main(full=False):
     reset_files()
     conn = db.connect()
@@ -511,6 +549,8 @@ def main(full=False):
     seed_to_confirm(conn, hossain)
     seed_crew(conn, staff_ids, [karim, rahim, suresh, hossain])
     seed_safety(conn, karim, rahim, suresh)
+    if os.environ.get("SEED_DEMO_CLAIM", "true").strip().lower() not in ("0", "false", "no", "off"):
+        seed_unsuccessful_claim(conn, rahim, staff_ids)
 
     if full:
         dest = config.UPLOAD_DIR / "payslips" / "seed_payslip_2026-11.png"

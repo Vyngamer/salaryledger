@@ -319,8 +319,10 @@ window.Team = (function () {
     if (!p || t("tm_al_" + a.kind) === "tm_al_" + a.kind) return [a.title, a.sub];
     const day = p.date ? (p.date === API.today() ? t("tm_today") : dayLbl(p.date)) : "";
     const v = { ...p, name, day, dur: p.min != null ? dur(p.min) : "", reason: p.reason ? t("tm_reason_" + p.reason) : "",
-      month: p.month ? monthLbl(p.month) : "" };
-    const sub = { away: `${day} ${p.time || ""}`, notin: t("tm_no_checkin") }[a.kind] ?? t("tm_al_" + a.kind + "_sub", v);
+      month: p.month ? monthLbl(p.month) : "", amount: p.amount != null ? money(p.amount) : "" };
+    // "pay": the worker's own words under the title (an older raise to the director has no hours left).
+    const sub = { away: `${day} ${p.time || ""}`, notin: t("tm_no_checkin"),
+      pay: p.h != null ? t("tm_al_pay_sub", v) + (a.sub ? ` · ${a.sub}` : "") : a.sub }[a.kind] ?? t("tm_al_" + a.kind + "_sub", v);
     return [t("tm_al_" + a.kind, v), sub];
   }
   let alertFilter = "all";

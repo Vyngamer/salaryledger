@@ -32,6 +32,7 @@ A public-URL service does not redeploy on push: press "Manual Deploy -> Deploy l
 | `WORK_START` / `WORK_END` / `WORK_END_SAT` | 08:00 / 17:00 / empty | Company work hours when a group has none (the Site Manager sets a group's hours in Groups -> Edit) |
 | `CLAIM_EMPLOYED_MONTHS` / `CLAIM_LEFT_MONTHS` / `CLAIM_WARN_DAYS` | 12 / 6 / 60 | TADM claim time limits for the Help card |
 | `CLAIM_SUPERVISOR_HOURS` / `CLAIM_MANAGER_HOURS` | 48 / 120 | Time to answer a pay claim. On stage set them to a few minutes (0.05 = 3 min) |
+| `SEED_DEMO_CLAIM` | true | `seed.py` adds Rahim's October pay claim, already not approved (Payslip > Past checks > October > What to do next), for the stage demo. false = leave it out |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | empty | Web push. Empty = in-app banner only. Make the keys once with `vapid --gen`, type them into Render's Environment page (secrets) |
 
 `requirements.txt` now has `pywebpush` (web push). Without it, or without VAPID keys, workers still see the answer

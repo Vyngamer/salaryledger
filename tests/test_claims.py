@@ -272,3 +272,62 @@ def test_older_database_gets_the_new_raise_columns(tmp_path):
     assert conn.execute("SELECT to_whom, stage FROM raises").fetchone()[:] == ("director", None)
     conn.execute("INSERT INTO raises (payslip_id, worker_id, to_whom, month, status, sent_at, reply_due) "
                  "VALUES (1, 1, 'supervisor', '2026-11', 'waiting', '2026-12-02', '2026-12-09')")
+
+
+# --- what the work report left open (seeded stage-demo claim, past checks, push off at log-out) ---------
+
+@pytest.fixture()
+def demo_claim_on(monkeypatch):
+    monkeypatch.setenv("SEED_DEMO_CLAIM", "true")   # before the client fixture seeds the database
+
+
+def test_seeded_demo_claim_is_unsuccessful_and_changes_no_money(demo_claim_on, client, t):
+    _client = client
+    conn = db.connect()
+    r = conn.execute("SELECT * FROM raises WHERE worker_id=3").fetchone()
+    assert (r["month"], r["stage"], r["reason"], r["supervisor_id"] is not None, r["escalated_at"] is not None) == \
+        ("2026-10", "unsuccessful", "rejected", True, True)
+    n = conn.execute("SELECT read_at, pushed_at FROM notifications WHERE raise_id=?", (r["id"],)).fetchone()
+    assert n["read_at"] and n["pushed_at"] is None          # seen already: no red banner over the November demo
+    assert client_ok(_client, t, r["id"])
+    case = json.loads(conn.execute("SELECT summary FROM cases WHERE worker_id=3").fetchone()[0])
+    assert case["total_owed"] == 1720.26
+    # The November claim can still be sent in the demo.
+    assert send(_client, t).status_code == 201
+
+
+def client_ok(client, t, rid):
+    c = claim(client, t["rahim"], rid).get_json()
+    assert c["stage"] == "unsuccessful" and c["decision_note"]
+    # Past checks on a new phone know the October check was sent, and where the claim is.
+    hist = {p["month"]: p for p in client.get("/api/workers/3/payslips", headers=h(t["rahim"])).get_json()}
+    assert hist["2026-10"]["raise"]["id"] == rid and hist["2026-10"]["raise"]["stage"] == "unsuccessful"
+    assert hist["2026-09"]["raise"] is None
+    return True
+
+
+def test_past_checks_carry_the_claim_stage(client, t):
+    rid = send(client, t).get_json()["raise_id"]
+    hist = {p["month"]: p for p in client.get("/api/workers/3/payslips", headers=h(t["rahim"])).get_json()}
+    assert hist["2026-11"]["raise"]["id"] == rid and hist["2026-11"]["raise"]["stage"] == "supervisor"
+    client.post(f"/api/claims/{rid}/withdraw", headers=h(t["rahim"]))
+    hist = {p["month"]: p for p in client.get("/api/workers/3/payslips", headers=h(t["rahim"])).get_json()}
+    assert hist["2026-11"]["raise"]["stage"] == "withdrawn"
+    assert send(client, t).status_code == 201                 # a new claim after taking one back
+
+
+def test_pay_alert_has_words_for_every_language(client, t):
+    for lang in ("en", "bn", "ta", "my", "zh"):
+        d = json.load(open(f"static/i18n/{lang}.json", encoding="utf-8"))
+        assert "{amount}" in d["tm_al_pay"] and "{name}" in d["tm_al_pay"] and "{h}" in d["tm_al_pay_sub"]
+    db.connect().execute("UPDATE workers SET group_id=NULL WHERE id=3")
+    send(client, t)
+    a = [x for x in client.get("/api/team/alerts?as=boss", headers=h(t["boss"])).get_json() if x["kind"] == "pay"][0]
+    assert a["p"]["amount"] == 360.14 and a["p"]["month"] == "2026-11" and a["p"]["h"] == 120
+
+
+def test_push_unsubscribe_forgets_the_phone(client, t):
+    client.post("/api/push/subscribe", json={"endpoint": "https://push.example/z", "keys": {"p256dh": "k", "auth": "a"}},
+                headers=h(t["rahim"]))
+    assert client.post("/api/push/unsubscribe", json={"endpoint": "https://push.example/z"}, headers=h(t["rahim"])).status_code == 200
+    assert db.connect().execute("SELECT COUNT(*) FROM push_subscriptions").fetchone()[0] == 0

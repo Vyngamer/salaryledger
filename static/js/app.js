@@ -729,6 +729,7 @@
       $("#loNo", el).onclick = close;
       $("#loGo", el)?.addEventListener("click", async () => {
         $("#loGo", el).disabled = true; $("#loGo", el).innerHTML = `<div class="spinner"></div>`;
+        await pushOff(); // before the token goes: the server must forget this phone's push address for this worker
         try { await API.logout(); } catch { /* offline: the phone still forgets the sign-in */ }
         PERSONAL.forEach((k) => localStorage.removeItem("saksi." + k));
         ["saksi.unlocked", "saksi.signup"].forEach((k) => sessionStorage.removeItem(k));
@@ -1463,7 +1464,8 @@
     pay = { month: p.month || h.month, src: "#payslip", file: null, isPdf, name: null, run: Date.now(), hash: location.hash,
       preview: path && !isPdf ? `/uploads/${path}` : null, fileUrl: path ? `/uploads/${path}` : null,
       res: p, figs: (p.figures || []).map((f) => ({ ...f })), check: p.check };
-    if (h.raised && payChecks()[h.month]?.sent_at) return sentScreen({ month: h.month, ...payChecks()[h.month] });
+    const sent = { ...(h.sent_at ? h : {}), ...(payChecks()[h.month] || {}) };
+    if (h.raised && sent.sent_at) return sentScreen({ ...sent, month: h.month });
     showResult();
   }
 
@@ -1877,6 +1879,17 @@
     const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
     return Uint8Array.from(raw, (c) => c.charCodeAt(0));
   }
+  // Log out: stop pay-claim notifications on this phone, so the next person to sign in does not get them.
+  async function pushOff() {
+    try {
+      if (!("serviceWorker" in navigator)) return;
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = await reg?.pushManager?.getSubscription();
+      if (!sub) return;
+      await Promise.race([API.pushUnsubscribe(sub.endpoint).catch(() => null), new Promise((r) => setTimeout(r, 4000))]);
+      await sub.unsubscribe();
+    } catch { /* never stops the log-out */ }
+  }
   async function askNotify() {
     if (API.MOCK) return;
     if (!pushReady()) return notifyOff();
@@ -1972,8 +1985,35 @@
         ${stage === "approved" ? `<button class="btn primary" id="clGot">${t("cl_log_received")}</button><button class="btn white" data-go="#payslip">${t("done")}</button>`
           : stage === "unsuccessful" && id != null ? `<button class="btn primary" data-go="#next/${esc(id)}">${t("nx_title")} →</button><button class="btn white" data-go="#payslip">${t("done")}</button>`
           : `<button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button>`}
+        ${!closed && id != null && !API.MOCK ? `<button class="btn link danger" id="clBack">${t("cl_withdraw")}</button>` : ""}
       </div>`;
     $("#clGot")?.addEventListener("click", () => receivedSheet(c.month));
+    $("#clBack")?.addEventListener("click", () => withdrawSheet(c, id));
+  }
+
+  // Take back a pay claim that is still with the Site Supervisor or the Site Manager (POST /api/claims/<id>/withdraw).
+  function withdrawSheet(c, id) {
+    const still = here();
+    sheet(`<h2>${t("cl_withdraw_q")}</h2>
+      <p class="small muted">${t("cl_withdraw_body")}</p>
+      <button class="btn primary danger" id="wdYes">${t("cl_withdraw_yes")}</button>
+      <button class="btn white" id="wdNo">${t("cancel")}</button>`, (el, close) => {
+      $("#wdNo", el).onclick = close;
+      $("#wdYes", el).onclick = async () => {
+        $("#wdYes", el).disabled = true; $("#wdYes", el).innerHTML = `<div class="spinner"></div>`;
+        try {
+          const r = await API.claimWithdraw(id);
+          close();
+          if (c.month) saveCheck(c.month, { stage: "withdrawn", raise_id: id });
+          toast(t("cl_withdraw_done"));
+          if (still()) paintClaim({ ...c, ...r, raise_id: id, owed: r.owed ?? c.owed });
+        } catch (e) {
+          close();
+          toast(errText(e));
+          if (still()) route();
+        }
+      };
+    });
   }
 
   // "I got the money" for a month: the same form as the salary log (salary.py).

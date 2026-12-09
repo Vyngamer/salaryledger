@@ -158,7 +158,9 @@
   function toHistory(list) {
     const byMonth = {};
     // payslip: the newest check of the month as the result screen reads it, so a past check can be opened again.
-    (list || []).forEach((p) => { const c = toCheck(p.check, p.month); byMonth[p.month] = { month: p.month, status: c.status, owed: c.owed, payslip: toPayslip(p), photo_path: p.photo_path || null }; });
+    (list || []).forEach((p) => { const c = toCheck(p.check, p.month); byMonth[p.month] = { month: p.month, status: c.status, owed: c.owed, payslip: toPayslip(p), photo_path: p.photo_path || null,
+      ...(p.raise ? { raised: p.raise.to_whom, raise_id: p.raise.id, stage: p.raise.stage, ngo: p.raise.ngo, sent_at: p.raise.sent_at,
+        reply_due: p.raise.reply_due, supervisor_due: p.raise.supervisor_due, manager_due: p.raise.manager_due, owed: p.raise.owed ?? c.owed } : {}) }; });
     return Object.values(byMonth).sort((a, b) => b.month.localeCompare(a.month));
   }
   // Case number shown to the worker, e.g. SK-2026-0004 (the API's case id is a plain number).

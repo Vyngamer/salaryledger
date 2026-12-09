@@ -72,6 +72,8 @@ main { flex: 1; padding: 6px 18px calc(96px + var(--safe-b)); display: flex; fle
 .btn.ghost { background: transparent; color: var(--ink); border: 1.5px solid var(--line); }
 .btn.ghost.danger { color: var(--red); }
 .btn.link { background: none; color: var(--ink-2); min-height: 0; padding: 8px; font-weight: 500; font-size: 15px; }
+.btn.link.danger { color: var(--red); }
+.btn.primary.danger { background: var(--red); }
 .btn:disabled { opacity: .45; cursor: default; }
 .btn.huge {
   min-height: 150px; border-radius: 24px; font-family: var(--head); font-size: 26px; flex-direction: column; gap: 6px;

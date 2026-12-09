@@ -1024,5 +1024,12 @@
   "tm_claim_st_withdrawn": "Withdrawn",
   "tm_claim_answered": "Answer sent. {name} will see it.",
   "tm_act_claim": "Open claim",
-  "tm_claim_msg_lbl": "Message from {name}"
+  "tm_claim_msg_lbl": "Message from {name}",
+  "tm_al_pay": "{name} says {month} pay is short by {amount}",
+  "tm_al_pay_sub": "Pay claim with you · {h} hours left to answer",
+  "cl_withdraw": "Take back this pay claim",
+  "cl_withdraw_q": "Take back your pay claim?",
+  "cl_withdraw_body": "Your Site Supervisor and Site Manager will see it was taken back. Your payslip check stays on your phone, and you can send a new claim later.",
+  "cl_withdraw_yes": "Yes, take it back",
+  "cl_withdraw_done": "Pay claim taken back"
 }

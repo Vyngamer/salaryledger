@@ -16,7 +16,12 @@ import db
 try:  # optional: without it (or without VAPID keys) workers still see the answer in the app
     from pywebpush import WebPushException, webpush
 except ImportError:  # pragma: no cover
-    webpush, WebPushException = None, Exception
+    webpush = None
+
+    class WebPushException(Exception):  # same shape as pywebpush's, so the code below works without it
+        def __init__(self, message="", response=None):
+            super().__init__(message)
+            self.response = response
 
 log = logging.getLogger("saksi.notify")
 

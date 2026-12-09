@@ -1024,5 +1024,12 @@
   "tm_claim_st_withdrawn": "已撤回",
   "tm_claim_answered": "答复已发送。{name} 会看到。",
   "tm_act_claim": "打开索赔",
-  "tm_claim_msg_lbl": "{name} 的留言"
+  "tm_claim_msg_lbl": "{name} 的留言",
+  "tm_al_pay": "{name} 说 {month} 的工资少了 {amount}",
+  "tm_al_pay_sub": "工资索赔在你这里 · 剩 {h} 小时答复",
+  "cl_withdraw": "撤回这个工资索赔",
+  "cl_withdraw_q": "要撤回你的工资索赔吗？",
+  "cl_withdraw_body": "你的工地主管和工地经理会看到索赔已撤回。你的工资单核对结果仍保存在手机上，以后可以再发新的索赔。",
+  "cl_withdraw_yes": "是的，撤回",
+  "cl_withdraw_done": "工资索赔已撤回"
 }

@@ -981,7 +981,15 @@ def worker_payslips(worker_id):
     conn = get_db()
     get_worker(conn, worker_id)
     rows = conn.execute("SELECT * FROM payslips WHERE worker_id=? ORDER BY month, id", (worker_id,)).fetchall()
-    return jsonify([payslip_json(r, conn) for r in rows])
+    out = []
+    for r in rows:
+        p = payslip_json(r, conn)
+        # The newest raise / pay claim sent from this check, so a new phone can still open it (Past checks).
+        x = conn.execute("SELECT * FROM raises WHERE payslip_id=? ORDER BY id DESC LIMIT 1", (r["id"],)).fetchone()
+        p["raise"] = {k: x[k] for k in ("id", "to_whom", "ngo", "stage", "owed", "sent_at", "reply_due",
+                                         "supervisor_due", "manager_due")} if x else None
+        out.append(p)
+    return jsonify(out)
 
 
 @app.get("/api/payslips/<int:payslip_id>")

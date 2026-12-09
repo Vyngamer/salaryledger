@@ -272,7 +272,7 @@ window.Onboarding = (function () {
       if (!found?.found) return;
       draft.set({ staff: found, verified: true, role: found.role, phone: null });
       $("#go").innerHTML = `<div class="spinner"></div>`;
-      try { const sent = await API.smsSend({ company_code: draft.get().company_code, employee_no: draft.get().employee_no }); code(d.login ? "login" : role === "manager" ? "manager" : "staff", sent.resend_in ?? 60, sent.tries ?? 3); }
+      try { const sent = await API.smsSend({ company_code: draft.get().company_code, employee_no: draft.get().employee_no }); code(role === "manager" ? "manager" : d.login ? "login" : "staff", sent.resend_in ?? 60, sent.tries ?? 3); }
       catch (e) { $("#go").textContent = t("send_code"); toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); }
     };
     if (d.company_code && d.employee_no) look();
@@ -432,8 +432,9 @@ window.Onboarding = (function () {
       try {
         const r = await API.smsVerify(phone, digits);
         clearInterval(timer);
-        draft.set({ verify_token: r.verify_token, me: r.me || null });
-        if (mode === "manager") return teamDone(r);
+        // A Site Supervisor / Site Manager also gets a staff sign-in (r.token): kept until their PIN is set.
+        draft.set({ verify_token: r.verify_token, me: r.me || null, team_r: r.token ? r : null });
+        if (mode === "manager") return setPin("team"); // staff set a PIN (and fingerprint / face) like workers
         if (mode === "staff") return details(); // W3 pay and work, then the PIN
         setPin(mode);
       } catch (e) {
@@ -470,7 +471,7 @@ window.Onboarding = (function () {
       <div class="pin-dots" id="dots">${"<span></span>".repeat(4)}</div>
       ${mode !== "reset" ? `<label class="card tight bio-row" id="bioRow"><span class="bi-ic">✓</span><span style="flex:1"><b>${t("ob_bio", { m: bioName() })}</b><span class="tiny" id="bioSub">${t("ob_bio_sub")}</span></span>
         <input type="checkbox" id="bio" class="switch" ${draft.get().bio !== false ? "checked" : ""}></label>` : ""}`,
-      { back: () => (mode === "reset" ? lock() : details()), titleKey: "ob_pin_title" });
+      { back: () => (mode === "reset" ? lock() : mode === "team" ? staff("manager") : details()), titleKey: "ob_pin_title" });
     // Fingerprint / face unlock uses the phone's own lock (WebAuthn). Off where the phone or browser has none.
     if ($("#bio")) {
       $("#bio").onchange = () => draft.set({ bio: $("#bio").checked });
@@ -520,10 +521,16 @@ window.Onboarding = (function () {
     const { store, toast, errText, $ } = S();
     const d = draft.get();
     if (mode === "reset") {
-      $("#go").innerHTML = `<div class="spinner"></div>`;
-      try { await API.pinReset(d.verify_token, pin); }
-      catch (e) { toast(errText(e)); $("#go").innerHTML = btnLabel("continue"); return; }
       const p = store.get("profile");
+      const isStaff = p.role && p.role !== "worker";
+      $("#go").innerHTML = `<div class="spinner"></div>`;
+      // A worker's PIN is also on the server; a Site Supervisor's / Site Manager's only unlocks this phone,
+      // and the SMS code gave them a fresh staff sign-in.
+      if (isStaff) { if (d.team_r?.token) store.set("token", d.team_r.token); }
+      else {
+        try { await API.pinReset(d.verify_token, pin); }
+        catch (e) { toast(errText(e)); $("#go").innerHTML = btnLabel("continue"); return; }
+      }
       store.set("profile", { ...p, pin_hash: await hashPin(pinSalt(p), pin) });
       draft.clear(); store.set("pinFails", 0);
       sessionStorage.setItem("saksi.unlocked", "1");
@@ -537,6 +544,7 @@ window.Onboarding = (function () {
       if (!id) toast(S().t("ob_bio_failed", { m: bioName() }), 3500);
     }
     if (mode === "login") return finish(pin);
+    if (mode === "team") return teamDone(d.team_r || {});
     before(pin);
   }
 
@@ -588,12 +596,14 @@ window.Onboarding = (function () {
     }
   }
 
-  // M3: a manager (or project director) goes straight to the team screens after the SMS code. GUESS: no PIN for them.
+  // M3: a Site Supervisor or Site Manager: SMS code, then their PIN (and fingerprint / face), then the team screens.
+  // The PIN only unlocks this phone, as a worker's does at the lock screen.
   async function teamDone(r) {
     const { store } = S();
-    const d = draft.get(), me = r.me || {};
+    const d = draft.get(), me = r.me || d.me || {};
     const profile = { role: me.role || d.staff?.role || "manager", staff_id: me.id ?? 12, name: me.name || "Tan Wei Ming", company_code: d.company_code,
-      employee_no: d.employee_no, company: me.company || d.staff?.company, site: me.site || d.staff?.site, language: d.language || "en", consent_at: API.nowLocal() };
+      employee_no: d.employee_no, company: me.company || d.staff?.company, site: me.site || d.staff?.site, language: d.language || "en", consent_at: API.nowLocal(),
+      pin_hash: d.pin_hash || null, bio_id: d.bio_id || null };
     store.set("profile", profile);
     if (r.token) store.set("token", r.token);
     draft.clear();
@@ -638,7 +648,7 @@ window.Onboarding = (function () {
     });
     if (store.get("pinFails", 0) >= PIN_TRIES) { pad.classList.add("off"); $("#msg").innerHTML = alertBox("ob_pin_locked"); }
     $("#forgot").onclick = () => {
-      if (p.verified) { draft.set({ company_code: p.company_code, employee_no: p.employee_no, staff: { phone_last4: "", company: p.company } }); }
+      if (p.verified || (p.role && p.role !== "worker")) { draft.set({ company_code: p.company_code, employee_no: p.employee_no, staff: { phone_last4: "", company: p.company } }); }
       else draft.set({ phone: p.phone });
       sendAndEnterCode("reset");
     };
@@ -647,6 +657,7 @@ window.Onboarding = (function () {
   function start() {
     // Resume where the worker was if the page reloaded mid sign-up.
     const d = draft.get();
+    if (d.verify_token && d.team_r) return setPin("team"); // a Site Supervisor / Site Manager setting their PIN
     if (d.verify_token && d.verified && !d.basic_monthly) return details();
     if (d.verify_token) return setPin(d.login ? "login" : "signup"); // the PIN itself is never saved, so ask for it again
     if (d.name && d.phone) return details();

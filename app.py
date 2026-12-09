@@ -772,7 +772,7 @@ def payslip_check():
     figures.setdefault("month", month)
 
     shifts = db.worker_shifts(conn, worker["id"], month)
-    check = rules.check_pay(shifts, figures, worker["basic_salary"])
+    check = rules.check_pay(shifts, figures, worker["basic_salary"], db.week_before(conn, worker["id"], month))
     cur = conn.execute(
         "INSERT INTO payslips (worker_id, month, photo_path, figures_json, check_json, created_at) "
         "VALUES (?, ?, ?, ?, ?, ?)",
@@ -824,7 +824,7 @@ def payslip_recheck(payslip_id):
 
     worker = get_worker(conn, row["worker_id"])
     shifts = db.worker_shifts(conn, worker["id"], row["month"])
-    check = rules.check_pay(shifts, figures, worker["basic_salary"])
+    check = rules.check_pay(shifts, figures, worker["basic_salary"], db.week_before(conn, worker["id"], row["month"]))
     conn.execute("UPDATE payslips SET figures_json=?, check_json=? WHERE id=?",
                  (json.dumps(figures, ensure_ascii=False), json.dumps(check, ensure_ascii=False), payslip_id))
     return jsonify(payslip_json(conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone(), conn))
@@ -927,6 +927,7 @@ def latest_checks(conn, worker_id, months=None):
 SHAREABLE = ("shifts", "voice_notes", "payslips", "pay_check")
 OT_KINDS = ("unpaid_overtime", "ot_underpaid")
 REST_KINDS = ("unpaid_rest_day", "rest_day_unpaid")
+PH_KINDS = ("unpaid_public_holiday", "ph_unpaid")
 
 
 def month_span(months):
@@ -944,7 +945,8 @@ def month_span(months):
 
 
 # Pay check names -> the names Saksi Reader was trained on (ai/make_dataset.py make_case()).
-SUMMARY_ITEM = {"unpaid_overtime": "ot_underpaid", "unpaid_rest_day": "rest_day_unpaid"}
+SUMMARY_ITEM = {"unpaid_overtime": "ot_underpaid", "unpaid_rest_day": "rest_day_unpaid",
+                "unpaid_public_holiday": "ph_unpaid"}
 SUMMARY_FLAG = {"ot_over_monthly_cap": "ot_cap_exceeded", "day_over_limit": "day_over_12h"}
 
 
@@ -986,6 +988,7 @@ def case_summary(worker_id):
     items = [i for m in case.get("months", []) for i in m.get("items", [])]
     ot = [i for i in items if i.get("kind") in OT_KINDS]
     rest = [i for i in items if i.get("kind") in REST_KINDS]
+    ph = [i for i in items if i.get("kind") in PH_KINDS]
     months = sorted(c["month"] for c in checks if c.get("month"))
     return jsonify(
         months=month_span(months),
@@ -994,6 +997,8 @@ def case_summary(worker_id):
         ot_unpaid_amount=round(sum(i.get("amount", 0) for i in ot), 2),
         rest_days_unpaid=sum(i.get("days", 0) for i in rest),
         rest_days_amount=round(sum(i.get("amount", 0) for i in rest), 2),
+        ph_days_unpaid=sum(i.get("days", 0) for i in ph),
+        ph_amount=round(sum(i.get("amount", 0) for i in ph), 2),
         total_owed=case.get("total_owed", 0),
         shifts_logged=sum(1 for s in shifts if s["end"]),
         payslips=len(checks),

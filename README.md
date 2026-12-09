@@ -151,6 +151,13 @@ Vincent's dashboards may cover the same ground; these are here so the demo runs 
   with `DEMO_FALLBACK=true` (stage).
 - **Pay rules:** overtime uses the higher of the contract basic and the basic printed on the payslip. Part 4 of the
   Employment Act covers workmen earning up to $4,500 basic; above that Saksi checks the basic only and says so.
+- **Overtime = past 8 hours a day or 44 hours a week** (MOM's normal hours for a 6-day week): a week of six 8-hour
+  days has 4 hours of overtime. Each hour is counted once, either as past the 8th of its day or as a normal hour past
+  the 44th of its week, and the week is counted across the start of a month.
+- **Public holidays:** the gazetted 2026 and 2027 holidays (a Sunday holiday moves to the Monday, as MOM lists it).
+  Work on one earns an extra day's basic pay, and hours past 8 are overtime. Payslips often print one
+  "rest day / PH" line, so that line pays rest days first, then holidays. Rahim has the holidays off and works the
+  usual 44-hour week (Saturday half day), so the demo numbers stay $360.14 and $1,720.26.
 - **Lunch break:** a shift of 6 hours or more is sealed with the 1-hour unpaid lunch the app shows, unless the
   worker's voice note says otherwise ("no lunch break today" -> 0). Before, live check-outs counted lunch as work.
 - **Fake location:** a check-in from exactly the same GPS point as before (every decimal) is flagged and the manager

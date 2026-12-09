@@ -18,7 +18,9 @@ BUILDER = "case-v1"
 
 OT_KINDS = ("unpaid_overtime", "ot_underpaid")
 REST_KINDS = ("unpaid_rest_day", "rest_day_unpaid")
-TYPE_OF = {"unpaid_overtime": "ot_underpaid", "unpaid_rest_day": "rest_day_unpaid"}
+PH_KINDS = ("unpaid_public_holiday", "ph_unpaid")
+TYPE_OF = {"unpaid_overtime": "ot_underpaid", "unpaid_rest_day": "rest_day_unpaid",
+           "unpaid_public_holiday": "ph_unpaid"}
 BACKED = ("confirmed", "decided")
 
 
@@ -60,6 +62,8 @@ def build(worker, shifts, checks):
     ot_hours = round(sum(i.get("hours", 0) for i in all_items if i.get("kind") in OT_KINDS), 2)
     rest_days = sum(i.get("days", 0) for i in all_items if i.get("kind") in REST_KINDS)
     rest_days = int(rest_days) if rest_days == int(rest_days) else round(rest_days, 2)
+    ph_days = sum(i.get("days", 0) for i in all_items if i.get("kind") in PH_KINDS)
+    ph_days = int(ph_days) if ph_days == int(ph_days) else round(ph_days, 2)
 
     flags = []
     for m in by_month:
@@ -91,6 +95,9 @@ def build(worker, shifts, checks):
         if rest_days:
             parts.append(f"{rest_days:g} rest day{'s' if rest_days != 1 else ''} worked "
                          f"({_money(totals.get('rest_day_unpaid', 0))})")
+        if ph_days:
+            parts.append(f"{ph_days:g} public holiday{'s' if ph_days != 1 else ''} worked "
+                         f"({_money(totals.get('ph_unpaid', 0))})")
         if totals.get("basic_underpaid"):
             parts.append(f"basic salary short by {_money(totals['basic_underpaid'])}")
         found = (" that the pay records do not cover: " + "; ".join(parts)) if parts else \
@@ -113,6 +120,7 @@ def build(worker, shifts, checks):
         "totals_by_type": totals,
         "unpaid_ot_hours": ot_hours,
         "unpaid_rest_days": rest_days,
+        "unpaid_public_holidays": ph_days,
         "flags": flags,
         "needs_figures": needs_figures,
         "evidence_strength": strength,

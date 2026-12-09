@@ -144,7 +144,7 @@ def live_worker(conn, worker, now):
 
 
 def month_ot(conn, worker_id, month):
-    return rules.logged(db.worker_shifts(conn, worker_id, month))["ot_hours"]
+    return rules.logged(db.worker_shifts(conn, worker_id, month), before=db.week_before(conn, worker_id, month))["ot_hours"]
 
 
 def to_confirm_rows(conn, employer, now):

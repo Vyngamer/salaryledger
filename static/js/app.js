@@ -1335,6 +1335,7 @@
           <div class="r"><span>${t("fig_basic_pay")}</span><b>${money(r.basic_pay ?? figVal("basic_pay"))}</b></div>
           <div class="r"><span>${t("overtime")} · ${r.ot_hours}h × ${money(r.ot_rate)}</span><b>${money(r.ot_pay)}</b></div>
           <div class="r"><span>${t("ps_rest_pay")}</span><b>${money(r.rest_day_pay || 0)}</b></div>
+          ${r.ph_pay ? `<div class="r"><span>${t("ps_ph_pay")}</span><b>${money(r.ph_pay)}</b></div>` : ""}
           ${r.allowances ? `<div class="r"><span>${t("fig_allowances")}</span><b>${money(r.allowances)}</b></div>` : ""}
           <div class="r"><span>${t("fig_deductions")}</span><b>−${money(r.deductions || 0)}</b></div>
           <div class="r total"><b>${t("ps_should_get")}</b><b>${money(r.total)}</b></div>
@@ -1350,6 +1351,7 @@
       ["fig_ot_hours", figVal("ot_hours"), r.ot_hours, (v) => `${v}h`],
       ["fig_ot_pay", figVal("ot_pay"), r.ot_pay, money],
       ...(r.rest_day_pay ? [["ps_rest_pay", null, r.rest_day_pay, money]] : []),
+      ...(r.ph_pay ? [["ps_ph_pay", null, r.ph_pay, money]] : []),
       ...(r.allowances || figVal("allowances") ? [["fig_allowances", figVal("allowances"), r.allowances, money]] : []),
       ["fig_deductions", figVal("deductions"), r.deductions, money],
     ];
@@ -1492,7 +1494,7 @@
       <div class="card stack">
         <div class="tiny">${t("your_case", { months: esc(caseMonths(sum)) })}</div>
         <div class="big-num" style="color:var(--red)">${money(sum.total_owed)}</div>
-        <div class="small muted">${t("case_breakdown", { h: sum.ot_unpaid_hours, ot: money(sum.ot_unpaid_amount), d: sum.rest_days_unpaid, rd: money(sum.rest_days_amount) })}</div>
+        <div class="small muted">${t("case_breakdown", { h: sum.ot_unpaid_hours, ot: money(sum.ot_unpaid_amount), d: sum.rest_days_unpaid, rd: money(sum.rest_days_amount) })}${sum.ph_days_unpaid ? `<br>${t("case_breakdown_ph", { d: sum.ph_days_unpaid, amt: money(sum.ph_amount) })}` : ""}</div>
       </div>
       <h3>${t("choose_ngo")}</h3>
       <label class="choice" data-ngo="TWC2"><input type="radio" name="ngo" value="TWC2"><div class="logo">TWC2</div><div><b>Transient Workers Count Too</b><div class="small muted">${t("twc2_sub")}</div></div></label>

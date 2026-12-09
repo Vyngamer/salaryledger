@@ -83,8 +83,11 @@ def staff_password_hash(username):
         _staff_hashes[key] = hash_pin(config.STAFF_DEMO_PASSWORD)
     return _staff_hashes[key]
 
-# Overtime logged per month (hours over 8 net, Mon-Sat). Payslips pay 40 h each month,
+# Overtime logged per month (Mon-Sat). Payslips pay 40 h each month,
 # so unpaid = 30, 30, 32, 32, 36 = 160 h. Rest days worked (Sundays), none paid: 6.
+# Rahim's normal week is the usual 44 hours: 8 h Monday to Friday and 4 h on Saturday (8 h on a Saturday
+# when the week has fewer working weekdays), so every hour past that is overtime by the day or by the
+# 44-hour week. He has public holidays off (National Day on Mon 10 Aug, Deepavali on Mon 9 Nov).
 OT_LOGGED = {"2026-07": 70, "2026-08": 70, "2026-09": 72, "2026-10": 72, "2026-11": 76}
 SUNDAYS_WORKED = {"2026-07": [12], "2026-08": [16], "2026-09": [13], "2026-10": [11, 25], "2026-11": [15]}
 NOV_LONG_DAYS = [10, 19, 26]          # net > 12 h: "several long days"
@@ -104,10 +107,26 @@ NOTES = {
 }
 
 
+def working_day(day):
+    """Rahim works Monday to Saturday, but not on a public holiday."""
+    return day.weekday() != 6 and day.isoformat() not in rules.PUBLIC_HOLIDAYS
+
+
+def normal_hours(day):
+    """The normal hours of Rahim's working day: 8, and on Saturday what is left of the 44-hour week
+    after the weekdays he worked (Jul-Dec 2026; the first shift is on Wed 1 Jul)."""
+    if day.weekday() < 5:
+        return 8.0
+    monday = day - timedelta(days=5)
+    weekdays = [monday + timedelta(days=i) for i in range(5)]
+    worked = sum(1 for d in weekdays if d >= date(2026, 7, 1) and working_day(d))
+    return float(min(8, max(0, 44 - 8 * worked)))
+
+
 def ot_plan(month, total_hours, long_days=()):
-    """Spread total_hours of overtime (in quarter hours) over the month's Mon-Sat days."""
+    """Spread total_hours of overtime (in quarter hours) over the month's working days."""
     y, m = map(int, month.split("-"))
-    days = [d for d in range(1, monthrange(y, m)[1] + 1) if date(y, m, d).weekday() != 6]
+    days = [d for d in range(1, monthrange(y, m)[1] + 1) if working_day(date(y, m, d))]
     units = total_hours * 4
     plan = {d: 20 for d in long_days}  # 5 h overtime -> 13 h net day
     rest = [d for d in days if d not in plan]
@@ -205,7 +224,8 @@ def seed_rahim(conn, rng, worker):
     for month, ot_total in OT_LOGGED.items():
         y, m = map(int, month.split("-"))
         plan = ot_plan(month, ot_total, NOV_LONG_DAYS if month == "2026-11" else ())
-        rows = [(d, 8 + ot) for d, ot in plan.items()] + [(d, 8.0) for d in SUNDAYS_WORKED[month]]
+        rows = [(d, normal_hours(date(y, m, d)) + ot) for d, ot in plan.items()] + \
+               [(d, 8.0) for d in SUNDAYS_WORKED[month]]
         for d, net in sorted(rows):
             note = NOTES.get(d) if month == "2026-11" else None
             sid, end = add_shift(conn, rng, worker, datetime(y, m, d, 8, 0), net, note=note)
@@ -238,7 +258,7 @@ DECEMBER = [  # (day, net hours, manager confirms, co-worker confirms, voice not
     (3, 12.0, False, 1, ("স্ল্যাব শেষ করতে রাত ৯টা পর্যন্ত থাকতে বলা হয়েছিল", "Told to stay until 9pm to finish the slab",
                          {"start": None, "end": "21:00", "break_min": None, "issue": "stayed_late"})),
     (4, 11.0, True, 0, None),
-    (5, 10.5, True, 0, None),
+    (5, 6.5, True, 0, None),     # Saturday: 4 normal hours + 2.5 overtime
     (7, 10.0, True, 0, None),
 ]
 
@@ -257,7 +277,7 @@ def seed_rahim_december(conn, rng, worker):
 
 def add_payslip(conn, worker, month, figures, photo=None):
     shifts = db.worker_shifts(conn, worker["id"], month)
-    check = rules.check_pay(shifts, figures, worker["basic_salary"])
+    check = rules.check_pay(shifts, figures, worker["basic_salary"], db.week_before(conn, worker["id"], month))
     conn.execute("INSERT INTO payslips (worker_id, month, photo_path, figures_json, check_json, created_at) "
                  "VALUES (?, ?, ?, ?, ?, ?)",
                  (worker["id"], month, photo, json.dumps(figures, ensure_ascii=False),
@@ -388,7 +408,7 @@ def main(full=False):
     shifts = db.worker_shifts(conn, rahim["id"])
     chain = db.verify_chain(conn, rahim["id"])
     nov = rules.check_pay([s for s in shifts if s["start"].startswith("2026-11")],
-                          rahim_figures("2026-11"), 1000.0)
+                          rahim_figures("2026-11"), 1000.0, db.week_before(conn, rahim["id"], "2026-11"))
     print(f"Seeded {config.DATABASE_PATH.name}: workers Rahim (id {rahim['id']}), Karim (id {karim['id']}), "
           f"Murugan (id {murugan['id']}); {len(shifts)} shifts for Rahim; chain ok={chain['ok']}")
     print(f"November check (not stored unless --full): owed ${nov['owed_total']:.2f}")

@@ -257,7 +257,7 @@ def test_case_summary(client):
     s = client.get("/api/workers/3/case-summary").get_json()
     assert s == {**s, "months": "Jul to Nov 2026", "ot_unpaid_hours": 160, "ot_unpaid_amount": 1258.74,
                  "rest_days_unpaid": 6, "rest_days_amount": 461.52, "total_owed": 1720.26,
-                 "shifts_logged": 143, "payslips": 5, "voice_notes": 4}
+                 "shifts_logged": 141, "payslips": 5, "voice_notes": 4}
 
 
 def test_month_span():
@@ -412,7 +412,7 @@ def test_case_statement_from_saksi_reader(client, monkeypatch):
     assert case["worker"] == {"name": "Rahim Uddin", "trade": "rebar worker", "basic_salary": 1000.0,
                               "employer": "Sample Builders Pte Ltd", "site": "Tuas Block C"}
     assert case["period"] == {"from": "2026-07", "to": "2026-11"}
-    assert case["shifts"] == {"total": 143, "confirmed": 128, "no_reply": 14, "disputed": 1}
+    assert case["shifts"] == {"total": 141, "confirmed": 126, "no_reply": 14, "disputed": 1}
     assert case["checks"]["owed"] == 1720.26
     assert sorted(case["checks"]["items"], key=lambda i: i["type"]) == [
         {"type": "ot_underpaid", "amount": 1258.74}, {"type": "rest_day_unpaid", "amount": 461.52}]
@@ -572,7 +572,8 @@ def test_payslip_figures_list_for_app(client):
     assert p["employer"] == "Sample Builders Pte Ltd"
     # what the payslip should show by Rahim's record: the app's "Your record" column
     assert p["check"]["record"] == {"basic_pay": 1000.0, "ot_hours": 76, "ot_pay": 597.9, "rest_day_pay": 76.92,
-                                    "allowances": 0.0, "deductions": 0.0, "total": 1674.82, "shifts": 26,
+                                    "ph_pay": 0.0, "allowances": 0.0, "deductions": 0.0, "total": 1674.82,
+                                    "shifts": 25,  # Mon 9 Nov is Deepavali: Rahim has it off
                                     "hourly": 5.24, "ot_rate": 7.87}
     assert round(p["check"]["record"]["total"] - 1314.68, 2) == p["check"]["owed"]
     # stored exactly as ai.extract_payslip() returned it

@@ -52,7 +52,7 @@
   <div class="tiles">
     <div class="tile"><b>{{ t.totals.days }}</b><span class="muted">days worked</span></div>
     <div class="tile"><b>{{ "%g"|format(t.totals.hours) }} h</b><span class="muted">hours worked</span></div>
-    <div class="tile"><b>{{ "%g"|format(t.totals.ot_hours) }} h</b><span class="muted">overtime (over {{ "%g"|format(t.normal_day_hours) }} h a day)</span></div>
+    <div class="tile"><b>{{ "%g"|format(t.totals.ot_hours) }} h</b><span class="muted">overtime (over {{ "%g"|format(t.normal_day_hours) }} h a day or {{ "%g"|format(t.weekly_hours) }} h a week)</span></div>
     <div class="tile"><b>{{ t.totals.rest_days }}</b><span class="muted">rest days worked</span></div>
     <div class="tile"><b>{{ t.confirmed }} / {{ t.rows|length }}</b><span class="muted">confirmed by manager or director</span></div>
   </div>
@@ -78,7 +78,7 @@
     <tr><th>Date</th><th>In</th><th>Out</th><th class="n">Break</th><th class="n">Hours</th><th class="n">OT</th><th>Location at check-in</th><th>Manager</th><th>Seal</th></tr>
     {% for r in t.rows %}
     <tr class="{{ 'long' if r.long_day else '' }}">
-      <td>{{ r.day }} {{ r.date[8:10] }}/{{ r.date[5:7] }}{% if r.rest_day %} <span class="tag">rest day</span>{% endif %}</td>
+      <td>{{ r.day }} {{ r.date[8:10] }}/{{ r.date[5:7] }}{% if r.rest_day %} <span class="tag">rest day</span>{% elif r.holiday %} <span class="tag">public holiday</span>{% endif %}</td>
       <td>{{ r.start }}</td>
       <td>{{ r.end }}{% if r.set_by and r.set_by != "Check-out on the phone" %}<div class="muted">{{ r.set_by }}{% if r.reason %} ({{ r.reason|replace("_", " ") }}){% endif %}</div>{% endif %}</td>
       <td class="n">{{ r.break_min }} min</td>

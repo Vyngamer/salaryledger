@@ -68,8 +68,9 @@ def build(conn, worker, month):
             "end": hm(s["end"]) if s["end"] else "not checked out",
             "break_min": s["break_min"] or 0,
             "hours": hours,
-            "ot_hours": round(max(0.0, hours - normal), 2) if hours is not None else None,
+            "ot_hours": None,  # filled in below from the rules engine (daily and 44-hour-week overtime)
             "rest_day": bool(s.get("rest_day")),
+            "holiday": rules.public_holiday(s),
             "location": LOCATION_TEXT.get(loc["result"], loc["result"]),
             "set_by": SET_BY_TEXT.get(s.get("end_set_by"), "") if s["end"] else "",
             "reason": s.get("reason"),
@@ -80,7 +81,10 @@ def build(conn, worker, month):
             "long_day": hours is not None and hours > cfg["max_day_hours"],
         })
     done = [r for r in rows if r["hours"] is not None]
-    logged = rules.logged(shifts, cfg)
+    logged = rules.logged(shifts, cfg, db.week_before(conn, worker["id"], month))
+    for s, row in zip(shifts, rows):
+        if row["hours"] is not None:
+            row["ot_hours"] = logged["ot_by_shift"].get(s.get("id"), 0.0)
     counts = {}
     for s in shifts:
         counts[s["status"]] = counts.get(s["status"], 0) + 1
@@ -92,6 +96,7 @@ def build(conn, worker, month):
         "month_label": datetime.strptime(month, "%Y-%m").strftime("%B %Y"),
         "generated": db.iso(db.now()),
         "normal_day_hours": normal,
+        "weekly_hours": cfg["weekly_hours"],
         "rows": rows,
         "totals": {"days": len({r["date"] for r in done}), "hours": round(sum(r["hours"] for r in done), 2),
                    "ot_hours": round(logged["ot_hours"], 2), "rest_days": len(logged["rest_days"]),

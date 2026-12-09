@@ -1,5 +1,5 @@
 {
-  "_about": "Rahim's seeded demo case (python seed.py --full). 'model_input' is exactly what app.summary_input() sends to ai.summarise_case(); 'case' is case_builder.build() without the 143-row timeline.",
+  "_about": "Rahim's seeded demo case (python seed.py --full). 'model_input' is exactly what app.summary_input() sends to ai.summarise_case(); 'case' is case_builder.build() without the 141-row timeline.",
   "model_input": {
     "worker": {
       "name": "Rahim Uddin",
@@ -13,8 +13,8 @@
       "to": "2026-11"
     },
     "shifts": {
-      "total": 143,
-      "confirmed": 128,
+      "total": 141,
+      "confirmed": 126,
       "no_reply": 14,
       "disputed": 1
     },
@@ -216,16 +216,16 @@
     "needs_figures": [],
     "evidence_strength": 92,
     "evidence_index": {
-      "shifts_logged": 143,
+      "shifts_logged": 141,
       "status_counts": {
-        "confirmed": 128,
+        "confirmed": 126,
         "no_reply": 14,
         "disputed": 1
       },
       "payslips_checked": 5,
       "coworker_confirmations": 6
     },
-    "statement": "Rahim Uddin worked as a rebar worker at Tuas Block C for Sample Builders Pte Ltd on a basic salary of $1,000.00. From Jul 2026 to Nov 2026, the worker's own record of 143 shifts shows work that the pay records do not cover: 160 hours of overtime ($1,258.74); 6 rest days worked ($461.52). Total owed: $1,720.26.",
+    "statement": "Rahim Uddin worked as a rebar worker at Tuas Block C for Sample Builders Pte Ltd on a basic salary of $1,000.00. From Jul 2026 to Nov 2026, the worker's own record of 141 shifts shows work that the pay records do not cover: 160 hours of overtime ($1,258.74); 6 rest days worked ($461.52). Total owed: $1,720.26.",
     "disclaimer": "Claim preparation summary. Not an official TADM form.",
     "builder": "case-v1"
   }

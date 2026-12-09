@@ -16,7 +16,9 @@ How to run it: [README](../README.md).
 | `rules.py`, `case_builder.py`, `templates/claim_summary.html` | Fahim's part: the rules engine and case builder (tests in `tests/test_rules.py`): `check_pay(shifts, figures, basic)`, `build(worker, shifts, checks)`, Jinja vars `c`, `case`, `generated`. Pay settings (`NORMAL_DAY_HOURS`, `DAYS_PER_WEEK`, `WEEKLY_HOURS`, `OT_MULTIPLIER`, `PAY_TOLERANCE`) come from `.env`. |
 
 The rules engine follows the handover formulas, so the demo numbers come out right: Rahim's November payslip → **$360.14**
-owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $461.52), **92%** evidence strength.
+owed; the Jul–Nov case → **$1,720.26** (160 h OT $1,258.74 + 6 rest days $461.52), **92%** evidence strength,
+141 shifts. Engine `rules-v2` counts overtime past 8 h a day or 44 h a week and an extra day's pay for work on a
+public holiday (`ph_unpaid`); `check_pay(shifts, figures, basic, before=db.week_before(...))`.
 
 ## AI (ai/ai.py)
 

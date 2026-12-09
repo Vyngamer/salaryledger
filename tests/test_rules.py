@@ -26,18 +26,27 @@ def shift(day, net_hours, break_min=60, start_hour=8, sid=None, status="confirme
 def working_days(year, month):
     d = date(year, month, 1)
     while d.month == month:
-        if d.weekday() != 6:
+        if d.weekday() != 6 and d.isoformat() not in rules.PUBLIC_HOLIDAYS:
             yield d
         d += timedelta(days=1)
 
 
+def normal_hours(d, year=2026, month=11):
+    """8 h on a weekday; on Saturday what is left of the 44-hour week after the weekdays worked."""
+    if d.weekday() < 5:
+        return 8
+    worked = [x for x in working_days(year, month) if 0 <= (d - x).days <= 5 and x.weekday() < 5]
+    return min(8, 44 - 8 * len(worked))
+
+
 def month_with_ot(total_ot, year=2026, month=11):
-    """Mon-Sat shifts of 8 h plus `total_ot` overtime hours spread up to 4 h a day."""
+    """A 44-hour week (8 h Mon-Fri, 4 h Sat; public holidays off) plus `total_ot` overtime hours
+    spread up to 4 h a day. The first week of Nov 2026 starts on Monday 2 Nov (Sunday 1 Nov is off)."""
     out, left = [], total_ot
     for i, d in enumerate(working_days(year, month)):
         ot = min(4, left)
         left -= ot
-        out.append(shift(d, 8 + ot, sid=i + 1))
+        out.append(shift(d, normal_hours(d, year, month) + ot, sid=i + 1))
     assert left == 0
     return out
 
@@ -143,7 +152,7 @@ def test_day_over_12_hours_and_monthly_cap_flagged():
 def test_open_shift_is_ignored():
     open_shift = {"id": 1, "start": "2026-11-16T08:00:00", "end": None, "break_min": 60, "status": "pending"}
     c = rules.check_pay([open_shift], payslip(ot_hours=0, ot_pay=0), BASIC)
-    assert c["logged"] == {"ot_hours": 0, "rest_days": 0} and c["owed"] == 0
+    assert c["logged"] == {"ot_hours": 0, "rest_days": 0, "public_holidays": 0, "weekly_ot_hours": 0} and c["owed"] == 0
 
 
 # --- null fields: unknown, never zero -------------------------------------------------------
@@ -231,3 +240,118 @@ def test_case_lists_figures_the_worker_must_type_in():
     case = case_builder.build(WORKER, [shift(sunday, 8)], checks)
     assert case["needs_figures"] == [{"month": "2026-11", "kind": "rest_day_pay_unread", "days": 1}]
     assert "rest_day_pay_unread" in case["flags"]
+
+
+# --- the 44-hour week (rules-v2) --------------------------------------------------------------
+
+def week(monday, hours, sid0=1):
+    """Shifts from `monday` on, one a day, with the given net hours (Monday first)."""
+    return [shift(monday + timedelta(days=i), h, sid=sid0 + i) for i, h in enumerate(hours)]
+
+
+NOV16 = date(2026, 11, 16)   # a Monday with no public holiday in its week
+
+
+def test_six_eight_hour_days_are_48_normal_hours_so_4_are_overtime():
+    log = rules.logged(week(NOV16, [8] * 6))
+    assert log["ot_hours"] == 4 and log["weekly_ot_hours"] == 4
+    assert log["ot_by_shift"] == {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 4}   # the hours past the 44th, on Saturday
+
+
+def test_a_44_hour_week_has_no_overtime():
+    assert rules.logged(week(NOV16, [8, 8, 8, 8, 8, 4]))["ot_hours"] == 0
+
+
+def test_daily_and_weekly_overtime_never_count_an_hour_twice():
+    # 10 h a day: 2 h past 8 each day (12), and 6 x 8 = 48 normal hours, 4 past the 44th: 16 in all
+    log = rules.logged(week(NOV16, [10] * 6))
+    assert log["ot_hours"] == 16 and log["weekly_ot_hours"] == 4
+    # every hour of the week is either normal or overtime, never both
+    assert 44 + log["ot_hours"] == 60
+
+
+def test_rest_day_hours_are_not_added_to_the_week():
+    shifts = week(NOV16, [8, 8, 8, 8, 8, 4, 8])   # Sunday 22 Nov worked too
+    c = rules.check_pay(shifts, payslip(ot_hours=0, ot_pay=0, rest_day_pay=0), BASIC)
+    assert c["logged"]["ot_hours"] == 0 and c["logged"]["rest_days"] == 1
+    assert [(i["type"], i["amount"]) for i in c["items"]] == [("rest_day_unpaid", 76.92)]
+
+
+def test_the_week_counts_across_the_month_boundary():
+    nov30 = shift(date(2026, 11, 30), 8, sid=1)                 # Monday, paid in November
+    dec = week(date(2026, 12, 1), [8, 8, 8, 8, 8], sid0=2)      # Tuesday to Saturday
+    assert rules.logged(dec)["ot_hours"] == 0                   # December alone sees only 40 h
+    log = rules.logged(dec, before=[nov30])
+    assert log["ot_hours"] == 4 and log["ot_by_shift"][6] == 4  # the 4 h past the 44th are December's
+    assert rules.logged([nov30], before=[])["ot_hours"] == 0    # and never counted in November
+
+
+def test_weekly_overtime_is_named_in_the_item():
+    c = rules.check_pay(week(NOV16, [8] * 6), payslip(ot_hours=0, ot_pay=0, rest_day_pay=0), BASIC)
+    assert c["owed"] == round(4 * rules.exact_rates(BASIC)["ot_hourly"], 2) == 31.47
+    assert "4 of them past the 44-hour week" in c["items"][0]["detail"]
+    assert c["engine"] == "rules-v2"
+
+
+# --- public holidays (rules-v2) ---------------------------------------------------------------
+
+DEEPAVALI = date(2026, 11, 9)   # Deepavali fell on Sunday 8 Nov 2026, so Monday 9 Nov is the holiday
+
+
+def test_public_holiday_list_moves_sunday_holidays_to_monday():
+    assert rules.PUBLIC_HOLIDAYS["2026-11-09"].startswith("Deepavali")
+    assert "2026-11-08" not in rules.PUBLIC_HOLIDAYS and "2026-08-09" not in rules.PUBLIC_HOLIDAYS
+    assert rules.PUBLIC_HOLIDAYS["2026-08-10"].startswith("National Day")
+    assert rules.PUBLIC_HOLIDAYS["2027-02-08"].startswith("Chinese New Year")
+    assert sum(1 for d in rules.PUBLIC_HOLIDAYS if d.startswith("2026")) == 11
+
+
+def test_work_on_a_public_holiday_earns_an_extra_days_pay():
+    c = rules.check_pay([shift(DEEPAVALI, 8, sid=1)], payslip(ot_hours=0, ot_pay=0, rest_day_pay=0), BASIC)
+    assert [(i["type"], i["amount"], i["days"]) for i in c["items"]] == [("ph_unpaid", 38.46, 1)]
+    assert "Deepavali" in c["items"][0]["detail"] and c["record"]["ph_pay"] == 38.46
+    assert c["logged"]["public_holidays"] == 1 and c["status"] == "underpaid"
+
+
+def test_hours_past_the_normal_day_on_a_holiday_are_overtime_and_the_holiday_is_not_in_the_week():
+    shifts = week(DEEPAVALI, [10, 8, 8, 8, 8, 8])   # holiday Monday + Tue-Sat 8 h = 40 normal hours
+    log = rules.logged(shifts)
+    assert log["ot_hours"] == 2 and log["weekly_ot_hours"] == 0 and len(log["public_holidays"]) == 1
+
+
+def test_one_rest_day_and_holiday_line_pays_rest_days_first():
+    shifts = [shift(DEEPAVALI, 8, sid=1), shift(date(2026, 11, 15), 8, sid=2)]   # holiday + Sunday
+    paid_both = rules.check_pay(shifts, payslip(ot_hours=0, ot_pay=0, rest_day_pay=115.38), BASIC)
+    assert paid_both["owed"] == 0 and paid_both["status"] == "paid_correctly"
+    rest_only = rules.check_pay(shifts, payslip(ot_hours=0, ot_pay=0, rest_day_pay=76.92), BASIC)
+    assert [(i["type"], i["amount"]) for i in rest_only["items"]] == [("ph_unpaid", 38.46)]
+
+
+def test_a_separate_holiday_line_is_used_when_the_payslip_has_one():
+    shifts = [shift(DEEPAVALI, 8, sid=1)]
+    c = rules.check_pay(shifts, payslip(ot_hours=0, ot_pay=0, rest_day_pay=0, ph_pay=38.46), BASIC)
+    assert c["owed"] == 0 and c["paid"]["ph_pay"] == 38.46
+
+
+def test_unread_holiday_pay_is_unknown_never_zero():
+    c = rules.check_pay([shift(DEEPAVALI, 8, sid=1)], payslip(ot_hours=0, ot_pay=0, rest_day_pay=None), BASIC)
+    assert c["owed"] == 0 and c["status"] == "unknown"
+    assert {"kind": "ph_pay_unread", "days": 1} in c["flags"]
+
+
+def test_cash_pay_covers_holiday_pay_last():
+    figures = {"month": "2026-11", "no_payslip": True, "payment_method": "cash", "amount_paid": 1000.0}
+    c = rules.check_pay([shift(DEEPAVALI, 8, sid=1)], figures, BASIC)
+    assert [(i["type"], i["amount"]) for i in c["items"]] == [("ph_unpaid", 38.46)]
+
+
+def test_holiday_pay_not_worked_out_above_part4():
+    c = rules.check_pay([shift(DEEPAVALI, 8, sid=1)], payslip(basic=5000, ot_hours=0, ot_pay=0, rest_day_pay=0), 5000)
+    assert c["items"] == [] and c["record"]["ph_pay"] == 0 and c["status"] == "unknown"
+
+
+def test_case_statement_names_public_holidays():
+    shifts = [shift(DEEPAVALI, 8, sid=1)]
+    case = case_builder.build(WORKER, shifts, [rules.check_pay(shifts, payslip(ot_hours=0, ot_pay=0, rest_day_pay=0), BASIC)])
+    assert case["unpaid_public_holidays"] == 1 and case["totals_by_type"] == {"ph_unpaid": 38.46}
+    assert "1 public holiday worked ($38.46)" in case["statement"]

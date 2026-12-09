@@ -109,7 +109,8 @@
   }
   // Pay check: the rules engine's names (owed_total, items[].kind, flags[].kind, status) -> the screen's.
   const ITEM = { unpaid_overtime: ["ot_underpaid", "OT at 1.5x hourly rate"],
-    unpaid_rest_day: ["rest_day_unpaid", "Rest day worked at employer's request = 2 days' pay"] };
+    unpaid_rest_day: ["rest_day_unpaid", "Rest day worked at employer's request = 2 days' pay"],
+    unpaid_public_holiday: ["ph_unpaid", "Public holiday worked = an extra day's pay at the basic rate"] };
   const FLAG = { ot_over_monthly_cap: "ot_cap_exceeded", day_over_limit: "over_12h_day" };
   const STATUS = { underpaid: "short", paid_correctly: "paid_right" };
   function toCheck(c, month) {

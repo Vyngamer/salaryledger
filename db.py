@@ -613,6 +613,18 @@ def worker_shifts(conn, worker_id: int, month: str = None) -> list:
     return [shift_out(conn, r) for r in conn.execute(sql, args)]
 
 
+def week_before(conn, worker_id: int, month: str) -> list:
+    """The worker's shifts from the Monday of the week the month starts in up to the 1st: they count
+    toward that week's 44 normal hours (rules.logged(before=...)) but are paid in the month before."""
+    first = datetime.strptime(month + "-01", "%Y-%m-%d")
+    monday = first - timedelta(days=first.weekday())
+    if monday == first:
+        return []
+    rows = conn.execute("SELECT * FROM shifts WHERE worker_id=? AND substr(start,1,10)>=? AND substr(start,1,10)<? "
+                        "ORDER BY start", (worker_id, monday.strftime("%Y-%m-%d"), first.strftime("%Y-%m-%d")))
+    return [shift_out(conn, r) for r in rows]
+
+
 def payslip_out(row) -> dict:
     p = row_dict(row)
     p["figures"] = _loads(p.pop("figures_json"))

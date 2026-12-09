@@ -126,13 +126,16 @@ def put_on_site(conn, worker_id, site_id):
                  (site["name"], site["lat"], site["lng"], worker_id))
 
 
-def group_body(conn, org, partial=False):
+def group_body(conn, org, partial=False, group_id=None):
     b = body()
     out = {}
     if "name" in b or not partial:
         name = str(b.get("name") or "").strip()
         if not 1 <= len(name) <= 40:
             fail(400, "name is required")
+        if conn.execute("SELECT 1 FROM work_groups WHERE org=? AND lower(name)=lower(?) AND id IS NOT ?",
+                        (org, name, group_id)).fetchone():
+            fail(409, "there is already a group with this name", "name_taken")
         out["name"] = name
     if "supervisor_id" in b or not partial:
         sid = b.get("supervisor_id")
@@ -212,7 +215,7 @@ def edit_group(group_id):
     conn = get_db()
     org = caller_org()
     gr = get_group(conn, group_id, org)
-    data = group_body(conn, org, partial=True)
+    data = group_body(conn, org, partial=True, group_id=group_id)
     if not data:
         fail(400, "nothing to change")
     conn.execute("BEGIN IMMEDIATE")

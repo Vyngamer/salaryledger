@@ -3,6 +3,7 @@
 Run:  python app.py            http://localhost:5000 (reads .env; see README.md)
       python app.py --https    https://<laptop IP>:5000 with a self-signed certificate
 """
+import gzip
 import hashlib
 import hmac
 import json
@@ -80,6 +81,28 @@ def preflight():
 def sign_in_check():
     """401 without a valid token, 403 when this caller may not use this route (guard.py)."""
     guard.check(get_db())
+
+
+GZIP_TYPES = {"application/javascript", "text/javascript", "text/css", "application/json", "text/html",
+              "image/svg+xml", "application/manifest+json"}
+
+
+@app.after_request
+def gzip_text(resp):
+    """Text files and API answers gzipped (about a third of the size): the first visit on a slow phone
+    connection loads the app, five languages and their fonts."""
+    if (resp.status_code != 200 or resp.mimetype not in GZIP_TYPES or "Content-Encoding" in resp.headers
+            or "gzip" not in request.headers.get("Accept-Encoding", "").lower()):
+        return resp
+    resp.direct_passthrough = False
+    data = resp.get_data()
+    if len(data) < 1024:
+        return resp
+    resp.set_data(gzip.compress(data, compresslevel=6))
+    resp.headers["Content-Encoding"] = "gzip"
+    resp.headers["Content-Length"] = str(len(resp.get_data()))
+    resp.vary.add("Accept-Encoding")
+    return resp
 
 
 @app.after_request
@@ -641,6 +664,9 @@ def dispute_out(conn, row):
     home = sites.worker_site(conn, worker)
     d["checkout_m"] = (round(distance_m(sh["end_lat"], sh["end_lng"], home["lat"], home["lng"]))
                        if home and sh["end_lat"] is not None and sh["end_lng"] is not None else None)
+    # Inside the site boundary (or a day-pass site) at check-out: the screen shows a far check-out in red.
+    d["checkout_on_site"] = (sites.check(conn, worker, sh["end_lat"], sh["end_lng"], (sh["end"] or "")[:10] or None)["result"]
+                             == "on_site") if sh["end_lat"] is not None and sh["end_lng"] is not None else None
     answers = conn.execute("SELECT decision FROM confirmations WHERE shift_id=? AND kind='coworker'",
                            (d["shift_id"],)).fetchall()
     d["end_proof"] = sh.get("proof_out")  # "selfie", "voice" (camera not working) or None

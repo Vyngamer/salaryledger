@@ -41,6 +41,7 @@
   function apiError(code, message, status) { const e = new Error(message || code); e.code = code; e.status = status; return e; }
 
   // AI routes (voice, payslip) can take ~30 s, so they get a longer timeout than the rest.
+  let signedOut = false;
   async function http(method, path, body, timeoutMs = 20000) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -57,6 +58,13 @@
     }
     finally { clearTimeout(timer); }
     const data = await r.json().catch(() => ({}));
+    // The sign-in has ended (a Site Supervisor's or Site Manager's after 12 hours, or logged out elsewhere):
+    // forget it and go back to sign-in, instead of showing empty screens or sample data.
+    if (r.status === 401 && token && !path.startsWith("/api/auth/") && !path.startsWith("/api/staff/")) {
+      ["profile", "token", "teamView", "teamGroup"].forEach((k) => localStorage.removeItem("saksi." + k));
+      sessionStorage.removeItem("saksi.unlocked");
+      if (!signedOut) { signedOut = true; location.hash = ""; location.reload(); }
+    }
     if (!r.ok) { const e = apiError(data.error || `http_${r.status}`, data.message || `${method} ${path}: HTTP ${r.status}`, r.status); e.data = data; throw e; }
     return data;
   }
@@ -164,7 +172,7 @@
       date: (sh.start || x.created_at || "").slice(0, 10), opened: (x.created_at || "").slice(0, 10), status: x.status,
       open_days: x.open_days ?? 0, worker_end: hm(sh.end), manager_end: hm(x.manager_end), manager_report: x.report || "",
       worker_reply: x.worker_reply || "", voice: (sh.note_text || "").split("\n").filter(Boolean),
-      evidence: { checkout_m: x.checkout_m ?? "?", coworkers_yes: x.coworkers_yes ?? 0, coworkers_of: x.coworkers_of ?? 0,
+      evidence: { checkout_m: x.checkout_m ?? "?", on_site: x.checkout_on_site ?? null, coworkers_yes: x.coworkers_yes ?? 0, coworkers_of: x.coworkers_of ?? 0,
         end_proof: x.end_proof ?? sh.proof_out ?? null },
       decision: x.decision ? { side: x.decision, note: x.decision_note || null } : null };
   }

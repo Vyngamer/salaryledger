@@ -93,3 +93,30 @@ def test_gps_must_be_a_real_position(client, t):
     r = client.post("/api/team/sites", json={"name": "X", "lat": 1.32, "lng": 103.64, "shape": "polygon",
                                              "boundary": corners}, headers=h(t["boss"]))
     assert r.status_code == 400
+
+
+def test_dispute_says_if_checkout_was_on_site(client, t):
+    d = client.get("/api/disputes", headers=h(t["boss"])).get_json()[0]
+    assert d["checkout_on_site"] is True and d["checkout_m"] < 300
+
+
+def test_group_names_are_unique(client, t):
+    b = h(t["boss"])
+    r = client.post("/api/team/groups", json={"name": "group a", "supervisor_id": None}, headers=b)
+    assert r.status_code == 409 and r.get_json()["error"] == "name_taken"
+    gid = db.connect().execute("SELECT id FROM work_groups WHERE name='Group A'").fetchone()[0]
+    assert client.put(f"/api/team/groups/{gid}", json={"name": "Group A"}, headers=b).status_code == 200  # own name
+    assert client.put(f"/api/team/groups/{gid}", json={"name": "Group B"}, headers=b).status_code == 409
+
+
+def test_gzip_and_redaction_together(client, t):
+    import gzip as gz
+    import json as js
+    r = client.get("/static/i18n/en.json", headers={"Accept-Encoding": "gzip, br"})
+    assert r.status_code == 200 and r.headers["Content-Encoding"] == "gzip"
+    assert "tm_help_title" in js.loads(gz.decompress(r.data))
+    sid = dispute_shift(client)
+    r = client.get(f"/api/shifts/{sid}", headers={**h(t["boss"]), "Accept-Encoding": "gzip"})
+    sh = js.loads(gz.decompress(r.data)) if r.headers.get("Content-Encoding") == "gzip" else r.get_json()
+    assert sh["note_text"] is None and sh["lat"] is None
+    assert client.get("/static/i18n/en.json").headers.get("Content-Encoding") is None  # no gzip unless asked

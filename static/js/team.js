@@ -34,8 +34,9 @@ window.Team = (function () {
   // ---------- which view: manager / boss / caseworker ----------
   const profile = () => S().store.get("profile", {}) || {};
   const isTeam = () => ["manager", "boss"].includes(profile().role);
-  // Demo switch (Boss · Manager · Caseworker). With real data a manager only sees Manager.
-  const views = () => API.MOCK || profile().role === "boss" ? ["boss", "manager", "caseworker"] : ["manager"];
+  // Demo switch (Boss · Manager · Caseworker). With real data a Site Supervisor only sees Manager and the
+  // Site Manager Boss and Manager: the caseworker screen is not built, and is never the company's to open.
+  const views = () => API.MOCK ? ["boss", "manager", "caseworker"] : profile().role === "boss" ? ["boss", "manager"] : ["manager"];
   const view = () => { const v = localStorage.getItem("saksi.teamView") || profile().role; return views().includes(v) ? v : views()[0]; };
   const TABS = {
     manager: [["live", "tm_tab_live", ICON.live], ["alerts", "tm_tab_alerts", ICON.alert, true], ["confirm", "tm_tab_confirm", ICON.check], ["group", "tm_tab_group", ICON.team]],
@@ -226,7 +227,7 @@ window.Team = (function () {
     paint(`${h}
       ${C.map((c) => c.lapsed ? `<div class="card tm-c lapsed"><div class="row between"><b>${esc(c.name)}</b><span class="tag grey">${t("st_no_response")}</span></div>
           <p class="tiny">${esc(dayLbl(c.start))} · ${dur(c.worked_min)} · ${t("tm_counts_worker")}</p></div>`
-        : `<div class="card tm-c"><div class="row between"><b>${esc(c.name)}</b><span class="tiny ${c.hours_left < 12 ? "red-txt" : "amber-txt"}"><b>${t("tm_h_left", { h: c.hours_left })}</b></span></div>
+        : `<div class="card tm-c"><div class="row between"><b>${esc(c.name)}</b>${c.hours_left != null ? `<span class="tiny ${c.hours_left < 12 ? "red-txt" : "amber-txt"}"><b>${t("tm_h_left", { h: c.hours_left })}</b></span>` : ""}</div>
           <p class="tiny">${esc(dayLbl(c.start))} · ${hhmm(c.start)}–${hhmm(c.end)} · ${dur(c.worked_min)}</p>
           ${c.tag ? `<span class="tag-amber">${esc(t(c.tag, { reason: t("tm_reason_" + c.reason) }))}</span>` : ""}
           ${c.reported ? `<p class="tiny amber-txt">${t("tm_reported", { time: hhmm(c.manager_end) })}</p>`
@@ -318,7 +319,7 @@ window.Team = (function () {
     // The real map (OneMap): tap where the site is. The latitude/longitude boxes are only for when it can't load.
     let real = !!window.SaksiMap?.usable(), live = null;
     S().main.innerHTML = `
-      <div class="ob-head"><button class="ob-back" id="back" aria-label="${t("back")}">‹</button><div><h2>${t(site ? "tm_edit_site" : "tm_add_site")}</h2></div><button type="button" class="tm-info-btn" id="bHelp" aria-label="${t("tm_help_title")}">i</button></div>
+      <div class="ob-head"><button class="ob-back" id="back" aria-label="${t("back")}">‹</button><div><h2>${t(site ? "tm_edit_site" : "tm_add_site")}</h2></div><button type="button" class="tm-info-btn" id="bHelp" aria-label="${t("tm_bnd_help_title")}">i</button></div>
       <div class="tm-seg"><button data-sh="circle">${t("tm_circle")}</button><button data-sh="polygon">${t("tm_draw")}</button></div>
       <div class="card tm-map" id="emap"></div>
       <div id="radRow" class="row small"><b>${t("tm_radius")}</b><input type="range" id="rad" min="50" max="500" step="10" value="${s.radius_m}" style="flex:1"><b id="radV">${s.radius_m} m</b></div>
@@ -427,7 +428,7 @@ window.Team = (function () {
       <path d="M0 150 C80 132 150 172 300 140" stroke="#BFD7E8" stroke-width="12" fill="none"/><path d="M0 92 L300 100 M150 0 L160 200" stroke="#fff" stroke-width="8"/>
       <g class="shape"></g>${btn ? `<g class="btn"><rect x="206" y="168" width="84" height="24" rx="12"/><text x="248" y="184" text-anchor="middle">${esc(btn)}</text></g>` : ""}
       <g class="finger"><circle r="13" class="ring"/><circle r="6" class="dot"/></g></svg>`;
-    S().sheet(`<h2>${t("tm_help_title")}</h2>
+    S().sheet(`<h2>${t("tm_bnd_help_title")}</h2>
       <h3 class="tm-help-h">1. ${t("tm_help_draw_h")}</h3>
       ${demo("hDraw")}
       <ol class="tm-help-steps small"><li>${t("tm_help_draw_1", { draw: `<b>${t("tm_draw")}</b>` })}</li><li>${t("tm_help_draw_2")}</li><li>${t("tm_help_draw_3", { save: `<b>${t("tm_save_site")}</b>` })}</li></ol>
@@ -634,10 +635,11 @@ window.Team = (function () {
     let side = x.decision?.side || null;
     paint(`${h}
       <div class="card tm-say"><div class="tiny cap">${t("tm_manager_lbl", { name: esc(x.manager_name) })}</div><p class="small">${esc(x.manager_report)}</p></div>
-      <div class="card tm-say worker"><div class="tiny cap">${t("tm_worker_lbl", { name: esc(first(x.worker_name)) })}</div><p class="small">${esc(x.worker_reply)}</p>
+      <div class="card tm-say worker"><div class="tiny cap">${t("tm_worker_lbl", { name: esc(first(x.worker_name)) })}</div>${x.worker_reply ? `<p class="small">${esc(x.worker_reply)}</p>` : `<p class="small muted">${t("tm_no_reply")}</p>`}
         ${x.voice.map((v) => `<p class="tiny">${ICON.mic} “${esc(v)}”</p>`).join("")}</div>
       <div class="card sum"><div class="r head"><b>${t("tm_evidence")}</b></div>
-        <div class="r"><span>${t("tm_ev_loc")}</span><span class="tag green">${t("tm_on_site_m", { m: x.evidence.checkout_m })}</span></div>
+        <div class="r"><span>${t("tm_ev_loc")}</span>${x.evidence.on_site === false ? `<span class="tag red">${t("tm_from_site", { km: (x.evidence.checkout_m / 1000).toFixed(1) })}</span>`
+          : x.evidence.checkout_m !== "?" ? `<span class="tag green">${t("tm_on_site_m", { m: x.evidence.checkout_m })}</span>` : "—"}</div>
         <div class="r"><span>${t(x.evidence.end_proof === "voice" ? "tm_ev_voice" : "tm_ev_selfie")}</span><span class="row" style="gap:6px">${x.evidence.end_proof === "voice" ? `<span class="tm-voice sm">${ICON.mic}</span>` : x.evidence.end_proof === "selfie" ? `<span class="tm-selfie sm"></span>` : "—"}<b>${x.worker_end}</b></span></div>
         <div class="r"><span>${t("tm_ev_cw")}</span><span class="tag green">${t("tm_cw_confirm", { n: x.evidence.coworkers_yes, of: x.evidence.coworkers_of, time: x.worker_end })}</span></div>
       </div>

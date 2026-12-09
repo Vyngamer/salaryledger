@@ -171,6 +171,14 @@ Example shift:
 - **Privacy.** Team screens never show pay, cases or voice notes (`voice` is always null in `/team/live`; the onboarding promises managers never hear them). `overview.ngo_cases` is null on purpose. The `pay` alert goes to the director only.
 - **Demo logins** (seed): company `SBPL`, worker `E10427` (Rahim), manager `M00012` (Tan), boss `D00001` (Lim); SMS code `123456` with `SMS_DEMO_CODE`.
 
+## Assigning, safety lessons and Singapore laws (10 Dec)
+
+- **Assign a worker** (`groups.py`, Site Manager): `POST /api/team/workers/{id}/assign` with `{group_id}` (into that group and its site), `{supervisor_id}` (into that Site Supervisor's group, the smallest if they run several; 409 `no_group` if they have none) or `{group_id: null}` (out of every group; the worker keeps their site). Returns `{ok, worker_id, from_group, group, supervisor}`. Moving a worker now also updates their `staff_list.site`. A group's Site Supervisor is still set with `PUT /api/team/groups/{id} {supervisor_id}`; the app warns when the old one is left without a group or the new one's other groups will move site.
+- **Safety lessons** (`safety.py`): `GET /api/safety?lang=` (any signed-in caller) gives 5 lessons (basics, cranes and lifting, heavy vehicles, work at height, heat) with a 3-question quiz each, and 7 official Singapore courses (CSOC, rigger and signalman, lifting supervisor, crane operator, LCOC, forklift, excavator). The quiz answers stay on the server. `POST /api/workers/{id}/safety {lesson, answers}` (the worker) grades it; all answers right = passed, the first pass is kept in `safety_passes`. `GET /api/workers/{id}/safety` (the worker, their Site Manager, their group's Site Supervisor) and `GET /api/team/safety` (Site Supervisor: own group; Site Manager: everyone or `?group=`) give progress. These are not official certificates and the screens say so.
+- **Singapore laws page** (`laws.py`, public like `/rights`): `GET /laws?lang=` with everyday rules (no public drinking 10.30pm to 7am, MRT rules, littering and smoking, vapes and drugs, work permit conditions, gambling, fireworks, e-scooters). Sources and the date checked are in the module docstring.
+- **Past payslip checks** open again from the Payslip screen (the server's stored figures and check; nothing is recomputed).
+- Translations for bn, ta, my, zh were written by AI and need a native speaker's check.
+
 ## Demo laptop and HTTPS (Day 3)
 
 Run Flask on the same laptop as Ollama (`SAKSI_URL=http://localhost:11434/v1/chat/completions`) and tunnel to it so the phone gets HTTPS (needed for camera and location):

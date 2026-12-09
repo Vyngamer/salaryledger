@@ -268,6 +268,18 @@ CREATE TABLE IF NOT EXISTS salary_events (
     logged_at     TEXT NOT NULL
 );
 
+-- safety.py: in-app safety lessons a worker passed (all quiz answers right). One row per worker and lesson,
+-- kept from the first pass. Not an official course or certificate.
+CREATE TABLE IF NOT EXISTS safety_passes (
+    id         INTEGER PRIMARY KEY,
+    worker_id  INTEGER NOT NULL REFERENCES workers(id),
+    lesson     TEXT NOT NULL,
+    score      INTEGER NOT NULL,
+    total      INTEGER NOT NULL,
+    passed_at  TEXT NOT NULL,
+    UNIQUE (worker_id, lesson)
+);
+
 -- proof.py: case seals (verify page), daily anchors of every chain head, case access log.
 CREATE TABLE IF NOT EXISTS case_seals (
     case_id      INTEGER PRIMARY KEY REFERENCES cases(id),
@@ -405,7 +417,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def drop_all(conn: sqlite3.Connection) -> None:
-    for t in ("salary_events", "case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "work_groups", "site_workers", "sites", "staff_list", "companies",
+    for t in ("safety_passes", "salary_events", "case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "work_groups", "site_workers", "sites", "staff_list", "companies",
               "login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
         conn.execute(f"DROP TABLE IF EXISTS {t}")
 

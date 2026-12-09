@@ -155,7 +155,8 @@
   // GET /api/workers/{id}/payslips lists every payslip; "Past checks" wants the newest check per month.
   function toHistory(list) {
     const byMonth = {};
-    (list || []).forEach((p) => { const c = toCheck(p.check, p.month); byMonth[p.month] = { month: p.month, status: c.status, owed: c.owed }; });
+    // payslip: the newest check of the month as the result screen reads it, so a past check can be opened again.
+    (list || []).forEach((p) => { const c = toCheck(p.check, p.month); byMonth[p.month] = { month: p.month, status: c.status, owed: c.owed, payslip: toPayslip(p), photo_path: p.photo_path || null }; });
     return Object.values(byMonth).sort((a, b) => b.month.localeCompare(a.month));
   }
   // Case number shown to the worker, e.g. SK-2026-0004 (the API's case id is a plain number).
@@ -292,6 +293,10 @@
     teamSaveGroup: (id, data) => call("POST /api/team/groups", () => http(id ? "PUT" : "POST", id ? `/api/team/groups/${id}` : "/api/team/groups", data), async () => data),
     // POST /api/team/groups/{id}/workers {worker_id}: move a worker into this group (and its site)
     teamMoveWorker: (groupId, workerId) => call("POST /api/team/groups/{id}/workers", () => http("POST", `/api/team/groups/${groupId}/workers`, { worker_id: workerId }), async () => ({ ok: true })),
+    // POST /api/team/workers/{id}/assign {group_id} | {supervisor_id} | {group_id: null} -> {ok, group | null, supervisor | null}
+    teamAssignWorker: (workerId, data) => call("POST /api/team/workers/{id}/assign", () => http("POST", `/api/team/workers/${workerId}/assign`, data), async () => ({ ok: true, group: null, supervisor: null })),
+    // GET /api/team/safety?lang= -> {lessons: [{id, icon, title}], workers: [{id, name, employee_no, trade, group, done: [{lesson, passed_at}], count, total, for_you}], total}
+    teamSafety: (lang) => call("GET /api/team/safety", () => http("GET", `/api/team/safety?lang=${lang || "en"}` + grp("&")), async () => ({ lessons: [], workers: [], total: 5 })),
     // POST /api/team/supervisors {name, phone} -> {id, name, employee_no, username, company_code}
     teamAddSupervisor: (data) => call("POST /api/team/supervisors", () => http("POST", "/api/team/supervisors", data), async () => ({ ...data, employee_no: "M00099", username: "m00099", company_code: "SBPL" })),
     // POST /api/team/supervisors/{id}/deploy {site_id}: the Site Supervisor and their whole group go to this site
@@ -405,6 +410,15 @@
       }
       return r.blob();
     },
+
+    // ----- safety lessons (safety.py) -----
+    // GET /api/safety?lang= -> {lessons: [{id, icon, title, summary, points, quiz: [{q, options}], for_you}], courses: [{name, who}], records_url, report_url}
+    safetyLessons: (lang) => call("GET /api/safety", () => http("GET", `/api/safety?lang=${lang || "en"}`), async () => ({ lessons: [], courses: [] })),
+    // GET /api/workers/{id}/safety -> {done: [{lesson, score, total, passed_at}], total, for_you}
+    safetyProgress: (workerId) => call("GET /api/workers/{id}/safety", () => http("GET", `/api/workers/${workerId}/safety`), async () => ({ done: [], total: 5, for_you: [] })),
+    // POST /api/workers/{id}/safety {lesson, answers} -> {passed, correct, total, wrong: [question indexes], passed_at}
+    safetySubmit: (workerId, lesson, answers) => call("POST /api/workers/{id}/safety", () => http("POST", `/api/workers/${workerId}/safety`, { lesson, answers }),
+      async () => ({ passed: false, correct: 0, total: answers.length, wrong: answers.map((_, i) => i), passed_at: null })),
 
     // GET /api/workers/{id}/payslips -> [{month, status, owed}] for "Past checks" (newest check per month)
     payslipHistory: (workerId) => call("GET /api/workers/{id}/payslips",

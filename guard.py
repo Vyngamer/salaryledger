@@ -36,6 +36,7 @@ PUBLIC = {
     "auth.worker_login", "auth.staff_login", "auth.staff_lookup",
     "proof.verify_form", "proof.verify_page", "proof.verify_api", "proof.verify_timestamp",
     "rights.rights",                                                 # rights + help numbers, no sign-in   # public: anyone with the printed code
+    "laws.laws",                                                     # Singapore laws for daily life, no sign-in
 }
 EMPLOYER_ROLES = ("manager", "director")
 
@@ -212,6 +213,7 @@ RULES = {
     "groups.add_group": lambda c, w: is_staff(w, "director"),
     "groups.edit_group": lambda c, w: is_staff(w, "director"),
     "groups.move_worker": lambda c, w: is_staff(w, "director"),
+    "groups.assign_worker": lambda c, w: is_staff(w, "director"),
     "groups.add_supervisor": lambda c, w: is_staff(w, "director"),
     "groups.deploy_supervisor": lambda c, w: is_staff(w, "director"),
     # payslips: the worker, or their caseworker (read only)
@@ -234,6 +236,12 @@ RULES = {
     "salary.log_salary": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
     "salary.list_salary": lambda c, w: private_reader(c, w, view("worker_id"), "pay_check"),
     "case_access": lambda c, w: is_worker(w) and case_reader(c, w, view("case_id")),
+    # safety lessons (safety.py): the lessons are for anyone signed in; a worker's progress is theirs, their
+    # Site Manager's and their own group's Site Supervisor's; only the worker answers the quiz
+    "safety.lessons": lambda c, w: True,
+    "safety.worker_progress": lambda c, w: is_worker(w, view("worker_id")) or employer_staff(c, w, view("worker_id")),
+    "safety.submit_quiz": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
+    "safety.team_progress": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
 }
 
 

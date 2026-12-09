@@ -285,10 +285,111 @@
       ${restToday && !open ? restDayCard() : ""}
       ${open ? "" : fresh ? howCard() : ""}
       ${open ? "" : monthCard(all, fresh)}
-      ${open || fresh ? "" : recentCard(all)}`;
+      ${open || fresh ? "" : recentCard(all)}
+      ${open ? "" : safetyCard()}`;
 
     if (open && !forgot) bindOnShift(open);
+    if (!open) API.safetyProgress(WORKER_ID).then((p) => {
+      const sub = $("#sfSub");
+      if (sub && still()) sub.textContent = t("sf_home_sub", { n: p.done.length, total: p.total });
+    }).catch(() => {});
   };
+
+  // ---------- Safety lessons (safety.py): list, one lesson with its quiz ----------
+  // Short lessons for work near cranes, heavy vehicles, heights and heat. The server grades the quiz (the app
+  // never has the answers); a lesson is done when every answer is right. Not an official course: the screen says so.
+  function safetyCard() {
+    return `
+      <button class="card sf-card" data-go="#safety"><span class="sf-ic">🦺</span>
+        <div style="flex:1;min-width:0"><b>${t("sf_title")}</b><div class="tiny" id="sfSub">${t("sf_home_sub_start")}</div></div><span class="muted">→</span></button>`;
+  }
+  const safetyFail = (e) => {
+    main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2>${API.SOURCE !== "mock" && e?.message ? `<p class="small">${esc(e.message)}</p>` : ""}</div></div>
+      <button class="btn primary" id="sfRetry">${t("try_again")}</button>`;
+    $("#sfRetry").onclick = route;
+  };
+  screens.safety = async () => {
+    setTop({ title: t("sf_title"), back: "#home" }); setTab(null);
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    const still = here();
+    let L, P;
+    try { [L, P] = await Promise.all([API.safetyLessons(LANG), API.safetyProgress(WORKER_ID)]); }
+    catch (e) { if (still()) safetyFail(e); return; }
+    if (!still()) return;
+    const done = new Map(P.done.map((x) => [x.lesson, x]));
+    const total = L.lessons.length || P.total || 0;
+    const pct = total ? Math.round((done.size / total) * 100) : 0;
+    main.innerHTML = `
+      <p class="small muted">${t("sf_intro")}</p>
+      <div class="card sum"><div class="r"><span>${t("sf_progress")}</span><b>${t("sf_done_n", { n: done.size, total })}</b></div>
+        <div class="bar"><span class="g" style="width:${pct}%"></span></div></div>
+      ${L.lessons.map((x) => `
+        <button class="card sf-card" data-go="#lesson?${esc(x.id)}"><span class="sf-ic">${esc(x.icon)}</span>
+          <div style="flex:1;min-width:0"><b>${esc(x.title)}</b><div class="tiny">${esc(x.summary)}</div>${x.for_you ? `<span class="tag amber">${t("sf_for_you")}</span>` : ""}</div>
+          ${done.has(x.id) ? `<span class="tag green">✓ ${t("sf_done")}</span>` : `<span class="muted">→</span>`}</button>`).join("")}
+      ${L.courses?.length ? `<div class="card stack small"><b>${t("sf_courses")}</b><p class="tiny">${t("sf_courses_intro")}</p>
+        ${L.courses.map((c) => `<div class="sf-course"><b>${esc(c.name)}</b><div class="tiny">${esc(c.who)}</div></div>`).join("")}
+        ${L.records_url ? `<a class="link-btn" href="${esc(L.records_url)}" target="_blank" rel="noopener">${t("sf_records")}</a>` : ""}</div>` : ""}
+      <div class="status-banner warn"><div class="icon">📣</div><div><p class="small">${t("sf_report")}</p></div></div>
+      <p class="tiny muted">${t("sf_not_official")}${L.ai_translated ? ` ${t("sf_ai_note")}` : ""}</p>`;
+  };
+  screens.lesson = async () => {
+    const id = decodeURIComponent((location.hash.split("?")[1] || "").trim());
+    setTop({ title: t("sf_title"), back: "#safety" }); setTab(null);
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    const still = here();
+    let L, P;
+    try { [L, P] = await Promise.all([API.safetyLessons(LANG), API.safetyProgress(WORKER_ID)]); }
+    catch (e) { if (still()) safetyFail(e); return; }
+    if (!still()) return;
+    const x = L.lessons.find((l) => l.id === id);
+    if (!x) { location.hash = "#safety"; return; }
+    const doneBefore = P.done.some((d) => d.lesson === x.id);
+    const picks = x.quiz.map(() => null);
+    main.innerHTML = `
+      <div><span class="sf-big">${esc(x.icon)}</span><h1>${esc(x.title)}</h1><p class="muted small">${esc(x.summary)}</p>
+        ${doneBefore ? `<span class="tag green">✓ ${t("sf_done")}</span>` : ""}</div>
+      <div class="card how">${x.points.map((p, i) => `<div class="how-step"><span class="num">${i + 1}</span><div class="small">${esc(p)}</div></div>`).join("")}</div>
+      <div><h2>${t("sf_quiz")}</h2><p class="small muted">${t("sf_quiz_intro", { n: x.quiz.length })}</p></div>
+      ${x.quiz.map((q, qi) => `
+        <div class="card stack sf-q" data-q="${qi}"><b>${qi + 1}. ${esc(q.q)}</b>
+          ${q.options.map((o, oi) => `<button class="choice" data-o="${oi}">${esc(o)}</button>`).join("")}
+          <span class="tiny err-txt" hidden>${t("sf_wrong")}</span></div>`).join("")}
+      <div id="sfRes"></div>
+      <div class="ob-foot sticky"><button class="btn primary" id="sfCheck">${t("sf_check")}</button></div>`;
+    main.querySelectorAll(".sf-q").forEach((card) => card.addEventListener("click", (e) => {
+      const b = e.target.closest("[data-o]"); if (!b) return;
+      picks[Number(card.dataset.q)] = Number(b.dataset.o);
+      card.querySelectorAll(".choice").forEach((c) => c.classList.toggle("on", c === b));
+      card.classList.remove("bad"); card.querySelector(".err-txt").hidden = true;
+    }));
+    const btn = $("#sfCheck");
+    btn.onclick = async () => {
+      if (picks.some((p) => p === null)) { toast(t("sf_pick_all")); return; }
+      btn.innerHTML = `<div class="spinner"></div>`;
+      try {
+        const r = await API.safetySubmit(WORKER_ID, x.id, picks);
+        if (!still()) return;
+        if (r.passed) return lessonDone(L, x, P);
+        r.wrong.forEach((qi) => { const c = main.querySelector(`.sf-q[data-q="${qi}"]`); if (!c) return; c.classList.add("bad"); c.querySelector(".err-txt").hidden = false; });
+        $("#sfRes").innerHTML = `<div class="status-banner warn"><div class="icon">↺</div><div><p class="small">${t("sf_failed", { n: r.wrong.length })}</p></div></div>`;
+        main.querySelector(".sf-q.bad")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch (e) { toast(errText(e)); }
+      btn.textContent = t("sf_check");
+    };
+  };
+  function lessonDone(L, x, P) {
+    window.scrollTo(0, 0);
+    const done = new Set([...P.done.map((d) => d.lesson), x.id]);
+    const next = L.lessons.find((l) => !done.has(l.id));
+    main.innerHTML = `
+      <div class="done-ic">✓</div>
+      <div><h1>${t("sf_passed")}</h1><p class="muted small">${esc(x.title)} · ${t("sf_done_n", { n: done.size, total: L.lessons.length })}</p></div>
+      <div class="ob-foot sticky">
+        ${next ? `<button class="btn primary" data-go="#lesson?${esc(next.id)}">${t("sf_next")}: ${esc(next.title)}</button>` : ""}
+        <button class="btn ${next ? "white" : "primary"}" data-go="#safety">${t("sf_back_list")}</button>
+      </div>`;
+  }
 
   function checkinCard() {
     return `
@@ -533,6 +634,8 @@
       ${isWorker && worker?.group?.supervisor ? `<p class="small muted" id="mSup">👷 ${t("my_supervisor", { name: esc(worker.group.supervisor), group: esc(worker.group.name), site: esc(worker.group.site || worker.site?.name || "") })}</p>` : ""}
       ${isWorker ? `<button class="btn ghost" data-go="#share" id="mHelp">${t("menu_help")}</button>` : ""}
       ${isWorker ? `<a class="btn ghost" href="/rights?lang=${LANG}" id="mRights">📞 ${t("menu_rights")}</a>` : ""}
+      ${isWorker ? `<button class="btn ghost" data-go="#safety" id="mSafety">🦺 ${t("menu_safety")}</button>` : ""}
+      ${isWorker ? `<a class="btn ghost" href="/laws?lang=${LANG}" id="mLaws">⚖️ ${t("menu_laws")}</a>` : ""}
       ${installed() ? "" : `<button class="btn ghost" id="mInstall">📲 ${t("menu_install")}</button>`}
       <button class="btn ghost" id="mLang">🌐 ${t("menu_language")} · <span lang="${LANG}">${LANG_NATIVE[LANG] || "English"}</span></button>
       ${p.pin_hash ? `<button class="btn ghost" id="mLock">🔒 ${t("menu_lock")}</button>` : ""}
@@ -543,6 +646,7 @@
       // Quick exit: lock the app and leave to a neutral page (Back does not come back here).
       $("#mExit", el)?.addEventListener("click", () => { sessionStorage.removeItem("saksi.unlocked"); location.replace("https://www.google.com/"); });
       $("#mHelp", el)?.addEventListener("click", close);
+      $("#mSafety", el)?.addEventListener("click", close);
       $("#mLang", el).onclick = () => { close(); Onboarding.langSheet(route); };
       $("#mLock", el)?.addEventListener("click", () => { close(); sessionStorage.removeItem("saksi.unlocked"); route(); });
       // Only where this phone has a fingerprint or face unlock the app can use.
@@ -1249,10 +1353,26 @@
     Object.entries(payChecks()).forEach(([m, c]) => (byMonth[m] = { month: m, ...byMonth[m], ...c }));
     const rows = Object.values(byMonth).filter((h) => h.status).sort((a, b) => b.month.localeCompare(a.month));
     const past = $("#psPast"); if (!past) return;
+    // A check the server kept (h.payslip) opens again: its result, or what was sent if it was raised.
     past.innerHTML = `<b>${t("ps_past")}</b>` + (rows.length
-      ? rows.map((h) => `<div class="r"><span>${esc(monthLabel(h.month))}${h.raised ? ` <span class="tiny">· ${t("ps_sent_short")}</span>` : ""}</span>${checkTag(h)}</div>`).join("")
+      ? rows.map((h) => h.payslip
+        ? `<button class="r ps-past-open" data-pm="${esc(h.month)}"><span>${esc(monthLabel(h.month))}${h.raised ? ` <span class="tiny">· ${t("ps_sent_short")}</span>` : ""}</span><span class="row" style="gap:6px">${checkTag(h)}<span class="muted">›</span></span></button>`
+        : `<div class="r"><span>${esc(monthLabel(h.month))}${h.raised ? ` <span class="tiny">· ${t("ps_sent_short")}</span>` : ""}</span>${checkTag(h)}</div>`).join("")
       : `<p class="tiny">${t("ps_no_past")}</p>`);
+    past.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => openPastCheck(rows.find((h) => h.month === b.dataset.pm)));
   };
+
+  // Open a past payslip check again (Past checks on the payslip screen). The figures and the pay check are the
+  // server's, as stored when the photo was read; nothing is worked out again here.
+  function openPastCheck(h) {
+    if (!h?.payslip) return;
+    const p = h.payslip, path = h.photo_path, isPdf = !!path && /\.pdf$/i.test(path);
+    pay = { month: p.month || h.month, src: "#payslip", file: null, isPdf, name: null, run: Date.now(), hash: location.hash,
+      preview: path && !isPdf ? `/uploads/${path}` : null, fileUrl: path ? `/uploads/${path}` : null,
+      res: p, figs: (p.figures || []).map((f) => ({ ...f })), check: p.check };
+    if (h.raised && payChecks()[h.month]?.sent_at) return sentScreen({ month: h.month, ...payChecks()[h.month] });
+    showResult();
+  }
 
   // P2: Take a photo (rear camera with corner guides; falls back to the phone's camera app)
   screens.payphoto = async () => {
@@ -1427,8 +1547,9 @@
 
   // Show what was read: an image in a sheet, a PDF in a new tab.
   function viewPayslip() {
-    if (pay.isPdf) { window.open(URL.createObjectURL(pay.file), "_blank"); return; }
-    sheet(`<img src="${pay.preview}" alt="" style="width:100%;border-radius:12px"><button class="btn white" id="x">${t("close")}</button>`, (el, close) => { $("#x", el).onclick = close; });
+    if (pay.isPdf) { window.open(pay.file ? URL.createObjectURL(pay.file) : pay.fileUrl, "_blank"); return; }
+    if (!pay.preview) return;
+    sheet(`<img src="${esc(pay.preview)}" alt="" style="width:100%;border-radius:12px"><button class="btn white" id="x">${t("close")}</button>`, (el, close) => { $("#x", el).onclick = close; });
   }
   // Lines still unread after the server counted missing pay lines as $0 (only basic pay or the total can be).
   // Overtime hours read as missing while overtime pay was read are worked out from the pay: not unread.

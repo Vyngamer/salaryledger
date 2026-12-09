@@ -21,7 +21,9 @@ import case_builder
 import db
 import guard
 import proof
+import laws
 import rights
+import safety
 import salary
 import rules
 import sites
@@ -49,6 +51,8 @@ app.register_blueprint(groups_bp)
 app.register_blueprint(proof.proof_bp)
 app.register_blueprint(salary.salary_bp)
 app.register_blueprint(rights.rights_bp)
+app.register_blueprint(laws.laws_bp)
+app.register_blueprint(safety.safety_bp)
 cloud.keep_awake()  # free cloud host only: see cloud.py
 
 

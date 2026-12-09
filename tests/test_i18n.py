@@ -64,7 +64,7 @@ def server_dicts():
     import rights
     import safety
     out = [("rights.T", rights.T), ("laws.T", laws.T), ("safety.TEXT", safety.TEXT), ("safety.COURSES", safety.COURSES)]
-    for mod, name in (("evidence_pack", "T"), ("notify", "T"), ("contacts", "T")):
+    for mod, name in (("evidence_pack", "T"), ("notify", "T")):
         try:
             m = __import__(mod)
         except ImportError:

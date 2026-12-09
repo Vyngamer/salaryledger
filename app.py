@@ -18,6 +18,8 @@ from werkzeug.exceptions import HTTPException
 
 import config  # first: loads .env into the environment that ai/ai.py reads
 import case_builder
+import claims
+import contacts
 import db
 import deadline
 import evidence_pack
@@ -57,7 +59,10 @@ app.register_blueprint(rights.rights_bp)
 app.register_blueprint(laws.laws_bp)
 app.register_blueprint(safety.safety_bp)
 app.register_blueprint(evidence_pack.pack_bp)
+app.register_blueprint(claims.claims_bp)
+app.register_blueprint(contacts.contacts_bp)
 cloud.keep_awake()  # free cloud host only: see cloud.py
+claims.start_ticker()  # pay claims time out (and the worker is told) even when nobody opens the app
 
 
 # --- plumbing ----------------------------------------------------------------
@@ -993,10 +998,11 @@ RAISE_REPLY_DAYS = 7
 
 @app.post("/api/payslips/<int:payslip_id>/raise")
 def payslip_raise(payslip_id):
-    """"Raise this": {to: "director" | "caseworker", ngo (TWC2 / MWC for a caseworker), month, owed, message,
-    attachments, lang}, or multipart with the same fields plus a `voice` note -> {status, sent_at, reply_due}.
+    """"Raise this": {to: "supervisor" (default) | "director" | "caseworker", ngo (TWC2 / MWC for a caseworker),
+    message, attachments, lang, share_photo}, or multipart with the same fields plus a `voice` note.
 
-    To the director: it shows on the project director's alerts (the worker chose to send it).
+    To the Site Supervisor: a pay claim (claims.py) with 48 hours to answer, then the Site Manager with 120 hours;
+    "director" (older phones) starts at the Site Manager. 400 not_underpaid, 409 claim_open.
     To a caseworker: a case is shared with that NGO for this month (the case builder's statement only, so
     the reply is quick; the worker can still share a full case from the Share screen)."""
     conn = get_db()
@@ -1004,32 +1010,44 @@ def payslip_raise(payslip_id):
     row = conn.execute("SELECT * FROM payslips WHERE id=?", (payslip_id,)).fetchone()
     if row is None:
         fail(404, "payslip not found")
-    to = word(b.get("to"))
-    if to not in ("director", "caseworker"):
-        fail(400, "to must be director or caseworker")
-    ngo = (b.get("ngo") or "").strip() or None
+    to = word(b.get("to")) or "supervisor"
+    if to not in ("supervisor", "director", "caseworker"):
+        fail(400, "to must be supervisor, director or caseworker")
+    ngo = (b.get("ngo") or "").strip() or None if isinstance(b.get("ngo"), str) else None
     if to == "caseworker" and ngo not in ("TWC2", "MWC"):
         fail(400, "ngo must be TWC2 or MWC")
     message = short_text(b.get("message"), "message", 2000) or fail(400, "message is required")
     attachments = b.get("attachments") or []
     if isinstance(attachments, str):
         attachments = [a.strip() for a in attachments.split(",") if a.strip()]
-    voice = save_upload("voice", "voice")
     month = row["month"]
     check = json.loads(row["check_json"]) if row["check_json"] else {}
+    owed = check.get("owed", check.get("owed_total"))
     worker = get_worker(conn, row["worker_id"])
-    case_id = None
-    if to == "caseworker":
-        case_id = make_case(conn, worker, ngo, [month], list(SHAREABLE), use_ai=False)
+    if to in ("supervisor", "director"):
+        # A pay claim to the company (claims.py): Site Supervisor 48 h, then Site Manager 120 h.
+        claims.advance(conn)
+        if check.get("status") != "underpaid" or not (owed or 0) > 0:
+            fail(400, "Only a payslip check that found money owed can be sent as a pay claim.", "not_underpaid")
+        if claims.open_claim_for(conn, payslip_id):
+            fail(409, "A pay claim for this payslip is already waiting for an answer.", "claim_open")
+        voice = save_upload("voice", "voice")
+        rid = claims.start(conn, payslip_id=payslip_id, worker=worker, to=to, month=month, owed=owed, message=message,
+                           attachments=attachments, voice=voice, lang=b.get("lang") if isinstance(b.get("lang"), str) else None,
+                           share_photo=truthy(b.get("share_photo")))
+        r = claims.get_raise(conn, rid)
+        return jsonify(status="waiting", raise_id=rid, stage=r["stage"], sent_at=r["sent_at"], reply_due=r["reply_due"],
+                       supervisor_due=r["supervisor_due"], manager_due=r["manager_due"], case_id=None), 201
+    voice = save_upload("voice", "voice")
+    case_id = make_case(conn, worker, ngo, [month], list(SHAREABLE), use_ai=False)
     sent = db.now()
     due = (sent + timedelta(days=RAISE_REPLY_DAYS)).date().isoformat()
-    conn.execute("INSERT INTO raises (payslip_id, worker_id, to_whom, ngo, month, owed, message, attachments, "
-                 "voice_path, lang, case_id, status, sent_at, reply_due) "
-                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
-                 (payslip_id, worker["id"], to, ngo if to == "caseworker" else None, month,
-                  check.get("owed", check.get("owed_total")), message, json.dumps(attachments), voice,
-                  b.get("lang"), case_id, db.iso(sent), due))
-    return jsonify(status="waiting", sent_at=db.iso(sent), reply_due=due, case_id=case_id), 201
+    cur = conn.execute("INSERT INTO raises (payslip_id, worker_id, to_whom, ngo, month, owed, message, attachments, "
+                       "voice_path, lang, case_id, status, sent_at, reply_due) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)",
+                       (payslip_id, worker["id"], to, ngo, month, owed, message, json.dumps(attachments), voice,
+                        b.get("lang"), case_id, db.iso(sent), due))
+    return jsonify(status="waiting", raise_id=cur.lastrowid, sent_at=db.iso(sent), reply_due=due, case_id=case_id), 201
 
 
 # --- cases (caseworker) --------------------------------------------------------

@@ -341,7 +341,7 @@ def test_raise_to_director_and_to_ngo(client, t):
     assert client.post(f"/api/payslips/{p['id']}/raise", json=msg, headers=h(t["suresh"])).status_code == 403
     assert client.post(f"/api/payslips/{p['id']}/raise", json=msg, headers=h(t["manager"])).status_code == 403
     r = client.post(f"/api/payslips/{p['id']}/raise", json=msg, headers=h(t["rahim"]))
-    assert r.status_code == 201 and r.get_json()["status"] == "waiting" and r.get_json()["reply_due"] == "2026-12-16"
+    assert r.status_code == 201 and r.get_json()["status"] == "waiting" and r.get_json()["reply_due"] == "2026-12-14"   # an older phone's "director": the Site Manager's 120 h
     B = client.get("/api/team/alerts?as=boss", headers=h(t["boss"])).get_json()
     pay = next(a for a in B if a["kind"] == "pay")
     assert pay["p"]["amount"] == 360.14  # the server's amount, not the one the app sent

@@ -78,6 +78,14 @@ WORK_END_SAT = _get("WORK_END_SAT", "").strip()  # empty = the same as weekdays
 CLAIM_EMPLOYED_MONTHS = int(_get("CLAIM_EMPLOYED_MONTHS", "12"))
 CLAIM_LEFT_MONTHS = int(_get("CLAIM_LEFT_MONTHS", "6"))
 CLAIM_WARN_DAYS = int(_get("CLAIM_WARN_DAYS", "60"))
+# Pay claims (claims.py): hours the Site Supervisor, then the Site Manager, has to answer. Weekends included.
+# For a stage demo set them to a few minutes (0.05 = 3 minutes).
+CLAIM_SUPERVISOR_HOURS = float(_get("CLAIM_SUPERVISOR_HOURS", "48"))
+CLAIM_MANAGER_HOURS = float(_get("CLAIM_MANAGER_HOURS", "120"))
+# Web push (notify.py). Empty = in-app notifications only. Secrets: never commit them (make with `vapid --gen`).
+VAPID_PUBLIC_KEY = _get("VAPID_PUBLIC_KEY").strip()
+VAPID_PRIVATE_KEY = _get("VAPID_PRIVATE_KEY").strip()
+VAPID_SUBJECT = _get("VAPID_SUBJECT", "mailto:team@saksi.example").strip()
 # Overtime grace (rules.py): a day's overtime counts only when the check-out is MORE than this many minutes
 # after the designated end. An anti-abuse company policy, NOT the law (the Employment Act pays all overtime):
 # the minutes left out are still shown and sealed for a caseworker to claim. 0 = off. Default: CHECK_BUFFER_MIN.

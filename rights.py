@@ -12,16 +12,12 @@ The four translations were written by AI and still need a native speaker's check
 """
 from flask import Blueprint, render_template, request
 
+import contacts
+
 rights_bp = Blueprint("rights", __name__)
 
-CONTACTS = [
-    {"name": "Migrant Workers' Centre (MWC)", "tel": "+6565362692", "show": "6536 2692", "key": "c_mwc"},
-    {"name": "TWC2 (Transient Workers Count Too)", "wa": "6562477001", "show": "+65 6247 7001 (WhatsApp)", "key": "c_twc2"},
-    {"name": "TADM (salary claims)", "web": "https://www.tal.sg/tadm", "show": "tal.sg/tadm", "key": "c_tadm"},
-    {"name": "Ministry of Manpower (MOM)", "tel": "+6564385122", "show": "6438 5122", "key": "c_mom"},
-    {"name": "Police", "tel": "999", "show": "999", "key": "c_police"},
-    {"name": "Ambulance / Fire (SCDF)", "tel": "995", "show": "995", "key": "c_995"},
-]
+# One list for the rights page, the Hotlines tab, the evidence pack and What to do next (contacts.py).
+CONTACTS = contacts.CONTACTS
 
 T = {
     "en": {

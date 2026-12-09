@@ -17,14 +17,14 @@
   .langs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
   .langs a { padding: 4px 9px; border-radius: 14px; border: 1px solid #E3E6E4; text-decoration: none; color: #0F1A17; font-size: 13px; }
   .langs a.on { background: #0F1A17; color: #fff; }
-  .cover { display: flex; gap: 18px; justify-content: space-between; align-items: flex-start; border: 2px solid #0B6B50; border-radius: 12px; padding: 14px; }
-  .code { font-family: ui-monospace, monospace; font-size: 26px; font-weight: 700; letter-spacing: 2px; }
+  .cover { display: flex; flex-wrap: wrap; gap: 18px; justify-content: space-between; align-items: flex-start; border: 2px solid #0B6B50; border-radius: 12px; padding: 14px; }
+  .code { font-family: ui-monospace, monospace; font-size: clamp(18px, 5.5vw, 26px); word-break: break-all; font-weight: 700; letter-spacing: 2px; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   th, td { border-bottom: 1px solid #E3E6E4; padding: 5px 6px; text-align: left; vertical-align: top; }
   th { background: #F3F4F3; } td.n, th.n { text-align: right; white-space: nowrap; }
   .kv th { width: 34%; background: none; }
   .total { font-size: 22px; font-weight: 700; color: #C2362B; }
-  code { font-size: 11px; }
+  code { font-size: 11px; word-break: break-all; }
   .note { background: #FDF3DC; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin: 6px 0; }
   ol li { margin: 4px 0; }
   .bar { position: sticky; top: 0; background: #fff; padding: 8px 0; display: flex; gap: 8px; }
@@ -55,7 +55,7 @@
         <tr><th>{{ L('made_on') }}</th><td>{{ c.created_at|replace("T", " ") }} SGT</td></tr>
       </table>
     </div>
-    <div style="text-align:right">
+    <div style="text-align:right;min-width:0;flex:1 1 220px">
       <div class="muted">{{ L('code') }}</div>
       <div class="code" id="code">{{ seal.code }}</div>
       <div id="qr" aria-label="QR code" style="display:inline-block;margin:8px 0"></div>

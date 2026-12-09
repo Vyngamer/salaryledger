@@ -23,3 +23,16 @@ with the same settings on gunicorn: sample payslip read in about 3 s, Rahim owed
 5. Advanced -> Health check path `/api/health`. Deploy.
 
 A public-URL service does not redeploy on push: press "Manual Deploy -> Deploy latest commit" after pushing.
+
+## Settings added on 10 Dec (all optional; the defaults are below)
+| Key | Default | Meaning |
+|---|---|---|
+| `OT_GRACE_MIN` | 15 (= `CHECK_BUFFER_MIN`) | Overtime counts only past this many minutes after the end of the day. Policy, not law: the rest is still shown. 0 = off |
+| `CHECK_BUFFER_MIN` | 15 | Check-in this many minutes after the start is still on time; check-out this many before the end is not early |
+| `WORK_START` / `WORK_END` / `WORK_END_SAT` | 08:00 / 17:00 / empty | Company work hours when a group has none (the Site Manager sets a group's hours in Groups -> Edit) |
+| `CLAIM_EMPLOYED_MONTHS` / `CLAIM_LEFT_MONTHS` / `CLAIM_WARN_DAYS` | 12 / 6 / 60 | TADM claim time limits for the Help card |
+| `CLAIM_SUPERVISOR_HOURS` / `CLAIM_MANAGER_HOURS` | 48 / 120 | Time to answer a pay claim. On stage set them to a few minutes (0.05 = 3 min) |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | empty | Web push. Empty = in-app banner only. Make the keys once with `vapid --gen`, type them into Render's Environment page (secrets) |
+
+`requirements.txt` now has `pywebpush` (web push). Without it, or without VAPID keys, workers still see the answer
+in the app. A background thread checks pay claim deadlines every 5 minutes (one gunicorn worker, so one thread).

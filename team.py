@@ -22,6 +22,7 @@ from datetime import timedelta
 
 from flask import Blueprint, g, jsonify, request
 
+import claims
 import config
 import db
 import groups
@@ -214,6 +215,7 @@ def alert(kind, level, worker, title, sub, action, p, **extra):
 
 
 def build_alerts(conn, employer, boss, now):
+    claims.advance(conn, now)  # pay claims whose time ran out move on before the list is drawn
     today = now.date().isoformat()
     month = today[:7]
     cap = config.OT_MONTHLY_CAP
@@ -303,17 +305,27 @@ def build_alerts(conn, employer, boss, now):
                                 f"{n} co-workers confirmed", "review",
                                 {"date": d["start"][:10], "mgr": mname, "n": n},
                                 id=f"dispute-{d['id']}", shift_id=d["shift_id"], dispute_id=d["id"]))
-        # The worker chose to send these to the project director ("Raise this").
+        # Pay claims the worker sent (claims.py) now with the Site Manager, and older raises to the director.
         for r in conn.execute("SELECT r.*, w.name FROM raises r JOIN workers w ON w.id=r.worker_id "
-                              "WHERE w.employer=? AND r.to_whom='director' AND r.status='waiting' ORDER BY r.id",
-                              (employer,)).fetchall():
+                              "WHERE w.employer=? AND ((r.stage='manager') OR (r.stage IS NULL AND r.to_whom='director' "
+                              "AND r.status='waiting')) ORDER BY r.id", (employer,)).fetchall():
             if allowed is not None and r["worker_id"] not in allowed:
                 continue
             owed = f"${r['owed']:,.2f}" if r["owed"] is not None else "money"
+            left = claims.hours_left(dict(r), now) if r["stage"] else None
             out.append(alert("pay", "red", {"id": r["worker_id"], "name": r["name"]},
                              f"{first(r['name'])} says {r['month']} pay is short by {owed}",
-                             (r["message"] or "").split("\n")[0][:140], None,
-                             {"month": r["month"], "amount": r["owed"]}, id=f"pay-{r['id']}"))
+                             (r["message"] or "").split("\n")[0][:140], "claim" if r["stage"] else None,
+                             {"month": r["month"], "amount": r["owed"], "h": left}, id=f"pay-{r['id']}", raise_id=r["id"]))
+    # A pay claim waiting for this Site Supervisor (their 48 hours).
+    who = caller()
+    if who and who["kind"] == "staff" and who["row"].get("role") == "manager":
+        for r in conn.execute("SELECT r.*, w.name FROM raises r JOIN workers w ON w.id=r.worker_id "
+                              "WHERE r.stage='supervisor' AND r.supervisor_id=? ORDER BY r.supervisor_due", (who["id"],)).fetchall():
+            left = claims.hours_left(dict(r), now)
+            out.append(alert("claim", "amber", {"id": r["worker_id"], "name": r["name"]},
+                             f"{first(r['name'])}'s {r['month']} pay claim", f"{left} hours left to answer", "claim",
+                             {"month": r["month"], "h": left}, id=f"claim-{r['id']}", raise_id=r["id"]))
     hidden = {r[0] for r in conn.execute("SELECT alert_id FROM alert_dismissals WHERE staff_id=?", (staff_id(),))}
     out = [a for a in out if a["id"] not in hidden or a["kind"] == "dispute"]
     out.sort(key=lambda a: LEVEL_ORDER[a["level"]])

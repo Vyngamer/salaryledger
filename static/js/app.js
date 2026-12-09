@@ -119,7 +119,59 @@
   function setTab(name) {
     document.querySelectorAll(".tabbar a").forEach((a) => a.classList.toggle("active", a.dataset.tab === name));
     $(".tabbar").hidden = !name;
+    paintDot();
   }
+
+  // ---------- pay claim answers (claims.py notifications) ----------
+  // Checked on start and every 60 s while the app is open (worker profiles only). The last list is kept so
+  // Today shows its banner without waiting; a push notification (sw.js) brings the worker here too.
+  let NOTES = [];
+  const unread = (kind) => NOTES.filter((n) => !n.read_at && n.kind === kind);
+  const isWorkerProfile = () => { const p = store.get("profile", null); return !!p && (!p.role || p.role === "worker"); };
+  function noteBanners() {
+    const bad = unread("claim_unsuccessful"), ok = unread("claim_approved");
+    return bad.map((n) => `<button class="status-banner bad note-bn" data-go="#next/${esc(n.raise_id)}"><div class="icon">⚠</div><div style="flex:1"><b>${t("cl_banner_unsuccessful", { month: esc(monthLabel(n.month)) })}</b></div><span>›</span></button>`).join("")
+      + ok.map((n) => `<button class="status-banner ok note-bn" data-go="#claim/${esc(n.raise_id)}"><div class="icon">✓</div><div style="flex:1"><b>${t("cl_approved_banner", { month: esc(monthLabel(n.month)) })}</b></div><span>›</span></button>`).join("");
+  }
+  // Red dot on the Payslip tab while a "not approved" answer is unread.
+  function paintDot() {
+    const a = document.querySelector('.tabbar a[data-tab="payslip"]');
+    if (!a) return;
+    const on = unread("claim_unsuccessful").length > 0;
+    let dot = a.querySelector(".tab-dot");
+    if (on && !dot) { dot = document.createElement("i"); dot.className = "tab-dot"; a.appendChild(dot); }
+    if (!on && dot) dot.remove();
+  }
+  async function pollNotes() {
+    if (API.MOCK || !isWorkerProfile() || document.hidden || !navigator.onLine) return;
+    try { NOTES = await API.notifications(WORKER_ID); } catch { return; }
+    // Keep this phone's past check up to date with the claim's answer.
+    NOTES.forEach((n) => { if (n.month && payChecks()[n.month]?.raise_id === n.raise_id) saveCheck(n.month, { stage: n.stage }); });
+    const box = $("#noteBanners");
+    if (box) box.innerHTML = noteBanners();
+    paintDot();
+  }
+  let notesTimer = null;
+  function startNotes() {
+    pollNotes();
+    clearInterval(notesTimer);
+    notesTimer = setInterval(pollNotes, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) pollNotes(); });
+  }
+  // Mark the answer for this claim as seen (What to do next, or the approved screen).
+  async function markRead(raiseId) {
+    if (API.MOCK || !isWorkerProfile()) return;
+    if (!NOTES.some((n) => String(n.raise_id) === String(raiseId))) {
+      try { NOTES = await API.notifications(WORKER_ID); } catch { return; }
+    }
+    NOTES.filter((n) => String(n.raise_id) === String(raiseId) && !n.read_at).forEach((n) => {
+      n.read_at = API.now();
+      API.notificationRead(n.id).catch(() => {});
+    });
+    paintDot();
+  }
+  // The id after "#next/", "#claim/" or "#lesson?".
+  const hashId = () => decodeURIComponent((location.hash.split(/[?/]/)[1] || "").trim());
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") [...document.querySelectorAll(".sheet-bg")].pop()?.closeSheet(); });
   document.addEventListener("click", (e) => {
     const go = e.target.closest("[data-go]");
@@ -280,6 +332,7 @@
         <h1>${t(titleKey, { name: first })}</h1>
         ${biLine(titleKey, { name: first })}
       </div>
+      <div id="noteBanners" class="stack">${noteBanners()}</div>
       ${q ? `<div class="status-banner warn"><div class="icon">⏳</div><div><h3>${t("queue_title", { n: q })}</h3><p class="small">${t("queue_body")}</p></div></div>` : ""}
       ${forgot ? forgotCard(open) : open ? onShiftCard(open) : checkinCard()}
       ${restToday && !open ? restDayCard() : ""}
@@ -1360,7 +1413,7 @@
       <div class="ps-head"><h1>${t("ps_title")}</h1>${biLine("ps_title")}<p class="muted small">${t("ps_intro")}</p></div>
       <button class="ps-banner ${mine?.raised ? "sent" : ""}" id="psBanner" ${mine?.raised ? "" : "disabled"}>${ICON.cash}<div>
         <b>${mine?.raised ? t("ps_banner_sent", { month: monthOnly(month), amount: money(mine.owed) }) : mine ? t("ps_banner_done", { month: monthOnly(month) }) : td >= paidOn ? t("ps_banner_ready", { month: monthOnly(month) }) : t("ps_banner_due", { month: monthOnly(month), date: dayMon(paidOn) })}</b>
-        <div class="tiny" id="psSub">${mine?.raised ? t("ps_waiting_until", { date: dayMon(d(mine.reply_due + "T00:00")) }) : ""}</div></div></button>
+        <div class="tiny" id="psSub">${mine?.raised ? bannerSub(mine) : ""}</div></div></button>
       <div class="ps-tiles">
         <button class="ps-tile dark" data-go="#payphoto"><span class="ti">${PI.camera}</span><b>${t("ps_take")}</b><span class="tiny">${t("ps_take_sub")}</span></button>
         <button class="ps-tile" data-go="#payfile"><span class="ti">${PI.file}</span><b>${t("ps_upload")}</b><span class="tiny">${t("ps_upload_sub")}</span></button>
@@ -1392,6 +1445,16 @@
     past.querySelectorAll("[data-pm]").forEach((b) => b.onclick = () => openPastCheck(rows.find((h) => h.month === b.dataset.pm)));
   };
 
+  // Under the banner for a month that was sent: until when they have to answer, or the claim's answer.
+  function bannerSub(m) {
+    if (m.stage === "approved") return t("tm_claim_st_approved");
+    if (m.stage === "unsuccessful") return t("tm_claim_not_approved");
+    if (m.stage === "withdrawn") return t("tm_claim_st_withdrawn");
+    const due = isClaim(m) ? (m.stage === "manager" ? m.manager_due : m.supervisor_due || m.manager_due) || m.reply_due : m.reply_due;
+    if (!due) return "";
+    const dt = d(String(due).length === 10 ? due + "T00:00" : due);
+    return isNaN(dt) ? "" : t("ps_waiting_until", { date: dayMon(dt) });
+  }
   // Open a past payslip check again (Past checks on the payslip screen). The figures and the pay check are the
   // server's, as stored when the photo was read; nothing is worked out again here.
   function openPastCheck(h) {
@@ -1559,20 +1622,7 @@
       catch (e) { toast(e.code === "not_due_yet" ? t("sal_not_due", { date: dayMon(salaryDue(month)) }) : e.code === "already_received" ? t("sal_saved") : errText(e)); }
     };
     $("#salNo").onclick = () => save("not_paid");
-    $("#salGot").onclick = () => sheet(`
-      <h2>${t("sal_got")}</h2>
-      <label class="small">${t("sal_amount")}<input id="salAmt" type="number" inputmode="decimal" min="1" step="0.01" class="time-in" style="display:block;width:100%;margin:6px 0 12px"></label>
-      <label class="small">${t("sal_date")}<input id="salDate" type="date" class="time-in" style="display:block;width:100%;margin:6px 0 12px" value="${API.today()}" max="${API.today()}"></label>
-      <label class="small">${t("sal_photo")}<input id="salPic" type="file" accept="image/*,application/pdf" style="display:block;margin:6px 0 12px"></label>
-      <button class="btn primary" id="salOk">${t("sal_save")}</button>
-      <button class="btn link" id="salX">${t("cancel")}</button>`, (el, close) => {
-      $("#salX", el).onclick = close;
-      $("#salOk", el).onclick = async () => {
-        const amt = Number($("#salAmt", el).value);
-        if (!(amt > 0)) return toast(t("sal_amount"));
-        close(); await save("received", amt, $("#salDate", el).value, $("#salPic", el).files[0]);
-      };
-    });
+    $("#salGot").onclick = () => receivedSheet(month, () => API.salaryList(WORKER_ID).then(show).catch(() => {}));
   }
 
   // Show what was read: an image in a sheet, a PDF in a new tab.
@@ -1731,15 +1781,20 @@
   }
   function raiseScreen() {
     window.scrollTo(0, 0);
-    pay.to = pay.to || "director"; pay.ngo = pay.ngo || "TWC2"; pay.voice = null;
+    // First choice: a pay claim to the worker's own Site Supervisor (48 hours, then the Site Manager). A worker with
+    // no Site Supervisor still sends to "supervisor": the server starts the claim at the Site Manager.
+    if (pay.to !== "caseworker") pay.to = "supervisor";
+    pay.ngo = pay.ngo || "TWC2"; pay.voice = null;
     $("#topbar").hidden = false; setTab(null);
     setTop({ title: t("ps_raise"), back: showResult, sub: l2("ps_raise") });
     const msg = raiseMessage(), r = pay.check.record || {};
+    const sup = worker?.group?.supervisor || null;
     const opt = (k, ic, title, sub) => `<button class="ps-opt ${pay.to === k ? "on" : ""}" data-to="${k}"><span class="oi">${ic}</span><span style="flex:1"><b>${title}</b><span class="tiny">${sub}</span></span><span class="radio"></span></button>`;
     main.innerHTML = `
       <p class="small muted">${t("ps_who")}</p>
       <div class="stack" id="opts">
-        ${opt("director", PI.people, t("ps_to_director"), t("ps_to_director_sub"))}
+        ${sup ? opt("supervisor", PI.people, t("cl_to_supervisor"), t("cl_to_supervisor_sub", { name: esc(sup) }))
+          : opt("supervisor", PI.people, t("ps_to_director"), t("ps_to_director_sub"))}
         ${opt("caseworker", PI.heart, t("ps_to_caseworker"), t("ps_to_caseworker_sub"))}
       </div>
       <div class="chips" id="ngo" ${pay.to === "caseworker" ? "" : "hidden"}><button class="${pay.ngo === "TWC2" ? "on" : ""}" data-ngo="TWC2">TWC2</button><button class="${pay.ngo === "MWC" ? "on" : ""}" data-ngo="MWC">MWC</button></div>
@@ -1747,14 +1802,19 @@
       <div class="card ps-msg"><b>${esc(msg.title)}</b><p class="small">${esc(msg.body)}</p>
         <div class="att"><span>${PI.clip} ${t(pay.isPdf ? "ps_att_file" : "ps_att_photo")}</span><span>${PI.clip} ${t("ps_att_shifts", { n: r.shifts ?? 0 })}</span><span>${PI.clip} ${t("ps_att_breakdown")}</span></div></div>
       <div class="card ps-voice" id="pv"></div>
+      <div class="stack" id="supExtra" ${pay.to === "supervisor" ? "" : "hidden"}>
+        ${pay.preview || pay.fileUrl || pay.file ? `<label class="check-row small"><input type="checkbox" id="sharePhoto" ${pay.sharePhoto ? "checked" : ""}> ${t("cl_include_photo")}</label>` : ""}
+        <p class="tiny lockline">${PI.lock} ${t("cl_what_they_see")}</p>
+      </div>
       <div class="ob-foot sticky"><button class="btn primary" id="send"></button></div>`;
-    const paintSend = () => ($("#send").innerHTML = `${PI.send} ${pay.to === "director" ? t("ps_send_director") : t("ps_send_ngo", { ngo: pay.ngo })}`);
+    const paintSend = () => ($("#send").innerHTML = `${PI.send} ${pay.to === "supervisor" ? t("cl_send") : t("ps_send_ngo", { ngo: pay.ngo })}`);
     paintSend();
+    $("#sharePhoto")?.addEventListener("change", (e) => { pay.sharePhoto = e.target.checked; });
     $("#opts").addEventListener("click", (e) => {
       const b = e.target.closest("[data-to]"); if (!b) return;
       pay.to = b.dataset.to;
       document.querySelectorAll("#opts .ps-opt").forEach((o) => o.classList.toggle("on", o === b));
-      $("#ngo").hidden = pay.to !== "caseworker"; paintSend();
+      $("#ngo").hidden = pay.to !== "caseworker"; $("#supExtra").hidden = pay.to !== "supervisor"; paintSend();
     });
     $("#ngo").addEventListener("click", (e) => {
       const b = e.target.closest("[data-ngo]"); if (!b) return;
@@ -1781,20 +1841,80 @@
     $("#send").onclick = async () => {
       if (rec) { pay.voice = await rec.stop(); rec = null; }
       $("#send").innerHTML = `<div class="spinner"></div>`;
-      const data = { to: pay.to, ngo: pay.to === "caseworker" ? pay.ngo : null, month: pay.month, owed: Number(pay.check.owed), message: `${msg.title}\n${msg.body}`, attachments: ["payslip", "shifts", "breakdown"], lang: LANG };
+      const claim = pay.to === "supervisor";
+      const data = { to: pay.to, ngo: claim ? null : pay.ngo, month: pay.month, owed: Number(pay.check.owed), message: `${msg.title}\n${msg.body}`,
+        attachments: ["payslip", "shifts", "breakdown"], lang: LANG, share_photo: claim && !!$("#sharePhoto")?.checked };
       try {
         const res = await API.raise(pay.res.payslip_id, data, pay.voice?.blob || null);
-        const done = { raised: pay.to, ngo: data.ngo, sent_at: res.sent_at || API.now(), reply_due: res.reply_due || null, status: "short", owed: data.owed };
+        const done = claim
+          ? { raised: "supervisor", ngo: null, raise_id: res.raise_id ?? null, sent_at: res.sent_at || API.now(), reply_due: res.reply_due || null,
+            supervisor_due: res.supervisor_due || null, manager_due: res.manager_due || null, stage: res.stage || "supervisor", status: "short", owed: data.owed }
+          : { raised: pay.to, ngo: data.ngo, sent_at: res.sent_at || API.now(), reply_due: res.reply_due || null, status: "short", owed: data.owed };
         saveCheck(pay.month, done);
         sentScreen({ month: pay.month, ...done });
-      } catch (e) { toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); paintSend(); }
+        if (claim) askNotify();
+      } catch (e) {
+        // A claim for this payslip is already waiting for an answer: show that one.
+        if (e.code === "claim_open") {
+          const mine = payChecks()[pay.month] || {};
+          return sentScreen({ month: pay.month, owed: data.owed, ...mine, raised: "supervisor" });
+        }
+        toast(e.code === "offline" ? t("ob_need_internet") : errText(e)); paintSend();
+      }
     };
   }
 
+  // After a pay claim is sent: may Saksi tell the worker the answer with a notification (web push, notify.py)?
+  // Asked only after the claim, and the phone's own permission prompt only comes after "Turn on".
+  const pushReady = () => "Notification" in window && "serviceWorker" in navigator && "PushManager" in window && window.isSecureContext;
+  function notifyOff() {
+    if (store.get("notifyOffShown", false)) return;
+    store.set("notifyOffShown", true);
+    toast(t("cl_notify_off"), 4000);
+  }
+  function urlBase64ToUint8Array(b64) {
+    const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  }
+  async function askNotify() {
+    if (API.MOCK) return;
+    if (!pushReady()) return notifyOff();
+    if (Notification.permission === "denied") return notifyOff();
+    // Already on for this phone: nothing to ask.
+    if (Notification.permission === "granted") {
+      const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+      if (await reg?.pushManager.getSubscription().catch(() => null)) return;
+    }
+    const keyP = API.pushKey().catch(() => null); // fetched now, so the permission prompt still follows the tap
+    sheet(`<h2>${t("cl_notify_q")}</h2>
+      <button class="btn primary" id="nYes">${t("cl_notify_yes")}</button>
+      <button class="btn link" id="nNo">${t("cl_notify_no")}</button>`, (el, close) => {
+      $("#nNo", el).onclick = () => { close(); notifyOff(); };
+      $("#nYes", el).onclick = async () => {
+        close();
+        try {
+          const perm = await Notification.requestPermission();
+          const k = await keyP;
+          if (perm !== "granted" || !k?.enabled || !k.key) return notifyOff();
+          const reg = await navigator.serviceWorker.ready;
+          const sub = (await reg.pushManager.getSubscription())
+            || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(k.key) });
+          await API.pushSubscribe(sub.toJSON());
+        } catch { notifyOff(); }
+      };
+    });
+  }
+
   // P7: Sent, with what happens next.
+  // A pay claim to the company (claims.py), not a case shared with a caseworker or an old raise to the director.
+  const isClaim = (s) => s.raised === "supervisor" || (!!s.raise_id && s.raised !== "caseworker" && s.raised !== "director");
+  const CLOSED = ["approved", "unsuccessful", "withdrawn"];
+  const whenTxt = (iso) => `${fmtDate(d(iso), { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(iso)}`;
   function sentScreen(s) {
     window.scrollTo(0, 0);
     $("#topbar").hidden = true; setTab(null);
+    if (isClaim(s)) return claimStatus(s);
     const dir = s.raised === "director";
     const sent = d(s.sent_at), when = `${fmtDate(sent, { weekday: "short", day: "numeric", month: "short" }).replace(",", "")}, ${time(s.sent_at)}`;
     main.innerHTML = `
@@ -1810,6 +1930,171 @@
       <p class="tiny lockline">${PI.lock} ${t("ps_stays")}</p>
       <div class="ob-foot sticky"><button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button></div>`;
   }
+
+  // P7 for a pay claim: where it is now (Sent -> Site Supervisor -> Site Manager -> Answer). Drawn first from
+  // what this phone kept, then again from the server (GET /api/claims/<id>).
+  function claimStatus(s) {
+    const still = here();
+    paintClaim(s);
+    if (!s.raise_id || API.MOCK) return;
+    API.claim(s.raise_id).then((c) => {
+      if (!still()) return;
+      if (c.month) saveCheck(c.month, { stage: c.stage, raise_id: c.id, supervisor_due: c.supervisor_due, manager_due: c.manager_due });
+      paintClaim({ ...s, ...c, raise_id: c.id, owed: c.owed ?? s.owed });
+    }).catch(() => {});
+  }
+  function paintClaim(c) {
+    const stage = c.stage || "supervisor", closed = CLOSED.includes(stage), id = c.raise_id ?? c.id;
+    // No Site Supervisor: the claim started with the Site Manager, so that step is left out.
+    const hadSup = !!(c.supervisor || c.supervisor_due);
+    const mgrUntil = c.manager_due || (c.supervisor_due ? new Date(d(c.supervisor_due).getTime() + 120 * 3.6e6) : null);
+    const cls = (done, now) => (done ? "done" : now ? "now" : "");
+    const step = (k, sub, klass) => `<div class="tl ${klass}"><span class="dot"></span><div><b>${k}</b>${sub ? `<div class="tiny">${sub}</div>` : ""}</div></div>`;
+    const amount = money(c.owed ?? 0), month = esc(monthLabel(c.month));
+    const answer = stage === "approved" ? t("cl_approved", { name: esc(c.decided_by || t("role_boss")), date: esc(c.pay_by ? dayLong(c.pay_by) : "—") })
+      : stage === "unsuccessful" ? t("nx_not_approved", { month, amount }) : stage === "withdrawn" ? t("tm_claim_st_withdrawn") : t("ps_tl_decision_sub");
+    const head = stage === "approved" ? `<span class="res-ic ok big">✓</span><div><h1>${answer}</h1>`
+      : stage === "unsuccessful" ? `<span class="res-ic bad big">${PI.alert}</span><div><h1>${answer}</h1>`
+      : `<span class="res-ic ok big">${PI.send}</span><div><h1>${stage === "withdrawn" ? t("tm_claim_st_withdrawn") : t("cl_sent_title")}</h1>`;
+    main.innerHTML = `
+      ${head}
+        <p class="muted small">${month} · ${t("ps_tag_short", { amount })}</p></div>
+      <div class="card ps-time">
+        ${step(t("ps_tl_sent"), c.sent_at ? esc(whenTxt(c.sent_at)) : "", "done")}
+        ${hadSup ? step(t("cl_tl_supervisor", { when: c.supervisor_due ? esc(whenTxt(c.supervisor_due)) : "—" }), esc(c.supervisor?.name || worker?.group?.supervisor || ""), cls(stage !== "supervisor", stage === "supervisor")) : ""}
+        ${step(t("cl_tl_manager", { when: mgrUntil ? esc(whenTxt(mgrUntil)) : "—" }), "", cls(closed, stage === "manager"))}
+        ${step(t("cl_tl_answer"), closed ? answer : "", cls(closed, false))}
+      </div>
+      ${stage === "unsuccessful" && c.reason === "rejected" && c.decision_note ? `<div class="ps-note">${t("nx_reason", { note: esc(c.decision_note) })}</div>` : ""}
+      ${stage === "unsuccessful" && c.reason === "timeout" ? `<div class="ps-note">${t("nx_no_answer")}</div>` : ""}
+      <p class="tiny lockline">${PI.lock} ${t("cl_what_they_see")}</p>
+      <div class="ob-foot sticky stack">
+        ${stage === "approved" ? `<button class="btn primary" id="clGot">${t("cl_log_received")}</button><button class="btn white" data-go="#payslip">${t("done")}</button>`
+          : stage === "unsuccessful" && id != null ? `<button class="btn primary" data-go="#next/${esc(id)}">${t("nx_title")} →</button><button class="btn white" data-go="#payslip">${t("done")}</button>`
+          : `<button class="btn primary" data-go="#payslip">${withL2(t("done"), "done")}</button>`}
+      </div>`;
+    $("#clGot")?.addEventListener("click", () => receivedSheet(c.month));
+  }
+
+  // "I got the money" for a month: the same form as the salary log (salary.py).
+  function receivedSheet(month, after) {
+    sheet(`
+      <h2>${t("sal_got")}</h2>
+      <label class="small">${t("sal_amount")}<input id="salAmt" type="number" inputmode="decimal" min="1" step="0.01" class="time-in" style="display:block;width:100%;margin:6px 0 12px"></label>
+      <label class="small">${t("sal_date")}<input id="salDate" type="date" class="time-in" style="display:block;width:100%;margin:6px 0 12px" value="${API.today()}" max="${API.today()}"></label>
+      <label class="small">${t("sal_photo")}<input id="salPic" type="file" accept="image/*,application/pdf" style="display:block;margin:6px 0 12px"></label>
+      <button class="btn primary" id="salOk">${t("sal_save")}</button>
+      <button class="btn link" id="salX">${t("cancel")}</button>`, (el, close) => {
+      $("#salX", el).onclick = close;
+      $("#salOk", el).onclick = async () => {
+        const amt = Number($("#salAmt", el).value);
+        if (!(amt > 0)) return toast(t("sal_amount"));
+        const date = $("#salDate", el).value, photo = $("#salPic", el).files[0];
+        close();
+        try { await API.salaryLog(WORKER_ID, month, "received", amt, date, photo); toast(t("sal_saved")); }
+        catch (e) { toast(e.code === "not_due_yet" ? t("sal_not_due", { date: dayMon(salaryDue(month)) }) : e.code === "already_received" ? t("sal_saved") : errText(e)); }
+        after?.();
+      };
+    });
+  }
+
+  // #claim/<id> (a push notification or the green banner): the claim's answer, or where it is now.
+  screens.claim = async () => {
+    $("#topbar").hidden = true; setTab(null);
+    const id = hashId(), still = here();
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    markRead(id);
+    const local = Object.entries(payChecks()).map(([m, c]) => ({ month: m, ...c })).find((c) => String(c.raise_id) === String(id));
+    let c = null;
+    try { c = await API.claim(id); } catch (e) { if (!local) { if (still()) claimFail(e); return; } }
+    if (!still()) return;
+    if (c?.month) saveCheck(c.month, { stage: c.stage, raise_id: c.id });
+    paintClaim(c ? { ...(local || {}), ...c, raise_id: c.id } : local);
+  };
+  function claimFail(e) {
+    main.innerHTML = `<div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("error_generic")}</h2>${API.SOURCE !== "mock" && e?.message ? `<p class="small">${esc(e.message)}</p>` : ""}</div></div>
+      <button class="btn primary" id="clRetry">${t("try_again")}</button>
+      <button class="btn link" data-go="#home">${t("back")}</button>`;
+    $("#clRetry").onclick = route;
+  }
+
+  // #next/<id>: the company did not approve the pay claim (or did not answer in time). File at TADM, bring the
+  // evidence pack, and free help from MWC or TWC2.
+  const TADM_FORM = "https://www.tal.sg/tadm/eServices/Employees-file-employment-claim";
+  const safeUrl = (u, def) => (typeof u === "string" && /^https:\/\//.test(u) ? u : def);
+  screens.next = async () => {
+    $("#topbar").hidden = false; setTab(null);
+    setTop({ title: t("nx_title"), back: "#home" });
+    const id = hashId(), still = here();
+    main.innerHTML = `<div class="card"><div class="spinner dark"></div></div>`;
+    await markRead(id);
+    if (!still()) return;
+    const [c, dl, hc] = await Promise.all([
+      API.claim(id).catch(() => null), API.claimDeadline(WORKER_ID).catch(() => null), API.helpContacts().catch(() => null)]);
+    if (!still()) return;
+    if (hc?.contacts?.length) store.set("contacts", hc);
+    const n = NOTES.find((x) => String(x.raise_id) === String(id));
+    const local = Object.entries(payChecks()).map(([m, x]) => ({ month: m, ...x })).find((x) => String(x.raise_id) === String(id));
+    const info = c || n || local;
+    if (!info) return claimFail(null);
+    const month = esc(monthLabel(info.month)), amount = money(info.owed ?? 0);
+    const tadm = safeUrl((hc || store.get("contacts", null))?.tadm_claim_form, TADM_FORM);
+    const left = !dl?.deadline ? "" : dl.passed ? t("dl_passed", { month: esc(monthLabel(dl.month)) })
+      : dl.unit === "days" ? t("dl_left_days", { n: dl.days_left }) : t("dl_left", { n: dl.months_left });
+    const wa = `https://wa.me/6562477001?text=${encodeURIComponent(t("nx_wa_text", { month: monthLabel(info.month), amount }))}`;
+    main.innerHTML = `
+      <div class="status-banner bad"><div class="icon">⚠</div><div><h2>${t("nx_not_approved", { month, amount })}</h2>
+        ${info.reason === "rejected" && info.decision_note ? `<p class="small">${t("nx_reason", { note: esc(info.decision_note) })}</p>` : ""}
+        ${info.reason === "timeout" ? `<p class="small">${t("nx_no_answer")}</p>` : ""}</div></div>
+      <div class="card stack nx-card"><span class="nx-n">1</span><h3>${t("nx_file_tadm")}</h3>
+        <p class="small">${t("nx_file_tadm_body")}</p>
+        ${left ? `<p class="small"><b>⏳ ${left}</b></p>` : ""}
+        <a class="btn primary" href="${esc(tadm)}" target="_blank" rel="noopener">${t("nx_open_tadm")} ↗</a></div>
+      <div class="card stack nx-card"><span class="nx-n">2</span><h3>${t("nx_bring_pack")}</h3>
+        ${packButton()}</div>
+      <div class="card stack nx-card"><span class="nx-n">3</span><h3>${t("nx_free_help")}</h3>
+        <a class="btn white" href="tel:+6565362692">📞 ${t("hl_call", { name: "MWC" })}</a>
+        <a class="btn white" href="${esc(wa)}" target="_blank" rel="noopener">💬 ${t("hl_whatsapp", { name: "TWC2" })}</a>
+        <a class="btn link" href="#hotlines">${t("nx_see_hotlines")} →</a></div>`;
+    bindPack();
+  };
+
+  // ---------- Hotlines tab: free help numbers (contacts.py), kept on the phone for when there is no internet ----------
+  const HOTLINES_OFFLINE = { checked: "2026-12-09", contacts: [
+    { id: "mwc", name: "Migrant Workers' Centre (MWC)", short: "MWC", tel: "+6565362692", show: "6536 2692", hours: "hl_mwc_hours", kind: "help" },
+    { id: "twc2", name: "TWC2 (Transient Workers Count Too)", short: "TWC2", wa: "6562477001", show: "+65 6247 7001 (WhatsApp)", hours: "hl_twc2_hours", kind: "help" },
+    { id: "police", name: "Police", short: "999", tel: "999", show: "999", hours: "hl_emergency", kind: "emergency" },
+    { id: "scdf", name: "Ambulance / Fire (SCDF)", short: "995", tel: "995", show: "995", hours: "hl_emergency", kind: "emergency" }] };
+  function hotlineCard(c) {
+    const name = esc(c.short || c.name);
+    const btn = c.tel ? `<a class="btn primary" href="tel:${esc(String(c.tel).replace(/[^\d+]/g, ""))}">📞 ${t("hl_call", { name })}</a>`
+      : c.wa ? `<a class="btn primary" href="https://wa.me/${esc(String(c.wa).replace(/\D/g, ""))}" target="_blank" rel="noopener">💬 ${t("hl_whatsapp", { name })}</a>`
+      : c.web && safeUrl(c.web) ? `<a class="btn white" href="${esc(c.web)}" target="_blank" rel="noopener">${t("hl_open_site")} ↗</a>` : "";
+    const line = [c.hours && t(c.hours) !== c.hours ? t(c.hours) : "", c.show || ""].filter(Boolean).map(esc).join(" · ");
+    return `<div class="card stack hl-card"><div><b>${esc(c.name)}</b>${line ? `<div class="tiny">${line}</div>` : ""}</div>${btn}</div>`;
+  }
+  function paintHotlines(H) {
+    const list = H.contacts || [];
+    const help = list.filter((c) => c.kind !== "emergency"), sos = list.filter((c) => c.kind === "emergency");
+    main.innerHTML = `
+      <div><h1>${t("hl_title")}</h1></div>
+      ${help.map(hotlineCard).join("")}
+      ${sos.length ? `<h3>${t("hl_emergency")}</h3>${sos.map(hotlineCard).join("")}` : ""}
+      <a class="btn ghost" href="/rights?lang=${encodeURIComponent(LANG)}">⚖️ ${t("menu_rights")}</a>
+      ${H.checked ? `<p class="tiny muted">${t("hl_src", { date: esc(dayLong(H.checked)) })}</p>` : ""}`;
+  }
+  screens.hotlines = async () => {
+    $("#topbar").hidden = true; setTab("hotlines");
+    const still = here();
+    const kept = store.get("contacts", null);
+    paintHotlines(kept?.contacts?.length ? kept : HOTLINES_OFFLINE);
+    try {
+      const fresh = await API.helpContacts();
+      if (!fresh?.contacts?.length) return;
+      store.set("contacts", fresh);
+      if (still()) paintHotlines(fresh);
+    } catch { /* offline: the saved list stays */ }
+  };
 
   // Time left to file a salary claim at TADM (deadline.py): the oldest month still owed counts. Amber when
   // close (CLAIM_WARN_DAYS), red when passed.
@@ -2041,7 +2326,8 @@
     if (store.get("profile").pin_hash && !sessionStorage.getItem("saksi.unlocked")) { Onboarding.lock(); return; }
     $("#topbar").hidden = false;
     renderAppbar();
-    const name = (location.hash || "#home").slice(1).split("?")[0];
+    // "#lesson?3", "#next/12", "#claim/12": the screen name is cut at the first "?" or "/" (hashId() reads the rest).
+    const name = (location.hash || "#home").slice(1).split(/[?/]/)[0];
     if (Team.route(name)) { window.scrollTo(0, 0); return; } // manager / project director screens
     (screens[name] || screens.home)();
     window.scrollTo(0, 0);
@@ -2104,7 +2390,15 @@
     renderOffline();
     route();
     flushQueue();
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+      // A tapped push notification on a phone whose browser cannot move the open window itself (sw.js).
+      navigator.serviceWorker.addEventListener("message", (e) => {
+        const go = e.data?.go;
+        if (typeof go === "string" && go.startsWith(location.origin + "/")) location.href = go;
+      });
+    }
+    startNotes();
   }
   boot();
 })();

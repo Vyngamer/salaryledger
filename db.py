@@ -236,7 +236,7 @@ CREATE TABLE IF NOT EXISTS raises (
     id           INTEGER PRIMARY KEY,
     payslip_id   INTEGER NOT NULL REFERENCES payslips(id),
     worker_id    INTEGER NOT NULL REFERENCES workers(id),
-    to_whom      TEXT NOT NULL CHECK (to_whom IN ('director','caseworker')),
+    to_whom      TEXT NOT NULL CHECK (to_whom IN ('director','caseworker','supervisor')),
     ngo          TEXT,
     month        TEXT,
     owed         REAL,
@@ -282,6 +282,26 @@ CREATE TABLE IF NOT EXISTS safety_passes (
     total      INTEGER NOT NULL,
     passed_at  TEXT NOT NULL,
     UNIQUE (worker_id, lesson)
+);
+
+-- claims.py / notify.py: what the worker is told about a pay claim (in the app, and by web push where allowed).
+CREATE TABLE IF NOT EXISTS notifications (
+    id          INTEGER PRIMARY KEY,
+    worker_id   INTEGER NOT NULL REFERENCES workers(id),
+    kind        TEXT NOT NULL,          -- claim_unsuccessful | claim_approved
+    raise_id    INTEGER,
+    created_at  TEXT NOT NULL,
+    read_at     TEXT,
+    pushed_at   TEXT,
+    UNIQUE (raise_id, kind)
+);
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id          INTEGER PRIMARY KEY,
+    worker_id   INTEGER NOT NULL REFERENCES workers(id),
+    endpoint    TEXT NOT NULL UNIQUE,
+    p256dh      TEXT,
+    auth        TEXT,
+    created_at  TEXT NOT NULL
 );
 
 -- proof.py: case seals (verify page), daily anchors of every chain head, case access log.
@@ -380,6 +400,20 @@ SHIFT_COLUMNS = {
     "sched_start": "TEXT",       # HH:MM work start that applied at check-in (sealed when set)
     "sched_end": "TEXT",         # HH:MM work end that applied at check-in (sealed when set)
 }
+# Pay claims (claims.py): a payslip "raise" goes to the Site Supervisor (48 h), then the Site Manager (120 h).
+RAISE_COLUMNS = {
+    "stage": "TEXT",             # supervisor -> manager -> approved | unsuccessful (or withdrawn); NULL = old raise
+    "supervisor_id": "INTEGER",  # the worker's Site Supervisor when sent (NULL: starts with the Site Manager)
+    "supervisor_due": "TEXT",
+    "escalated_at": "TEXT",
+    "manager_due": "TEXT",
+    "decided_at": "TEXT",
+    "decided_by": "INTEGER",     # staff id who approved / did not approve; NULL when the time ran out
+    "decision_note": "TEXT",     # the reason given (shown to the worker)
+    "reason": "TEXT",            # unsuccessful because: timeout | rejected | not_paid
+    "pay_by": "TEXT",            # date the company promised to pay by (approved)
+    "share_photo": "INTEGER",    # 1 = the worker included the payslip photo
+}
 # Work hours per group (the Site Manager sets them; empty = the company default in config.py).
 GROUP_COLUMNS = {
     "work_start": "TEXT",        # HH:MM, 24 h
@@ -410,7 +444,26 @@ def init_db(conn: sqlite3.Connection) -> None:
     migrate(conn)
 
 
+def _rebuild_raises(conn):
+    """Older databases: raises.to_whom only allowed director / caseworker. SQLite cannot change a CHECK, so copy
+    the rows into a table made from SCHEMA (which allows supervisor too)."""
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='raises'").fetchone()
+    if row is None or "'supervisor'" in (row[0] or ""):
+        return
+    create = SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS raises ("):]
+    create = create[:create.index(");") + 2].replace("IF NOT EXISTS raises (", "raises_new (")
+    old_cols = [r["name"] for r in conn.execute("PRAGMA table_info(raises)")]
+    conn.execute("DROP TABLE IF EXISTS raises_new")
+    conn.execute(create)
+    new_cols = {r["name"] for r in conn.execute("PRAGMA table_info(raises_new)")}
+    cols = ", ".join(c for c in old_cols if c in new_cols)
+    conn.execute(f"INSERT INTO raises_new ({cols}) SELECT {cols} FROM raises")
+    conn.execute("DROP TABLE raises")
+    conn.execute("ALTER TABLE raises_new RENAME TO raises")
+
+
 def migrate(conn: sqlite3.Connection) -> None:
+    _rebuild_raises(conn)
     have = {r["name"] for r in conn.execute("PRAGMA table_info(workers)")}
     for col, kind in WORKER_COLUMNS.items():
         if col not in have:
@@ -422,7 +475,8 @@ def migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE staff ADD COLUMN {col} {kind}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_staff_username ON staff(username)")
     for table, cols in (("shifts", SHIFT_COLUMNS), ("disputes", DISPUTE_COLUMNS), ("sites", SITE_COLUMNS),
-                        ("confirmations", CONFIRMATION_COLUMNS), ("work_groups", GROUP_COLUMNS)):
+                        ("confirmations", CONFIRMATION_COLUMNS), ("work_groups", GROUP_COLUMNS),
+                        ("raises", RAISE_COLUMNS)):
         have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
         for col, kind in cols.items():
             if col not in have:
@@ -430,7 +484,7 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 
 def drop_all(conn: sqlite3.Connection) -> None:
-    for t in ("safety_passes", "salary_events", "case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "work_groups", "site_workers", "sites", "staff_list", "companies",
+    for t in ("push_subscriptions", "notifications", "safety_passes", "salary_events", "case_access", "case_seals", "anchors", "raises", "alert_dismissals", "day_passes", "work_groups", "site_workers", "sites", "staff_list", "companies",
               "login_attempts", "staff_tokens", "auth_tokens", "verify_tokens", "sms_codes", "meta", "cases", "payslips", "disputes", "confirmations", "shifts", "staff", "workers"):
         conn.execute(f"DROP TABLE IF EXISTS {t}")
 

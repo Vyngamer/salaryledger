@@ -37,6 +37,7 @@ PUBLIC = {
     "proof.verify_form", "proof.verify_page", "proof.verify_api", "proof.verify_timestamp",
     "rights.rights",                                                 # rights + help numbers, no sign-in   # public: anyone with the printed code
     "laws.laws",                                                     # Singapore laws for daily life, no sign-in
+    "contacts.help_contacts", "claims.push_key",                     # hotlines; the web push public key
 }
 EMPLOYER_ROLES = ("manager", "director")
 
@@ -166,6 +167,24 @@ def director_of_dispute(conn, who):
     return employer_staff(conn, who, owner, "director") if owner is not None else is_staff(who, "director")
 
 
+def claim_reader(conn, who, raise_id, answer=False):
+    """A pay claim (claims.py): the worker it belongs to (not to answer it), the Site Supervisor named on it,
+    or the Site Manager of the worker's employer. Unknown id: let the route answer 404."""
+    r = conn.execute("SELECT worker_id, supervisor_id FROM raises WHERE id=?", (raise_id,)).fetchone()
+    if r is None:
+        return True
+    if is_worker(who, r["worker_id"]):
+        return not answer
+    if is_staff(who, "manager"):
+        return r["supervisor_id"] is not None and who["id"] == r["supervisor_id"] and employer_of(conn, r["worker_id"]) == who["row"].get("org")
+    return employer_staff(conn, who, r["worker_id"], "director")
+
+
+def notification_owner(conn, who, nid):
+    r = conn.execute("SELECT worker_id FROM notifications WHERE id=?", (nid,)).fetchone()
+    return r is None or is_worker(who, r["worker_id"])
+
+
 def view(name):
     return (request.view_args or {}).get(name)
 
@@ -242,6 +261,15 @@ RULES = {
     # the evidence pack (evidence_pack.py): the worker's own sealed file; staff and caseworkers never open it here
     "pack.make_pack": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
     "pack.pack_page": lambda c, w: is_worker(w) and case_reader(c, w, view("pack_id")),
+    # pay claims (claims.py): the worker, the Site Supervisor named on the claim, the Site Manager
+    "claims.list_claims": lambda c, w: is_staff(w, *EMPLOYER_ROLES),
+    "claims.claim_detail": lambda c, w: claim_reader(c, w, view("raise_id")),
+    "claims.answer": lambda c, w: is_staff(w, *EMPLOYER_ROLES) and claim_reader(c, w, view("raise_id"), answer=True),
+    "claims.withdraw": lambda c, w: is_worker(w) and claim_reader(c, w, view("raise_id")),
+    "claims.notifications": lambda c, w: is_worker(w) and owner_only(c, w, view("worker_id")),
+    "claims.read_notification": lambda c, w: is_worker(w) and notification_owner(c, w, view("notification_id")),
+    "claims.push_subscribe": lambda c, w: is_worker(w),
+    "claims.push_unsubscribe": lambda c, w: is_worker(w),
     # safety lessons (safety.py): the lessons are for anyone signed in; a worker's progress is theirs, their
     # Site Manager's and their own group's Site Supervisor's; only the worker answers the quiz
     "safety.lessons": lambda c, w: True,

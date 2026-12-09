@@ -517,9 +517,18 @@ window.Onboarding = (function () {
     }
   }
 
+  // One run at a time: nothing shows on screen until Face ID / Touch ID asks, so a second tap on Continue
+  // started a second passkey prompt, and the one that lost reported "didn't work" (and wiped the first).
+  let pinBusy = false;
   async function pinDone(mode, pin) {
+    if (pinBusy) return;
+    pinBusy = true;
+    try { await pinDoneOnce(mode, pin); } finally { pinBusy = false; }
+  }
+  async function pinDoneOnce(mode, pin) {
     const { store, toast, errText, $ } = S();
     const d = draft.get();
+    if ($("#go")) $("#go").innerHTML = `<div class="spinner"></div>`;
     if (mode === "reset") {
       const p = store.get("profile");
       const isStaff = p.role && p.role !== "worker";
@@ -540,8 +549,8 @@ window.Onboarding = (function () {
     draft.set({ pin_hash: await hashPin(pinSalt(d), pin) });
     if (d.bio !== false && await bioAvailable()) {
       const id = await bioEnrol(d.me?.name || d.name || "Saksi");
-      draft.set({ bio_id: id });
-      if (!id) toast(S().t("ob_bio_failed", { m: bioName() }), 3500);
+      if (id) draft.set({ bio_id: id });
+      else toast(S().t("ob_bio_failed", { m: bioName() }), 3500);
     }
     if (mode === "login") return finish(pin);
     if (mode === "team") return teamDone(d.team_r || {});
@@ -625,7 +634,15 @@ window.Onboarding = (function () {
       ${p.bio_id ? `<button class="btn white" id="bioGo">${bioIcon()} ${t("ob_bio_unlock", { m: bioName() })}</button>` : ""}
       <button class="link-btn u center" id="forgot">${t("ob_forgot_pin")}</button>`);
     const unlock = () => { store.set("pinFails", 0); sessionStorage.setItem("saksi.unlocked", "1"); S().route(); };
-    $("#bioGo")?.addEventListener("click", async () => { if (await bioCheck(p.bio_id)) unlock(); else S().toast(t("ob_bio_failed", { m: bioName() }), 3000); });
+    let bioBusy = false; // a second tap while Face ID is open made a second check that failed after the first unlocked
+    $("#bioGo")?.addEventListener("click", async () => {
+      if (bioBusy) return;
+      bioBusy = true;
+      const ok = await bioCheck(p.bio_id);
+      bioBusy = false;
+      if (sessionStorage.getItem("saksi.unlocked")) return; // already open (PIN typed meanwhile)
+      if (ok) unlock(); else S().toast(t("ob_bio_failed", { m: bioName() }), 3000);
+    });
     const pad = keypad(async (k) => {
       if ($("#dots .bad")) { pin = ""; $("#msg").innerHTML = ""; }
       if (k === "del") pin = pin.slice(0, -1); else if (pin.length < 4) pin += k;

@@ -28,3 +28,13 @@ services:
         value: "35"
       - key: AI_BUDGET
         value: "60"
+      # Pay claims: 48 h for the Site Supervisor, then 120 h for the Site Manager (shorter on stage if needed).
+      - key: CLAIM_SUPERVISOR_HOURS
+        value: "48"
+      - key: CLAIM_MANAGER_HOURS
+        value: "120"
+      # Web push keys (optional): set in Render's dashboard, never here.
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false

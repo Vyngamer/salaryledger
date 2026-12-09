@@ -179,6 +179,15 @@ Example shift:
 - **Past payslip checks** open again from the Payslip screen (the server's stored figures and check; nothing is recomputed).
 - Translations for bn, ta, my, zh were written by AI and need a native speaker's check.
 
+## Spec features (10 Dec): grace, work hours, evidence pack, deadline, pay claims, hotlines
+
+- **Overtime grace** (`rules.py`, engine `rules-v3`, `OT_GRACE_MIN`): a day's overtime counts only when the check-out is more than 15 minutes after the designated end (sealed `sched_end`, else check-in + 8 h + break). Shorter overtime is flagged `ot_within_grace` with minutes and value, never added to owed (the law pays all overtime). Weekly overtime untouched; Rahim's totals unchanged.
+- **Work hours per group** (`groups.py`): `PUT /api/team/groups/{id}` takes `work_start`, `work_end`, `work_end_sat` (HH:MM, "" = company default). Check-in seals `sched_start` / `sched_end` on the shift (`db.SEALED_IF_SET`). Shifts, `/api/team/live` and the timesheet carry `late_min` / `early_min` (15-minute buffer); new grey alert `late`; `GET /api/workers/{id}` has `schedule`. Labels only: pay is never docked.
+- **Evidence pack** (`evidence_pack.py`): `POST /api/workers/{id}/evidence-pack` -> `{pack_id, code, url}`; `GET /api/evidence-packs/{id}/page?lang=&print=1&token=`. A sealed case with ngo `SELF`, status `pack`, never listed for an NGO; `/verify` says "Evidence pack kept by the worker".
+- **Claim deadline** (`deadline.py`): `GET /api/workers/{id}/claim-deadline`, `POST /api/workers/{id}/left-job {left_on}`; also in `case-summary`.
+- **Pay claims** (`claims.py`, `notify.py`): `POST /api/payslips/{id}/raise {to: "supervisor"}` -> Site Supervisor 48 h -> Site Manager 120 h -> unsuccessful (notification + web push). `GET /api/claims`, `GET /api/claims/{id}`, `POST /api/claims/{id}/answer {decision, pay_by, note}`, `POST /api/claims/{id}/withdraw`, `GET /api/workers/{id}/notifications`, `POST /api/notifications/{id}/read`, `GET /api/push/key`, `POST /api/push/subscribe|unsubscribe`. Staff see only that month's check, without basic salary or rates.
+- **Hotlines** (`contacts.py`): `GET /api/help/contacts` (public), one list used by the Hotlines tab, `/rights`, the evidence pack and What to do next.
+
 ## Demo laptop and HTTPS (Day 3)
 
 Run Flask on the same laptop as Ollama (`SAKSI_URL=http://localhost:11434/v1/chat/completions`) and tunnel to it so the phone gets HTTPS (needed for camera and location):

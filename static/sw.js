@@ -1,6 +1,6 @@
 // Saksi service worker: caches the app shell so it opens without internet.
 // API calls always go to the network; offline check-ins are queued by app.js.
-const CACHE = "saksi-v51";
+const CACHE = "saksi-v57";
 const SHELL = [
   "/", "/static/css/app.css", "/static/vendor/leaflet/leaflet.css", "/static/vendor/leaflet/leaflet.js", "/static/js/map.js", "/static/js/api.js", "/static/js/app.js", "/static/js/onboarding.js", "/static/js/team.js", "/static/i18n/bn.json", "/static/i18n/ta.json", "/static/i18n/my.json", "/static/i18n/zh.json",
   "/static/i18n/en.json", "/static/fonts/fonts.css",
@@ -28,4 +28,27 @@ self.addEventListener("fetch", (e) => {
       return r;
     }).catch(() => caches.match(e.request).then((m) => m || caches.match("/")))
   );
+});
+// Web push (notify.py): {title, body, url: "/#next/<id>" or "/#claim/<id>", raise_id, kind}.
+self.addEventListener("push", (e) => {
+  let p = {};
+  if (e.data) { try { p = e.data.json(); } catch { p = { body: e.data.text() }; } }
+  e.waitUntil(self.registration.showNotification(p.title || "Saksi", {
+    body: p.body || "", icon: "/static/icons/icon-192.png", badge: "/static/icons/icon-192.png",
+    tag: p.raise_id ? `claim-${p.raise_id}` : undefined, data: { url: p.url || "/" },
+  }));
+});
+// Tap on the notification: bring an open Saksi window forward on that screen, or open one.
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || "/", self.location.origin).href;
+  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (list) => {
+    const mine = list.find((c) => new URL(c.url).origin === self.location.origin);
+    if (mine) {
+      await mine.focus();
+      if (mine.navigate) return mine.navigate(url).catch(() => mine.postMessage({ go: url }));
+      return mine.postMessage({ go: url });
+    }
+    return self.clients.openWindow(url);
+  }));
 });

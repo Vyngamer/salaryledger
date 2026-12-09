@@ -64,7 +64,8 @@
       <td>{{ m.month }}</td>
       <td>{% for i in m["items"] %}<div>{{ i.kind|replace('_', ' ') }}: {% if i.hours %}{{ i.hours }} h{% elif i.days %}{{ i.days }} day(s){% else %}{{ i.detail }}{% endif %} = ${{ "%.2f"|format(i.amount) }}
         {% if i.rule %}<div class="muted">Basis: {{ i.rule }} (MOM, Employment Act Part 4){% if i.detail and (i.hours or i.days) %} · {{ i.detail }}{% endif %}</div>{% endif %}</div>{% endfor %}
-        {% if not m["items"] %}<span class="muted">Nothing owed found</span>{% endif %}</td>
+        {% if not m["items"] %}<span class="muted">Nothing owed found</span>{% endif %}
+        {% for f in m.flags if f is mapping and f.kind == "ot_within_grace" %}<div class="muted">Short overtime not counted under the employer's {{ f.grace }}-minute grace policy: {{ f.minutes }} min (${{ "%.2f"|format(f.amount) }}). The Employment Act requires all overtime to be paid; the caseworker may claim it.</div>{% endfor %}</td>
       <td class="n">${{ "%.2f"|format(m.owed) }}</td>
     </tr>
     {% endfor %}

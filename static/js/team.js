@@ -86,13 +86,105 @@ window.Team = (function () {
   window.addEventListener("hashchange", stopLive);
   window.addEventListener("hashchange", () => window.SaksiMap?.clear());
 
+  // ---------- Pay claims (claims.py): the Site Supervisor has 48 h, then the Site Manager 5 days ----------
+  const money = (n) => S().money(n ?? 0);
+  const monthLbl = (ym) => (ym ? S().fmtDate(new Date(ym + "-01T00:00"), { month: "long", year: "numeric" }) : "");
+  const OPEN_STAGES = ["supervisor", "manager"];
+  const stageLbl = (st) => ({ supervisor: t("role_manager"), manager: t("role_boss"), approved: t("tm_claim_st_approved"),
+    unsuccessful: t("tm_claim_not_approved"), withdrawn: t("tm_claim_st_withdrawn") }[st] || st);
+  const stageTag = (st) => ({ approved: "green", unsuccessful: "red", withdrawn: "grey" }[st] || "amber");
+  const canAnswer = (c) => (c.stage === "supervisor" && profile().role === "manager") || (c.stage === "manager" && profile().role === "boss");
+  function claimsCard(C) {
+    if (!C || !C.length) return "";
+    const open = C.filter((c) => OPEN_STAGES.includes(c.stage)).length;
+    return `<div class="card tm-claims"><div class="row between"><b>${t("tm_claims_title")}</b><span class="tag ${open ? "amber" : "grey"}">${open}</span></div>
+      ${C.map((c) => `<button class="tm-claim-row" data-claim="${esc(c.id)}"><div style="flex:1;min-width:0"><b>${esc(c.worker_name)}</b>
+        <div class="tiny">${esc(monthLbl(c.month))} · ${money(c.owed)}</div></div>
+        ${OPEN_STAGES.includes(c.stage) ? (c.hours_left != null ? `<span class="tag ${c.hours_left < 12 ? "red" : "amber"}">${t("tm_claim_left", { h: esc(c.hours_left) })}</span>` : "")
+          : `<span class="tag ${stageTag(c.stage)}">${esc(stageLbl(c.stage))}</span>`}<span class="muted">›</span></button>`).join("")}</div>`;
+  }
+  function bindClaims(after) {
+    document.querySelectorAll("[data-claim]").forEach((b) => b.onclick = () => claimSheet(b.dataset.claim, after));
+  }
+  // One claim: the payslip against the worker's record (no rates or basic salary: the server leaves them out),
+  // what is owed, the worker's message and the payslip photo if they shared it. Approve with a pay-by date, or
+  // not approved with a reason the worker will see.
+  const ITEM_LBL = { unpaid_overtime: "fig_ot_pay", unpaid_rest_day: "ps_rest_pay", unpaid_public_holiday: "ps_ph_pay" };
+  async function claimSheet(id, after) {
+    let c;
+    try { c = await API.claim(id); } catch (e) { S().toast(S().errText(e)); return; }
+    const rec = c.check?.record || {}, paid = c.check?.paid || {}, items = c.check?.items || [];
+    const hrsF = (v) => `${v}h`;
+    const rows = [["fig_ot_hours", "ot_hours", hrsF], ["fig_ot_pay", "ot_pay", money], ["ps_rest_pay", "rest_day_pay", money], ["ps_ph_pay", "ph_pay", money], ["total", "total", money]]
+      .filter(([, k]) => rec[k] != null || paid[k] != null);
+    const open = OPEN_STAGES.includes(c.stage), answer = open && canAnswer(c);
+    const today = API.today(), max = new Date(today + "T12:00"); max.setDate(max.getDate() + 14);
+    const maxDay = `${max.getFullYear()}-${String(max.getMonth() + 1).padStart(2, "0")}-${String(max.getDate()).padStart(2, "0")}`;
+    S().sheet(`<h2>${esc(c.worker_name)}${c.employee_no ? ` <span class="tiny">(${esc(c.employee_no)})</span>` : ""}</h2>
+      <p class="small">${esc(monthLbl(c.month))} · <b>${money(c.owed)}</b></p>
+      <p class="tiny"><span class="tag ${stageTag(c.stage)}">${esc(stageLbl(c.stage))}</span>${open && c.hours_left != null ? ` ${t("tm_claim_left", { h: esc(c.hours_left) })}` : ""}
+        ${!open && c.decided_by ? ` · ${esc(c.decided_by)}` : ""}${c.stage === "approved" && c.pay_by ? ` · ${t("tm_claim_pay_by")} ${esc(dayLbl(c.pay_by))}` : ""}</p>
+      ${!open && c.decision_note ? `<p class="small">“${esc(c.decision_note)}”</p>` : ""}
+      ${rows.length ? `<div class="card ps-cmp"><div class="r hd"><span></span><span>${t("ps_col_payslip")}</span><span>${t("ps_col_record")}</span></div>
+        ${rows.map(([l, k, f]) => { const diff = Math.abs((paid[k] ?? 0) - (rec[k] ?? 0)) > 0.009 && paid[k] != null; return `<div class="r ${diff ? "diff" : ""}"><span>${t(l)}</span><span>${paid[k] == null ? "—" : f(paid[k])}</span><b>${rec[k] == null ? "—" : f(rec[k])}</b></div>`; }).join("")}</div>` : ""}
+      ${items.length ? `<div class="card sum">${items.map((i) => `<div class="r"><span>${esc(ITEM_LBL[i.kind] ? t(ITEM_LBL[i.kind]) : i.kind)}</span><b>${money(i.amount)}</b></div>`).join("")}
+        <div class="r total"><b>${t("total")}</b><b>${money(c.owed)}</b></div></div>` : ""}
+      ${c.message ? `<div class="card tm-say worker"><div class="tiny cap">${t("tm_claim_msg_lbl", { name: esc(first(c.worker_name)) })}</div><p class="small" style="white-space:pre-line">${esc(c.message)}</p></div>` : ""}
+      ${c.photo ? `<img src="${esc(c.photo)}" alt="" style="width:100%;border-radius:12px">` : ""}
+      <p class="tiny muted">${t("tm_record_note")}</p>
+      ${answer ? `
+      <div class="tm-two" id="clBtns"><button class="btn primary sm" id="clYes">${t("tm_claim_approve")}</button><button class="btn white sm" id="clNo">${t("tm_claim_not_approved")}</button></div>
+      <div class="tm-claim-form" id="clYesF" hidden>
+        <label class="small"><b>${t("tm_claim_pay_by")}</b><input type="date" id="clDate" class="tm-in" min="${today}" max="${maxDay}" value="${today}"></label>
+        <button class="btn primary" id="clYesGo">${t("tm_claim_approve")}</button></div>
+      <div class="tm-claim-form" id="clNoF" hidden>
+        <label class="small"><b>${t("tm_claim_reason")} *</b><textarea id="clNote" class="tm-in" rows="3" maxlength="500"></textarea></label>
+        ${c.stage === "supervisor" ? `<div class="tm-amber">${t("tm_claim_goes_up")}</div>` : ""}
+        <button class="btn primary" id="clNoGo">${t("tm_claim_not_approved")}</button></div>` : ""}
+      <button class="btn white" id="clX">${t("close")}</button>`, (el, close) => {
+      $("#clX", el).onclick = close;
+      if (!answer) return;
+      const show = (which) => { $("#clYesF", el).hidden = which !== "yes"; $("#clNoF", el).hidden = which !== "no";
+        $("#clYes", el).classList.toggle("primary", which !== "no"); $("#clYes", el).classList.toggle("white", which === "no");
+        $("#clNo", el).classList.toggle("primary", which === "no"); $("#clNo", el).classList.toggle("white", which !== "no"); };
+      $("#clYes", el).onclick = () => show("yes");
+      $("#clNo", el).onclick = () => { show("no"); $("#clNote", el).focus(); };
+      const send = async (btn, data, label) => {
+        btn.innerHTML = `<div class="spinner"></div>`;
+        try {
+          await API.claimAnswer(c.id, data);
+          close(); S().toast(t("tm_claim_answered", { name: first(c.worker_name) }), 3500); after ? after() : S().route();
+        } catch (e) {
+          btn.textContent = label;
+          if (e.status === 409) { close(); S().toast(S().errText(e), 4000); after ? after() : S().route(); return; }
+          if (["pay_by_required", "pay_by_range"].includes(e.code)) $("#clDate", el).classList.add("bad");
+          if (e.code === "reason_required") $("#clNote", el).classList.add("bad");
+          S().toast(S().errText(e));
+        }
+      };
+      $("#clYesGo", el).onclick = (e) => {
+        const v = $("#clDate", el).value;
+        const bad = !v || v < today || v > maxDay;
+        $("#clDate", el).classList.toggle("bad", bad);
+        if (!bad) send(e.currentTarget, { decision: "approve", pay_by: v }, t("tm_claim_approve"));
+      };
+      $("#clNoGo", el).onclick = (e) => {
+        const note = $("#clNote", el).value.trim();
+        $("#clNote", el).classList.toggle("bad", !note);
+        if (note) send(e.currentTarget, { decision: "not_approved", note }, t("tm_claim_not_approved"));
+      };
+    });
+  }
+
   // ---------- Manager · Today's check-ins (a list only: the app never tracks workers between check-in and out) ----------
   async function live() {
     const h = await head(t("tm_live"), "", "live");
-    const L = await API.teamLive();
+    // Pay claims waiting for this Site Supervisor (not for the Site Manager looking at a group: theirs are on Overview).
+    const [L, C] = await Promise.all([API.teamLive(), profile().role === "manager" ? API.claimsList().catch(() => []) : Promise.resolve([])]);
     const c = { on_site: 0, away: 0, out: 0, not_in: 0 };
     L.workers.forEach((w) => c[w.state]++);
     paint(`${h}
+      ${claimsCard(C)}
       <p class="small muted tm-sub">${esc(L.site.name)} · ${t("tm_updates", { s: 20 })}<br>📍 ${t("tm_loc_only")}</p>
       <div class="tm-tiles four">${["on_site", "away", "out", "not_in"].map((k) => `<div class="tm-tile"><button class="tm-info" data-info="${k}" aria-label="${t("tm_info_label", { what: t("tm_st_" + k) })}">i</button><span class="tiny">${t("tm_st_" + k)}</span><b class="${k === "on_site" ? "green" : k === "away" ? "red" : k === "not_in" ? "amber" : ""}">${c[k]}</b></div>`).join("")}</div>
       <div id="liveBody">${L.workers.map(workerCard).join("")}</div>`);
@@ -104,6 +196,7 @@ window.Team = (function () {
         (el, close) => { el.querySelector("#infoOk").onclick = close; });
     });
     bindWorkerCards(L);
+    bindClaims(live);
     stopLive();
     liveTimer = setInterval(() => { if (location.hash === "#live" && !document.querySelector(".sheet-bg")) live(); else stopLive(); }, 20000);
   }
@@ -111,12 +204,20 @@ window.Team = (function () {
   // (camera not working). The manager is told a voice note exists, never what it says.
   const proofBadge = (w) => w.proof === "voice" ? `<span class="tm-voice" title="${t("tm_proof_voice")}" aria-label="${t("tm_proof_voice")}">${ICON.mic}</span>`
     : w.selfie ? `<span class="tm-selfie"></span>` : "";
+  // Against the work hours sealed at check-in, with the buffer (team.py / db.schedule_marks). Labels only:
+  // Saksi never docks pay for being late.
+  function timeChips(w) {
+    if (!w.start || !w.sched_start) return "";
+    const late = w.late_min ? `<span class="tag amber">${t("tm_late_min", { min: w.late_min })}</span>` : `<span class="tag grey">${t("tm_on_time")}</span>`;
+    return late + (w.end && w.early_min ? ` <span class="tag amber">${t("tm_left_early", { min: w.early_min })}</span>` : "");
+  }
   function workerCard(w) {
     const open = w.state === "on_site" || w.state === "away";
     const stTag = { on_site: "green", away: "red", out: "grey", not_in: "amber" }[w.state];
     const line = w.state === "not_in" ? t("tm_not_in_line") : w.state === "out" ? `${t("tm_in")} ${hhmm(w.start)} · ${t("tm_out")} ${hhmm(w.end)}` : `${t("tm_in")} ${hhmm(w.start)} · ${dur(minsBetween(w.start, w.now))}`;
     return `<div class="card tm-w ${w.state === "away" ? "alert" : ""}" data-w="${w.id}">
       <div class="row">${avatar(w)}<div style="flex:1;min-width:0"><b>${esc(w.name)}</b><div class="tiny">${line}</div></div>${proofBadge(w)}</div>
+      ${timeChips(w) ? `<div class="row" style="gap:6px;margin:6px 0 0">${timeChips(w)}</div>` : ""}
       <div class="row between tm-w-st"><span><span class="tag ${stTag}">${t(w.day_pass ? "tm_st_daypass" : "tm_st_" + w.state, { site: esc(w.day_pass || "") })}</span>
         <span class="tiny">${w.state === "away" ? t("tm_from_site", { km: w.distance_km }) : w.state === "on_site" ? t("tm_from_centre", { m: w.distance_m }) : w.state === "out" ? dur(w.worked_min) : t("tm_no_checkin")}${w.end_set_by === "manager" ? " · " + t("tm_by_you") : ""}</span></span>
         ${open ? `<button class="btn sm ${w.state === "away" ? "primary" : "white"}" data-help="${w.id}">${t("tm_help_out")}</button>` : ""}</div>
@@ -135,6 +236,7 @@ window.Team = (function () {
     S().sheet(`<div class="row">${avatar(w)}<div style="flex:1"><h2>${esc(w.name)}</h2><p class="tiny">${esc(rec.site || "")}</p></div></div>
       <div class="card sum">
         <div class="r"><span>${t("tm_today")}</span><b>${w.start ? `${hhmm(w.start)} – ${w.end ? hhmm(w.end) : t("now")}` : t("tm_no_checkin")}</b></div>
+        ${timeChips(w) ? `<div class="r"><span>${t("tm_hours_title")}${w.sched_start ? ` · ${esc(w.sched_start)}–${esc(w.sched_end || "")}` : ""}</span><span>${timeChips(w)}</span></div>` : ""}
         <div class="r"><span>${t("location")}</span><b>${w.state === "away" ? t("tm_from_site", { km: w.distance_km }) : w.state === "on_site" ? t("tm_st_on_site") : "—"}</b></div>
         <div class="r"><span>${t("tm_ot_month")}</span><b class="${rec.ot_month >= 64 ? "amber" : ""}">${rec.ot_month}h / 72h</b></div>
         <div class="r"><span>${t("tm_to_confirm")}</span><b>${rec.to_confirm}</b></div>
@@ -216,7 +318,8 @@ window.Team = (function () {
     const p = a.p, name = first(a.worker_name);
     if (!p || t("tm_al_" + a.kind) === "tm_al_" + a.kind) return [a.title, a.sub];
     const day = p.date ? (p.date === API.today() ? t("tm_today") : dayLbl(p.date)) : "";
-    const v = { ...p, name, day, dur: p.min != null ? dur(p.min) : "", reason: p.reason ? t("tm_reason_" + p.reason) : "" };
+    const v = { ...p, name, day, dur: p.min != null ? dur(p.min) : "", reason: p.reason ? t("tm_reason_" + p.reason) : "",
+      month: p.month ? monthLbl(p.month) : "" };
     const sub = { away: `${day} ${p.time || ""}`, notin: t("tm_no_checkin") }[a.kind] ?? t("tm_al_" + a.kind + "_sub", v);
     return [t("tm_al_" + a.kind, v), sub];
   }
@@ -235,7 +338,10 @@ window.Team = (function () {
     document.querySelectorAll(".tm-filters button").forEach((b) => b.onclick = () => { alertFilter = b.dataset.f; alerts(boss); });
     document.querySelectorAll("[data-d]").forEach((b) => b.onclick = async () => { await API.teamDismiss(b.dataset.d); alerts(boss); });
     document.querySelectorAll("[data-a]").forEach((b) => b.onclick = async () => {
-      const a = A.find((x) => x.id === b.dataset.a), L = await API.teamLive();
+      const a = A.find((x) => x.id === b.dataset.a);
+      // A pay claim (kind "claim" for the Site Supervisor, "pay" for the Site Manager): open the claim itself.
+      if (a.raise_id && (a.action === "claim" || a.kind === "claim")) return claimSheet(a.raise_id, () => alerts(boss));
+      const L = await API.teamLive();
       const w = L.workers.find((x) => x.id === a.worker_id);
       if (a.action === "review") { location.hash = "#dispute?" + a.dispute_id; return; }
       if (a.action === "help_out") return helpCheckout(w, L, () => alerts(boss));
@@ -530,9 +636,10 @@ window.Team = (function () {
   const hrs = (h) => `${Math.round(h || 0).toLocaleString()}h`;
   async function team() {
     const h = await head(t("tm_overview"), "", "team");
-    const O = await API.teamOverview();
+    const [O, C] = await Promise.all([API.teamOverview(), API.claimsList().catch(() => [])]);
     const groups = O.groups || O.managers.map((m) => ({ ...m, name: m.group || m.name, supervisor: { id: m.id, name: m.name } }));
     paint(`${h}
+      ${claimsCard(C)}
       <p class="small muted tm-sub">${t("tm_counts", { m: O.supervisors_total ?? groups.length, g: groups.length, w: O.workers_total })}</p>
       <div class="tm-tiles two">
         <div class="tm-tile"><span class="tiny">${t("tm_on_site_now")}</span><b class="green">${O.on_site} ${t("tm_of")} ${O.workers_total}</b></div>
@@ -548,6 +655,7 @@ window.Team = (function () {
         <div class="tm-stats">${[["on_site", "tm_st_on_site"], ["to_confirm", "tm_to_confirm"], ["no_reply", "tm_no_reply"], ["disputes", "tm_disputes"]].map(([k, l]) => `<div><b class="${k === "on_site" ? "green" : k === "to_confirm" && m[k] ? "amber" : k === "disputes" && m[k] ? "red" : ""}">${m[k]}</b><span class="tiny">${t(l)}</span></div>`).join("")}</div>
         ${m.hours_month != null ? `<p class="tiny muted" style="margin-top:6px">${t("tm_month_line", { h: hrs(m.hours_month), ot: hrs(m.ot_month) })}</p>` : ""}
       </div>`).join("")}`);
+    bindClaims(team);
     // A group card opens that group's Today's check-ins (the Site Supervisor's screens, for this group only).
     document.querySelectorAll(".tm-mgr").forEach((c) => c.onclick = () => {
       localStorage.setItem("saksi.teamView", "manager");
@@ -664,11 +772,19 @@ window.Team = (function () {
       <label class="small"><b>${t("tm_group_name")}</b><input id="gn" class="tm-in" maxlength="40" value="${esc(g?.name || "")}" placeholder="Group F"></label>
       <label class="small"><b>${t("role_manager")}</b><select id="gs" class="tm-in"><option value="">—</option>${G.supervisors.map((s) => `<option value="${s.id}" ${g?.supervisor?.id === s.id ? "selected" : ""}>${esc(s.name)}${s.employee_no ? ` (${esc(s.employee_no)})` : ""}${s.groups.length && !s.groups.includes(g?.id) ? ` · ${t("tm_has_group")}` : ""}</option>`).join("")}</select></label>
       <p class="tiny muted">${t("tm_site")}: <b>${esc(g?.site?.name || "—")}</b>. ${t("tm_group_site_note")}</p>
+      <div><div class="small"><b>${t("tm_hours_title")}</b></div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <label class="small" style="flex:1">${t("tm_hours_start")}<input type="time" id="hs" class="tm-in" value="${esc(g?.work_start || "")}"></label>
+          <label class="small" style="flex:1">${t("tm_hours_end")}<input type="time" id="he" class="tm-in" value="${esc(g?.work_end || "")}"></label>
+          <label class="small" style="flex:1">${t("tm_hours_end_sat")}<input type="time" id="hsat" class="tm-in" value="${esc(g?.work_end_sat || "")}"></label>
+        </div>
+        <p class="tiny muted">${t("tm_hours_default", { start: esc(G.defaults?.start || "08:00"), end: esc(G.defaults?.end || "17:00") })}<br>${t("tm_hours_help", { n: G.defaults?.buffer_min ?? 15 })}</p></div>
       <button class="btn primary" id="gGo">${t("tm_save_group")}</button>`, (el, close) => {
       $("#gGo", el).onclick = async () => {
         const name = $("#gn", el).value.trim();
         if (!name) { $("#gn", el).classList.add("bad"); return; }
-        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null };
+        const data = { name, supervisor_id: $("#gs", el).value ? Number($("#gs", el).value) : null,
+          work_start: $("#hs", el).value || null, work_end: $("#he", el).value || null, work_end_sat: $("#hsat", el).value || null };
         try { await API.teamSaveGroup(g?.id, data); close(); S().toast(t("tm_group_saved", { group: name })); groups(); }
         catch (e) { S().toast(S().errText(e)); }
       };

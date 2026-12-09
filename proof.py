@@ -189,6 +189,7 @@ def verify_case(conn, code):
         return {"found": False}
     row = conn.execute("SELECT * FROM cases WHERE id=?", (s["case_id"],)).fetchone()
     base = {"found": True, "code": s["code"], "case_id": s["case_id"], "ngo": row["ngo"],
+            "kind": "pack" if row["ngo"] == "SELF" else "case",  # an evidence pack the worker keeps (evidence_pack.py)
             "shared_at": row["created_at"], "fingerprint": group(s["case_sha256"])}
     if row["status"] == "withdrawn":
         return dict(base, status="withdrawn")

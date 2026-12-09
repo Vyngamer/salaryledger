@@ -29,6 +29,7 @@ from flask import Blueprint, g, jsonify, request
 
 import config
 import db
+import rules
 from common import body, fail, get_db
 
 groups_bp = Blueprint("groups", __name__)
@@ -101,7 +102,48 @@ def group_out(conn, gr):
                for r in conn.execute("SELECT id, name, employee_no, trade FROM workers WHERE group_id=? ORDER BY name",
                                      (gr["id"],))]
     return {"id": gr["id"], "name": gr["name"], "supervisor": dict(sup) if sup else None,
-            "site": dict(site) if site else None, "workers": workers, "size": len(workers)}
+            "site": dict(site) if site else None, "workers": workers, "size": len(workers),
+            "work_start": gr.get("work_start"), "work_end": gr.get("work_end"), "work_end_sat": gr.get("work_end_sat"),
+            "hours": group_hours(gr)}
+
+
+HHMM = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+
+
+def group_hours(gr):
+    """The group's work hours, or the company default for each one it has not set."""
+    gr = gr or {}
+    end = gr.get("work_end") or config.WORK_END
+    return {"start": gr.get("work_start") or config.WORK_START, "end": end,
+            "end_sat": gr.get("work_end_sat") or config.WORK_END_SAT or end}
+
+
+def schedule_for(conn, worker, day=None):
+    """{start, end} (HH:MM) for this worker on `day`: their group's hours, else the company default; Saturday
+    uses the Saturday end. None on a Sunday or a public holiday: no schedule, so no lateness."""
+    day = day or db.now().date()
+    if day.weekday() == 6 or day.isoformat() in getattr(config, "PUBLIC_HOLIDAYS", rules.PUBLIC_HOLIDAYS):
+        return None
+    gr = None
+    if worker.get("group_id"):
+        row = conn.execute("SELECT * FROM work_groups WHERE id=?", (worker["group_id"],)).fetchone()
+        gr = dict(row) if row else None
+    h = group_hours(gr)
+    return {"start": h["start"], "end": h["end_sat"] if day.weekday() == 5 else h["end"]}
+
+
+def schedule_out(conn, worker, day=None):
+    """What the worker app shows: today's hours, until when a check-in is on time, and the buffer / grace."""
+    sch = schedule_for(conn, worker, day)
+    buf = config.CHECK_BUFFER_MIN
+    until = None
+    if sch:
+        hh, mm = map(int, sch["start"].split(":"))
+        t = hh * 60 + mm + int(buf)
+        until = f"{t // 60 % 24:02d}:{t % 60:02d}"
+    return {"start": sch["start"] if sch else None, "end": sch["end"] if sch else None, "until": until,
+            "buffer_min": int(buf) if buf == int(buf) else buf,
+            "ot_grace_min": int(config.OT_GRACE_MIN) if config.OT_GRACE_MIN == int(config.OT_GRACE_MIN) else config.OT_GRACE_MIN}
 
 
 def worker_group(conn, worker):
@@ -151,6 +193,15 @@ def group_body(conn, org, partial=False, group_id=None):
             if conn.execute("SELECT 1 FROM staff WHERE id=? AND org=? AND role='manager'", (sid, org)).fetchone() is None:
                 fail(400, "supervisor_id must be one of your Site Supervisors")
             out["supervisor_id"] = sid
+    for key in ("work_start", "work_end", "work_end_sat"):
+        if key in b:
+            v = b.get(key)
+            if v in (None, ""):
+                out[key] = None  # the company default (config.WORK_START / WORK_END / WORK_END_SAT)
+            elif not isinstance(v, str) or not HHMM.fullmatch(v.strip()):
+                fail(400, f"{key} must be HH:MM")
+            else:
+                out[key] = v.strip()
     if "site_id" in b or not partial:
         site_id = b.get("site_id")
         if site_id in (None, ""):
@@ -193,7 +244,15 @@ def list_groups():
                      "site": dict(site) if site else None,
                      "groups": [r[0] for r in conn.execute("SELECT id FROM work_groups WHERE supervisor_id=?", (s["id"],))]})
     sites = [{"id": r["id"], "name": r["name"]} for r in conn.execute("SELECT id, name FROM sites WHERE org=? ORDER BY id", (org,))]
-    return jsonify(groups=groups, unassigned=unassigned, supervisors=sups, sites=sites, group_size=GROUP_SIZE)
+    return jsonify(groups=groups, unassigned=unassigned, supervisors=sups, sites=sites, group_size=GROUP_SIZE,
+                   defaults=hours_defaults())
+
+
+def hours_defaults():
+    """The company default work hours and the buffer, for the group editor's help line."""
+    buf = config.CHECK_BUFFER_MIN
+    return {"start": config.WORK_START, "end": config.WORK_END, "end_sat": config.WORK_END_SAT or None,
+            "buffer_min": int(buf) if buf == int(buf) else buf}
 
 
 @groups_bp.post("/api/team/groups")
@@ -205,8 +264,10 @@ def add_group():
         row = conn.execute("SELECT site_id FROM work_groups WHERE supervisor_id=? AND site_id IS NOT NULL LIMIT 1",
                            (data["supervisor_id"],)).fetchone()
         data["site_id"] = row["site_id"] if row else None
-    gid = conn.execute("INSERT INTO work_groups (org, name, supervisor_id, site_id) VALUES (?, ?, ?, ?)",
-                       (org, data["name"], data["supervisor_id"], data["site_id"])).lastrowid
+    gid = conn.execute("INSERT INTO work_groups (org, name, supervisor_id, site_id, work_start, work_end, work_end_sat) "
+                       "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (org, data["name"], data["supervisor_id"], data["site_id"], data.get("work_start"),
+                        data.get("work_end"), data.get("work_end_sat"))).lastrowid
     if data["supervisor_id"] and data["site_id"]:
         deploy(conn, data["supervisor_id"], data["site_id"])  # a Site Supervisor is at one site
     return jsonify(group_out(conn, get_group(conn, gid, org))), 201

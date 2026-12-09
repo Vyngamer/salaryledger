@@ -41,7 +41,7 @@
       <div class="verdict grey">No Saksi record has this code. Check the code on the printed summary.</div>
     {% elif r.status == 'withdrawn' %}
       <div class="verdict grey">The worker has stopped sharing this case, so its details are no longer shown.</div>
-      <p class="muted">Case #{{ r.case_id }} · was shared with {{ r.ngo }} on {{ r.shared_at }}</p>
+      <p class="muted">{% if r.kind == "pack" %}Evidence pack #{{ r.case_id }} · kept by the worker, made on {{ r.shared_at }}{% else %}Case #{{ r.case_id }} · was shared with {{ r.ngo }} on {{ r.shared_at }}{% endif %}</p>
     {% else %}
       {% if r.status == 'intact' %}
         <div class="verdict ok">✓ Intact: nothing in this record has changed since it was shared.</div>
@@ -49,7 +49,7 @@
         <div class="verdict bad">✗ Changed: this record no longer matches what was sealed.</div>
       {% endif %}
       <table>
-        <tr><th>Case</th><td>#{{ r.case_id }} · worker {{ r.worker_initials }} · shared with {{ r.ngo }} on {{ r.shared_at }}</td></tr>
+        <tr><th>{{ "Evidence pack" if r.kind == "pack" else "Case" }}</th><td>#{{ r.case_id }} · worker {{ r.worker_initials }} · {% if r.kind == "pack" %}Evidence pack kept by the worker, made on {{ r.shared_at }}{% else %}shared with {{ r.ngo }} on {{ r.shared_at }}{% endif %}</td></tr>
         <tr><th>Period</th><td>{{ r.period or '—' }} · {{ r.shifts }} sealed shifts</td></tr>
         <tr><th>Fingerprint</th><td><code>{{ r.fingerprint }}</code><br><span class="muted">Must match the fingerprint printed on your copy.</span></td></tr>
       </table>
